@@ -9,6 +9,7 @@ import {
   buildPublicRejectPayload,
   buildSignPayload,
 } from "@/services/payloads";
+import { toBase64 } from "@/libs/multilateral-material";
 
 /**
  * Listas permitidas copiadas de los DTO del BFF (ValidationPipe con
@@ -25,7 +26,15 @@ const ONBOARDING_ACTION_KEYS = ["notes", "approve"];
 // backend/bff/src/onboarding/dto.ts (EnableOnboardingDto)
 const ONBOARDING_ENABLE_KEYS = ["override", "notes"];
 // backend/bff/src/signature-requests/dto.ts (SignActionDto)
-const SIGN_KEYS = ["method", "biometricSessionId", "passkeyAssertionId", "consentAccepted"];
+const SIGN_KEYS = [
+  "method",
+  "biometricSessionId",
+  "passkeyAssertionId",
+  "consentAccepted",
+  "multilateralCertificate",
+  "multilateralPrivateKey",
+  "multilateralPassword",
+];
 // backend/bff/src/signature-requests/dto.ts (ConsentAcceptDto: vacío)
 const CONSENT_KEYS: string[] = [];
 // backend/bff/src/signature-requests/dto.ts (PublicRejectDto)
@@ -98,6 +107,31 @@ describe("contratos de payload hacia el BFF", () => {
     const p = buildSignPayload(dirty);
     expect(onlyAllowed(p, SIGN_KEYS)).toEqual([]);
     expect(p).toEqual({ method: "PASSKEY", consentAccepted: true, passkeyAssertionId: "a1" });
+  });
+
+  it("sign MULTILATERAL: solo campos del DTO, con certificado y llave en base64", () => {
+    const p = buildSignPayload({
+      method: "MULTILATERAL",
+      consentAccepted: true,
+      multilateral: { certificatePem: "CERT", privateKeyPem: "KEY", password: "p@ss" },
+    });
+    expect(onlyAllowed(p, SIGN_KEYS)).toEqual([]);
+    expect(p).toEqual({
+      method: "MULTILATERAL",
+      consentAccepted: true,
+      multilateralCertificate: toBase64("CERT"),
+      multilateralPrivateKey: toBase64("KEY"),
+      multilateralPassword: "p@ss",
+    });
+  });
+
+  it("sign: el material multilateral solo viaja con el método MULTILATERAL", () => {
+    const p = buildSignPayload({
+      method: "ACCEPT",
+      consentAccepted: true,
+      multilateral: { certificatePem: "CERT", privateKeyPem: "KEY", password: "p@ss" },
+    });
+    expect(p).toEqual({ method: "ACCEPT", consentAccepted: true });
   });
 
   it("public reject: solo reason, recortado a 500 y sin signerId", () => {

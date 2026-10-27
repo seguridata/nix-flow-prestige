@@ -2,6 +2,7 @@ import { apiClient, newIdempotencyKey } from "./api-client";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { buildSignPayload } from "./payloads";
 import type { EnvelopeTemplate, KycPolicy } from "@/libs/envelope-template";
+import type { MultilateralMaterial } from "@/libs/multilateral-material";
 import type { SignatureRequest, SignatureMethod, SigningOrder } from "@/libs/types";
 
 export interface CreateSignatureRequestBody {
@@ -51,6 +52,8 @@ export function signRequest(
     consentAccepted?: boolean;
     biometricSessionId?: string;
     passkeyAssertionId?: string;
+    /** MULTILATERAL: se convierte en los campos base64 del DTO y nunca viaja junto a un trazo. */
+    multilateral?: MultilateralMaterial;
   },
   autograph?: Blob,
 ) {

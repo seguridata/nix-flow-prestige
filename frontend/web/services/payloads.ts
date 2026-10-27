@@ -6,6 +6,7 @@
  * del token en el servidor, nunca del cliente. Los tests de contrato
  * (`__tests__/contracts/payloads.test.ts`) verifican estas formas contra los DTO.
  */
+import { buildMultilateralFields, type MultilateralMaterial } from "@/libs/multilateral-material";
 
 /** DTO: backend/bff/src/collaboration/collaboration.controller.ts (AddCommentDto). */
 export function buildCommentPayload(body: string) {
@@ -72,16 +73,22 @@ export function buildSignPayload(body: {
   consentAccepted?: boolean;
   biometricSessionId?: string;
   passkeyAssertionId?: string;
+  /** Solo se usa con el método MULTILATERAL; se manda en base64 (certificado y llave). */
+  multilateral?: MultilateralMaterial;
 }) {
   const out: {
     method: string;
     consentAccepted?: boolean;
     biometricSessionId?: string;
     passkeyAssertionId?: string;
+    multilateralCertificate?: string;
+    multilateralPrivateKey?: string;
+    multilateralPassword?: string;
   } = { method: body.method };
   if (body.consentAccepted !== undefined) out.consentAccepted = body.consentAccepted;
   if (body.biometricSessionId) out.biometricSessionId = body.biometricSessionId;
   if (body.passkeyAssertionId) out.passkeyAssertionId = body.passkeyAssertionId;
+  if (body.method === "MULTILATERAL" && body.multilateral) Object.assign(out, buildMultilateralFields(body.multilateral));
   return out;
 }
 

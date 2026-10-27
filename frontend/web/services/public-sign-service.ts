@@ -1,5 +1,6 @@
 import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { buildConsentPayload, buildPublicRejectPayload, buildSignPayload } from "@/services/payloads";
+import type { MultilateralMaterial } from "@/libs/multilateral-material";
 
 const BASE = "/api/public-sign";
 
@@ -68,6 +69,8 @@ export function signPublicLink(
     consentAccepted?: boolean;
     biometricSessionId?: string;
     passkeyAssertionId?: string;
+    /** MULTILATERAL: se convierte en los campos base64 del DTO y nunca viaja junto a un trazo. */
+    multilateral?: MultilateralMaterial;
   },
   autograph?: Blob,
 ) {

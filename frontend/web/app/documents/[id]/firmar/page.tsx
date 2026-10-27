@@ -7,6 +7,8 @@ import { toast } from "sonner";
 import { ArrowLeft, CircleCheck, Clock, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AutographPad } from "@/components/signature/autograph-pad";
+import { MultilateralFields } from "@/components/signature/multilateral-fields";
+import { EMPTY_MATERIAL, type MultilateralMaterial, isMaterialReady } from "@/libs/multilateral-material";
 import {
   ConsentCheck,
   MethodOption,
@@ -47,6 +49,7 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
   const [assertionId, setAssertionId] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
+  const [material, setMaterial] = useState<MultilateralMaterial>(EMPTY_MATERIAL);
 
   const doc = useQuery({ queryKey: ["document", documentId], queryFn: () => fetchDocument(documentId) });
   // URL same-origin: el navegador la sirve con su visor nativo, sin blob que revocar.
@@ -95,10 +98,13 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
   async function submit() {
     if (!mine || mine.blockedBy || !method) return;
     setSubmitting(true);
+    // La llave y la contraseña se toman una sola vez y se borran del estado, haya o no error.
+    const multilateral = method === "MULTILATERAL" ? material : undefined;
+    setMaterial(EMPTY_MATERIAL);
     try {
       await signRequest(
         mine.request.id,
-        { method, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined },
+        { method, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined, multilateral },
         method === "AUTOGRAFA" ? stroke ?? undefined : undefined,
       );
       setStep("listo");
@@ -128,14 +134,21 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
 
   const loading = doc.isLoading || requests.isLoading;
   const canSubmit =
-    consent && !!method && !submitting && (!needsPasskey || Boolean(assertionId)) && (method !== "AUTOGRAFA" || !!stroke);
+    consent &&
+    !!method &&
+    !submitting &&
+    (!needsPasskey || Boolean(assertionId)) &&
+    (method !== "AUTOGRAFA" || !!stroke) &&
+    (method !== "MULTILATERAL" || isMaterialReady(material));
   const missing = !method
     ? "Elige cómo firmar."
     : needsPasskey && !assertionId
       ? "Verifica tu passkey para continuar."
       : method === "AUTOGRAFA" && !stroke
         ? "Traza tu firma para continuar."
-        : !consent
+        : method === "MULTILATERAL" && !isMaterialReady(material)
+          ? "Carga tu certificado, tu llave y la contraseña para continuar."
+          : !consent
           ? "Marca el consentimiento para poder firmar."
           : null;
 
@@ -249,10 +262,23 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
                   </legend>
                   <div className="space-y-2.5">
                     {methods.map((m) => (
-                      <MethodOption key={m} selected={method === m} onSelect={() => setMethod(m)} {...SIGNING_METHOD_TEXT[m]}>
+                      <MethodOption
+                        key={m}
+                        selected={method === m}
+                        onSelect={() => {
+                          if (m !== "MULTILATERAL") setMaterial(EMPTY_MATERIAL);
+                          setMethod(m);
+                        }}
+                        {...SIGNING_METHOD_TEXT[m]}
+                      >
                         {m === "AUTOGRAFA" && method === "AUTOGRAFA" ? (
                           <div className="mt-3">
                             <AutographPad onChange={setStroke} />
+                          </div>
+                        ) : null}
+                        {m === "MULTILATERAL" && method === "MULTILATERAL" ? (
+                          <div className="mt-3">
+                            <MultilateralFields value={material} onChange={setMaterial} disabled={submitting} />
                           </div>
                         ) : null}
                       </MethodOption>

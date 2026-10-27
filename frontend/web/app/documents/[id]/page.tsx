@@ -13,6 +13,7 @@ import { PresenceIndicator } from "@/components/documents/presence-indicator";
 import { CaseAttachments } from "@/components/documents/case-attachments";
 import { CommentThread } from "@/components/documents/comment-thread";
 import { SignMethodDialog } from "@/components/signature/sign-method-dialog";
+import type { MultilateralMaterial } from "@/libs/multilateral-material";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -111,6 +112,7 @@ export default function DocumentDetailPage({
       autograph?: Blob;
       consentAccepted: boolean;
       passkeyAssertionId?: string;
+      multilateral?: MultilateralMaterial;
     }) => {
       if (!request) throw new Error("No hay solicitud de firma para este documento");
       return signRequest(
@@ -119,6 +121,7 @@ export default function DocumentDetailPage({
           method: payload.method,
           consentAccepted: payload.consentAccepted,
           passkeyAssertionId: payload.passkeyAssertionId,
+          multilateral: payload.multilateral,
         },
         payload.autograph,
       );

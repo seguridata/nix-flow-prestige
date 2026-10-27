@@ -20,7 +20,9 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { WizardSteps, type WizardStep } from "@/components/ui/wizard-steps";
 import { effectiveMin, specProblems, type AttachmentSpec } from "@/libs/attachments";
+import { MultilateralWarningDialog } from "@/components/signature/multilateral-warning-dialog";
 import { ENVELOPE_METHOD_OPTIONS, KYC_OPTIONS } from "@/libs/envelope-template";
+import { useMethodToggle } from "@/libs/use-method-toggle";
 import { emptyFlow, flowProblems, type Flow, type Who } from "@/libs/flow";
 import { placeField, syncFields, unplacedVariables } from "@/libs/format-draft";
 import type { SignatureMethod } from "@/libs/types";
@@ -56,6 +58,7 @@ const METHOD_HINT: Record<SignatureMethod, string> = {
   BIOMETRICA: "Prueba de vida (proveedor pendiente).",
   ACCEPT: "Confirma sobre el hash, sin trazo.",
   PASSKEY: "Identidad con la passkey del dispositivo.",
+  MULTILATERAL: "Cada firmante usa su propio certificado y llave. Todo o nada: no se combina con otros métodos.",
 };
 
 function whoText(who: Who): string {
@@ -116,9 +119,16 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
   const allowed = policy.data?.allowedMethods;
   // Sin elección propia se parte de Autógrafa (lo natural en un formato) si la política la permite.
   // Un formato guardado puede traer métodos que la política ya no permite: no se arrastran en silencio.
+  // MULTILATERAL nunca es la elección por defecto: solo se elige a propósito, con aviso.
   const chosenMethods: SignatureMethod[] = (
-    methods ?? (allowed ? (allowed.includes("AUTOGRAFA") ? ["AUTOGRAFA"] : allowed.slice(0, 1)) : [])
+    methods ??
+    (allowed
+      ? allowed.includes("AUTOGRAFA")
+        ? ["AUTOGRAFA"]
+        : allowed.filter((m) => m !== "MULTILATERAL").slice(0, 1)
+      : [])
   ).filter((m) => !allowed || allowed.includes(m));
+  const { toggle: toggleMethod, warning: multilateralWarning } = useMethodToggle(chosenMethods, touch(setMethods));
 
   const published = useQuery({ queryKey: ["flows", "published"], queryFn: () => fetchFlowDefinitions(true) });
   // Con las tablas se validan las consultas del flujo (existen, están activas, sus columnas existen).
@@ -398,7 +408,7 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
                 <button
                   type="button"
                   aria-pressed={on}
-                  onClick={() => touch(setMethods)(on ? chosenMethods.filter((x) => x !== m.value) : [...chosenMethods, m.value])}
+                  onClick={() => toggleMethod(m.value)}
                   className={cn(
                     "flex min-h-16 w-full items-center gap-3 rounded-lg border-2 px-4 py-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                     on ? "border-foreground bg-accent" : "border-border hover:border-foreground/50",
@@ -418,6 +428,7 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
             );
           })}
         </ul>
+        <MultilateralWarningDialog {...multilateralWarning} />
       </fieldset>
       <Field label="Verificación de identidad" htmlFor="ed-kyc">
         <Select id="ed-kyc" value={kycPolicy} onChange={(e) => touch(setKycPolicy)(e.target.value as FormatDraft["kycPolicy"])}>
