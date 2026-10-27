@@ -14,6 +14,7 @@ import { CaseAttachments } from "@/components/documents/case-attachments";
 import { CommentThread } from "@/components/documents/comment-thread";
 import { SignMethodDialog } from "@/components/signature/sign-method-dialog";
 import type { MultilateralMaterial } from "@/libs/multilateral-material";
+import { useOneShot } from "@/libs/use-one-shot";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -106,13 +107,13 @@ export default function DocumentDetailPage({
     },
   });
 
+  const multilateralMaterial = useOneShot<MultilateralMaterial>();
   const signMutation = useMutation({
     mutationFn: (payload: {
       method: SignatureMethod;
       autograph?: Blob;
       consentAccepted: boolean;
       passkeyAssertionId?: string;
-      multilateral?: MultilateralMaterial;
     }) => {
       if (!request) throw new Error("No hay solicitud de firma para este documento");
       return signRequest(
@@ -121,7 +122,8 @@ export default function DocumentDetailPage({
           method: payload.method,
           consentAccepted: payload.consentAccepted,
           passkeyAssertionId: payload.passkeyAssertionId,
-          multilateral: payload.multilateral,
+          // La llave y la contraseña no viajan como `variables` de la mutación (React Query las retendría).
+          multilateral: multilateralMaterial.take(),
         },
         payload.autograph,
       );
@@ -137,6 +139,8 @@ export default function DocumentDetailPage({
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : "No se pudo firmar el documento.");
     },
+    // Haya salido bien o mal, no queda material de firma sin consumir.
+    onSettled: () => void multilateralMaterial.take(),
   });
 
   const auditQuery = useQuery({
@@ -385,7 +389,10 @@ export default function DocumentDetailPage({
           onVerifyPasskey={() => verifyInternalPasskey(request.id)}
           biometricReady={capsQuery.data?.find((c) => c.method === "BIOMETRICA")?.configured}
           isSubmitting={signMutation.isPending}
-          onConfirm={(payload) => signMutation.mutate(payload)}
+          onConfirm={({ multilateral, ...payload }) => {
+            if (multilateral) multilateralMaterial.put(multilateral);
+            signMutation.mutate(payload);
+          }}
         />
       ) : null}
     </AppShell>
