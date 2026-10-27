@@ -46,6 +46,31 @@ def controller_routes(source, prefix):
                        "all": match[1] == "All", "status": code[1] if code else "201" if method == "post" else "200"}
 
 
+MULTILATERAL_FIELDS = ("multilateralCertificate", "multilateralPrivateKey", "multilateralPassword")
+
+
+def check_signature_methods(contract, postman, root):
+    """Signature methods in the contract must match the DTO, and MULTILATERAL key material stays write-only."""
+    dto = (root / "backend/bff/src/signature-requests/dto.ts").read_text(encoding="utf-8")
+    methods = set(re.findall(r"'([A-Z]+)'", re.search(r"const METHODS = \[(.*?)\] as const", dto, re.S)[1]))
+    schemas = contract["components"]["schemas"]
+    documented = {
+        "CreateSignatureRequest.methods": schemas["CreateSignatureRequest"]["properties"]["methods"]["items"],
+        "SignAction.method": schemas["SignAction"]["properties"]["method"],
+        "SignatureRequest.methods": schemas["SignatureRequest"]["properties"]["methods"]["items"],
+    }
+    for name, schema in documented.items():
+        assert set(schema["enum"]) == methods, ("method drift", name, sorted(methods ^ set(schema["enum"])))
+    properties = schemas["SignAction"]["properties"]
+    for field in MULTILATERAL_FIELDS:
+        assert field in properties and properties[field].get("writeOnly") is True, ("multilateral field must be write-only", field)
+    for request in postman:
+        raw = request.get("body", {}).get("raw", "")
+        for field in MULTILATERAL_FIELDS:
+            for value in re.findall(rf'"{field}":\s*"([^"]*)"', raw):
+                assert value.startswith("{{"), ("Hardcoded multilateral key material in collection", field)
+
+
 def validate(contract, collection, root=ROOT):
     def references(node):
         if isinstance(node, dict):
@@ -69,6 +94,7 @@ def validate(contract, collection, root=ROOT):
     assert any(shape.get('type') == 'array' for shape in format_shapes), 'Legacy formats array missing'
     assert any({'items', 'nextCursor'}.issubset(shape.get('required', [])) for shape in format_shapes), 'Formats page missing'
     postman = list(requests(collection["item"]))
+    check_signature_methods(contract, postman, root)
     checked = 0
     modules = [("chat", "chat"), ("lookup-tables", "lookup-tables"),
                ("document-templates", "document-templates"), ("process", ""), ("mcp", "")]

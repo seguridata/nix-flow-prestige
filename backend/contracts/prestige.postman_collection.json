@@ -18,6 +18,18 @@
       "value": ""
     },
     {
+      "key": "multilateralCertificateB64",
+      "value": ""
+    },
+    {
+      "key": "multilateralPrivateKeyB64",
+      "value": ""
+    },
+    {
+      "key": "multilateralPassword",
+      "value": ""
+    },
+    {
       "key": "caseId",
       "value": ""
     },
@@ -237,6 +249,28 @@
             }
           },
           "raw": "{\n  \"method\": \"DIGITAL\",\n  \"consentAccepted\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "4b · Firmar multilateral (solicitud creada solo con MULTILATERAL; certificado y llave en base64)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": "{{baseUrl}}/signature-requests/{{requestId}}/actions/sign",
+        "body": {
+          "mode": "raw",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          },
+          "raw": "{\n  \"method\": \"MULTILATERAL\",\n  \"consentAccepted\": true,\n  \"multilateralCertificate\": \"{{multilateralCertificateB64}}\",\n  \"multilateralPrivateKey\": \"{{multilateralPrivateKeyB64}}\",\n  \"multilateralPassword\": \"{{multilateralPassword}}\"\n}"
         }
       }
     },

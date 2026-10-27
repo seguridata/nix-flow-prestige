@@ -2849,8 +2849,11 @@ components:
         documentId: { type: string }
         methods:
           type: array
-          description: Métodos de firma autorizados para esta solicitud; cada firmante elige uno de estos al firmar.
-          items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA] }
+          description: |
+            Métodos de firma autorizados para esta solicitud; cada firmante elige uno de estos al firmar.
+            MULTILATERAL es todo o nada: no se puede combinar con otros métodos (400 MULTILATERAL_EXCLUSIVE)
+            y exige que el servicio de firma multilateral esté configurado.
+          items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
         order: { type: string, enum: [SECUENCIAL, PARALELO] }
         requestedBy: { type: string }
         requestedByName: { type: string }
@@ -2869,8 +2872,27 @@ components:
       required: [signerId, method]
       properties:
         signerId: { type: string }
-        method: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA] }
+        method: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
         consentVersion: { type: string }
+        multilateralCertificate:
+          type: string
+          format: byte
+          maxLength: 22000
+          writeOnly: true
+          description: MULTILATERAL. Certificado del firmante en PEM, codificado en base64 (hasta 16 KB de PEM).
+        multilateralPrivateKey:
+          type: string
+          format: byte
+          maxLength: 22000
+          writeOnly: true
+          description: |
+            MULTILATERAL. Llave privada del firmante en PEM (con o sin cifrado), codificada en base64 (hasta 16 KB de PEM).
+            Solo se usa en memoria para firmar el hash; nunca se guarda ni se registra, y no llega al servicio remoto.
+        multilateralPassword:
+          type: string
+          maxLength: 256
+          writeOnly: true
+          description: MULTILATERAL. Contraseña de la llave privada. Nunca se guarda ni se registra.
 
     SignatureRequest:
       type: object
@@ -2880,7 +2902,7 @@ components:
         status: { type: string, enum: [PENDIENTE, EN_FIRMA, COMPLETADA, RECHAZADA, EXPIRADA] }
         methods:
           type: array
-          items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA] }
+          items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
         requestedBy: { type: string }
         requestedByName: { type: string }
         createdAt: { type: string, format: date-time }
@@ -2895,7 +2917,7 @@ components:
               role: { type: string, enum: [FIRMANTE, REVISOR] }
               status: { type: string, enum: [PENDIENTE, FIRMADO, RECHAZADO] }
               signedAt: { type: string, format: date-time, nullable: true }
-              usedMethod: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA] }
+              usedMethod: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
 
     LookupColumn:
       type: object

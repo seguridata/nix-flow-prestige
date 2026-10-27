@@ -2314,7 +2314,7 @@ export interface components {
              * @description Requerido salvo que `templateId` traiga sus propios `allowedMethods`.
              * @enum {string}
              */
-            methods?: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY";
+            methods?: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
             /** @enum {string} */
             order?: "SECUENCIAL" | "PARALELO";
             slaHours?: number;
@@ -2330,17 +2330,23 @@ export interface components {
             /** @enum {string} */
             kycPolicy?: "NONE" | "ONCE" | "EVERY_SIGN";
             /** @enum {string} */
-            allowedMethods: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY";
+            allowedMethods: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
             requirePasskey?: boolean;
             slaHours?: number;
         };
         ConsentAcceptDto: Record<string, never>;
         SignActionDto: {
             /** @enum {string} */
-            method: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY";
+            method: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
             biometricSessionId?: string;
             passkeyAssertionId?: string;
             consentAccepted?: boolean;
+            /** @description MULTILATERAL — certificado en PEM, en base64 (≤ 16 KB de PEM). */
+            multilateralCertificate?: string;
+            /** @description MULTILATERAL — llave privada en PEM, en base64 (≤ 16 KB de PEM). Nunca se guarda ni se registra. */
+            multilateralPrivateKey?: string;
+            /** @description MULTILATERAL — contraseña de la llave. Nunca se guarda ni se registra. */
+            multilateralPassword?: string;
         };
         RejectDto: {
             reason?: string;
