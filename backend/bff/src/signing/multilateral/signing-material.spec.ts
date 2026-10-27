@@ -1,35 +1,7 @@
-import { generateKeyPairSync, createVerify, X509Certificate } from 'node:crypto';
-import forge from 'node-forge';
+import { createVerify, X509Certificate } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { FIXTURE_PASSWORD as PASSWORD, makePemFixture as makeFixture } from './pem.fixture';
 import { parseSigningMaterial } from './signing-material';
-
-const PASSWORD = 'contraseña-secreta-de-prueba';
-
-interface Fixture {
-  certificatePem: string;
-  privateKeyPem: string;
-  encryptedKeyPem: string;
-}
-
-/** Certificado autofirmado de prueba; la llave se genera con `node:crypto` y el certificado con forge. */
-function makeFixture(opts: { notBefore?: Date; notAfter?: Date; cn?: string } = {}): Fixture {
-  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-  const encryptedKeyPem = privateKey
-    .export({ type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase: PASSWORD })
-    .toString();
-
-  const cert = forge.pki.createCertificate();
-  cert.publicKey = forge.pki.publicKeyFromPem(publicKey.export({ type: 'spki', format: 'pem' }).toString());
-  cert.serialNumber = '01a2b3c4d5';
-  cert.validity.notBefore = opts.notBefore ?? new Date(Date.now() - 86_400_000);
-  cert.validity.notAfter = opts.notAfter ?? new Date(Date.now() + 365 * 86_400_000);
-  const attrs = [{ name: 'commonName', value: opts.cn ?? 'Firmante de Prueba' }];
-  cert.setSubject(attrs);
-  cert.setIssuer(attrs);
-  cert.sign(forge.pki.privateKeyFromPem(privateKeyPem), forge.md.sha256.create());
-  return { certificatePem: forge.pki.certificateToPem(cert), privateKeyPem, encryptedKeyPem };
-}
 
 const good = makeFixture();
 
