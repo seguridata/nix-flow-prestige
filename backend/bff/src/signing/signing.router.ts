@@ -4,6 +4,7 @@ import { AcceptSignerAdapter } from './accept.adapter';
 import { AutographSignerAdapter } from './autograph.adapter';
 import { BiometricSignerAdapter } from './biometric.adapter';
 import { DigitalSignerAdapter } from './digital.adapter';
+import { MultilateralSignerAdapter } from './multilateral.adapter';
 import { PasskeySignerAdapter } from './passkey.adapter';
 import type {
   ReconcileResult,
@@ -23,6 +24,7 @@ export class SigningRouter {
     biometric: BiometricSignerAdapter,
     accept: AcceptSignerAdapter,
     passkey: PasskeySignerAdapter,
+    multilateral: MultilateralSignerAdapter,
   ) {
     this.byMethod = {
       DIGITAL: digital,
@@ -30,6 +32,7 @@ export class SigningRouter {
       BIOMETRICA: biometric,
       ACCEPT: accept,
       PASSKEY: passkey,
+      MULTILATERAL: multilateral,
     };
   }
 
