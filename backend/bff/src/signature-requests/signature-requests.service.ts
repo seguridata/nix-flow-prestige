@@ -50,6 +50,12 @@ const OPEN_REQUEST: RequestStatus[] = ['PENDIENTE', 'EN_FIRMA'];
 const OPEN_SIGNER: SignerStatus[] = ['PENDIENTE', 'EN_PROCESO'];
 /** La transacción de firma incluye I/O de storage y del adaptador (PAdES/biometría). */
 const SIGN_TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
+/**
+ * MULTILATERAL hace hasta 6 llamadas remotas en serie (inicio de sesión, crear, hash, registrar, finalizar y
+ * estado), cada una con hasta 15 s: 30 s no alcanzan, y un rollback con el servicio ya actualizado lo
+ * recupera el `MultilateralLedger`, pero conviene que no ocurra por tiempo.
+ */
+const MULTILATERAL_SIGN_TX_OPTIONS = { timeout: 120_000, maxWait: 10_000 };
 
 /** Respuesta mínima de `sign()`: nunca el PDF ni datos de otros firmantes. */
 export interface SignOutcome {
@@ -1026,7 +1032,7 @@ export class SignatureRequestsService {
         include: INCLUDE_SIGNERS,
       });
       return { kind: 'signed', request: updated, signerRowId: signer.id, signed, strokeObjectKey, onBehalfOf };
-    }, SIGN_TX_OPTIONS);
+    }, body.method === 'MULTILATERAL' ? MULTILATERAL_SIGN_TX_OPTIONS : SIGN_TX_OPTIONS);
 
     const request = result.request;
     if (result.kind === 'noop') return this.outcome(request, result.signerRowId);

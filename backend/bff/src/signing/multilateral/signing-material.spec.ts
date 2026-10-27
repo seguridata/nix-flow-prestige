@@ -1,7 +1,7 @@
-import { createVerify, X509Certificate } from 'node:crypto';
+import { createVerify, generateKeyPairSync, X509Certificate } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_PASSWORD as PASSWORD, makePemFixture as makeFixture } from './pem.fixture';
-import { parseSigningMaterial } from './signing-material';
+import { assertRsaKey, parseSigningMaterial } from './signing-material';
 
 const good = makeFixture();
 
@@ -104,5 +104,24 @@ describe('parseSigningMaterial', () => {
         password: 'x'.repeat(257),
       }),
     ).toThrowError(expect.objectContaining({ response: expect.objectContaining({ error: 'INVALID_SIGNING_MATERIAL' }) }));
+  });
+});
+
+describe('assertRsaKey', () => {
+  it('acepta una llave RSA', () => {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    expect(() => assertRsaKey(privateKey)).not.toThrow();
+  });
+
+  it('rechaza una llave EC con INVALID_SIGNING_MATERIAL antes de llamar al servicio', () => {
+    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    expect(() => assertRsaKey(privateKey)).toThrowError(
+      expect.objectContaining({ status: 400, response: expect.objectContaining({ error: 'INVALID_SIGNING_MATERIAL' }) }),
+    );
+  });
+
+  it('rechaza una llave RSA-PSS, que no es RSA PKCS#1 v1.5', () => {
+    const { privateKey } = generateKeyPairSync('rsa-pss', { modulusLength: 2048 });
+    expect(() => assertRsaKey(privateKey)).toThrowError(expect.objectContaining({ status: 400 }));
   });
 });

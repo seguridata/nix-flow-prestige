@@ -5,6 +5,7 @@ import { LOG_REDACT_PATHS } from '../../common/log-redaction';
 import { MultilateralSignerAdapter } from '../multilateral.adapter';
 import type { SignCommand } from '../signer-adapter';
 import { MultilateralClient } from './multilateral.client';
+import type { MultilateralLedger } from './multilateral.ledger';
 import { FIXTURE_PASSWORD, makePemFixture } from './pem.fixture';
 
 const fixture = makePemFixture();
@@ -30,6 +31,14 @@ function command(password: string = FIXTURE_PASSWORD): SignCommand {
     multilateral: { certificatePem: fixture.certificatePem, privateKeyPem: fixture.encryptedKeyPem, password },
   };
 }
+
+/** Libro vacío: ninguna firma registrada antes, y lo que se anote no sale a ningún lado. */
+const emptyLedger = () =>
+  ({
+    registered: async () => null,
+    recordProcess: async () => undefined,
+    recordRegistered: async () => undefined,
+  }) as unknown as MultilateralLedger;
 
 type Route = (url: string, init: RequestInit) => Response | Promise<Response>;
 
@@ -57,7 +66,7 @@ async function runAndCollect(cmd: SignCommand): Promise<string> {
   ];
   let caught: unknown;
   try {
-    await new MultilateralSignerAdapter(new MultilateralClient()).sign(cmd);
+    await new MultilateralSignerAdapter(new MultilateralClient(), emptyLedger()).sign(cmd);
   } catch (e) {
     caught = e;
   } finally {

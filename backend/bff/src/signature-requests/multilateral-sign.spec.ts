@@ -47,6 +47,8 @@ function makeService(opts: Opts = {}) {
     signers: [maria, juan],
   };
   const order: string[] = [];
+  // Registra las opciones con que se abre la transacción de firma (tiempo límite).
+  const transaction = vi.fn(async (fn: (tx: unknown) => unknown, _options?: { timeout?: number }) => fn(prisma));
   const signatureRequestUpdate = vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...request, ...data }));
   const documentUpdate = vi.fn(async () => ({}));
   const prisma = {
@@ -65,7 +67,7 @@ function makeService(opts: Opts = {}) {
       order.push('lock');
       return [];
     }),
-    $transaction: async (fn: (tx: unknown) => unknown) => fn(prisma),
+    $transaction: transaction,
   } as unknown as PrismaService;
 
   const sign = vi.fn(async () => {
@@ -104,7 +106,7 @@ function makeService(opts: Opts = {}) {
     undefined as never,
     policy as never,
   );
-  return { svc, sign, signing, storage, collab, signatureRequestUpdate, documentUpdate, order };
+  return { svc, sign, signing, storage, collab, signatureRequestUpdate, documentUpdate, order, transaction };
 }
 
 const body = (extra: Record<string, unknown> = {}) => ({
@@ -168,6 +170,17 @@ describe('SignatureRequestsService.sign — MULTILATERAL', () => {
     expect(command.method).toBe('MULTILATERAL');
     expect(command.multilateral).toEqual({ certificatePem: CERT_PEM, privateKeyPem: KEY_PEM, password: PASSWORD });
     expect(command.multilateralProcessId).toBe('ml-previo');
+  });
+
+  it('la transacción de MULTILATERAL aguanta todas las llamadas remotas; los demás métodos conservan el tiempo normal', async () => {
+    const multi = makeService({ signResult: { pending: true, pendingRef: 'x' } });
+    await multi.svc.signFromPublicLink('sr-1', body());
+    // Hasta 6 llamadas remotas de 15 s: 30 s no alcanzan y un rollback dejaría el servicio y Prestige desincronizados.
+    expect((multi.transaction.mock.calls[0]![1] as { timeout: number }).timeout).toBeGreaterThanOrEqual(120_000);
+
+    const other = makeService({ methods: ['ACCEPT'], signResult: { pending: true, pendingRef: 'x' } });
+    await other.svc.signFromPublicLink('sr-1', { signerId: 'maria', method: 'ACCEPT', consentAccepted: true });
+    expect((other.transaction.mock.calls[0]![1] as { timeout: number }).timeout).toBe(30_000);
   });
 
   it('toma el bloqueo de la fila del documento antes de llamar al adaptador', async () => {

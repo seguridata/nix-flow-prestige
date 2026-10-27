@@ -154,6 +154,27 @@ model SignatureRequest {
   @@index([tenantId, createdAt])
 }
 
+/// Firma multilateral — libro durable de lo que el servicio remoto YA tiene registrado. Se escribe FUERA de la
+/// transacción de firma: si esa transacción hace rollback (tiempo agotado, fallo posterior), el reintento sabe que
+/// la firma ya existe en el servicio y no la registra dos veces ni pierde el proceso remoto.
+model MultilateralSignature {
+  id                 String   @id @default(uuid())
+  signatureRequestId String
+  /// Actor que firmó (el `signerId` del comando de firma).
+  signerId           String
+  processId          String
+  /// SHA-256 (hex) del PKCS#7: el `signatureHash` de la evidencia.
+  signatureHash      String
+  /// PKCS#7 enviado al servicio, en base64. Es público: no contiene llave ni contraseña.
+  pkcs7              String
+  /// Serial, sujeto, emisor y vigencia del certificado (público).
+  certificate        Json
+  createdAt          DateTime @default(now())
+
+  @@unique([signatureRequestId, signerId])
+  @@index([processId])
+}
+
 enum SignerStatus {
   PENDIENTE
   /// Fase B — firma en curso (claim atómico); un método asíncrono puede dejarla aquí.

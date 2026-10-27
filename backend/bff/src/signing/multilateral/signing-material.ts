@@ -1,4 +1,4 @@
-import { X509Certificate, createPrivateKey, sign } from 'node:crypto';
+import { type KeyObject, X509Certificate, createPrivateKey, sign } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 
 export interface SigningMaterialInput {
@@ -32,6 +32,14 @@ function invalid(message: string): BadRequestException {
 
 const oneLine = (dn: string) => dn.split('\n').join(', ');
 
+/**
+ * El PKCS#7 declara `rsaEncryption` + SHA-256: una llave EC o RSA-PSS firmaría con otro algoritmo y el
+ * servicio rechazaría la firma cuando el proceso remoto ya existe. Se rechaza antes de tocar el servicio.
+ */
+export function assertRsaKey(key: KeyObject): void {
+  if (key.asymmetricKeyType !== 'rsa') throw invalid('La llave privada debe ser RSA');
+}
+
 export function parseSigningMaterial(input: SigningMaterialInput, now: Date = new Date()): SigningMaterial {
   const { certificatePem, privateKeyPem, password } = input;
   if (certificatePem.length > MAX_PEM_CHARS || privateKeyPem.length > MAX_PEM_CHARS || (password?.length ?? 0) > MAX_PASSWORD_CHARS) {
@@ -60,6 +68,7 @@ export function parseSigningMaterial(input: SigningMaterialInput, now: Date = ne
   } catch {
     throw invalid('No se pudo abrir la llave privada: revisa el archivo y la contraseña');
   }
+  assertRsaKey(key);
   if (!certificate.checkPrivateKey(key)) throw invalid('La llave privada no corresponde al certificado');
 
   return {

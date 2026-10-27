@@ -7,6 +7,7 @@ import {
   parseHash,
   parseLogin,
   parseStatus,
+  parseUpdate,
 } from './multilateral-responses';
 
 export type { MultilateralState };
@@ -88,10 +89,11 @@ export class MultilateralClient {
   }
 
   async registerSignature(processId: string, input: { serial: string; pkcs7: Buffer; name: string }): Promise<void> {
-    await this.call('registrar firma', 'POST', `/multilateral/update/${encodeURIComponent(processId)}`, {
+    const body = await this.call('registrar firma', 'POST', `/multilateral/update/${encodeURIComponent(processId)}`, {
       serial: input.serial,
       signedMessage: { base64: true, data: input.pkcs7.toString('base64'), name: input.name },
     });
+    this.parse(() => parseUpdate(body));
   }
 
   async finalize(processId: string): Promise<{ signedPdf?: Buffer }> {

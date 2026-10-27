@@ -40,6 +40,19 @@ export function parseHash(body: unknown): Buffer {
   return bytes;
 }
 
+/**
+ * Paso 5. Un cuerpo vacío o sin señales de error es correcto; un 200 con `error`, `errors` o un estado de
+ * falla no debe darse por una firma registrada.
+ */
+export function parseUpdate(body: unknown): void {
+  const root = obj(body);
+  const errors = root.errors;
+  const status = typeof root.status === 'string' ? root.status.toUpperCase() : '';
+  if (root.error || (Array.isArray(errors) && errors.length > 0) || /FAIL|ERR|RECHAZ/.test(status)) {
+    throw new UnexpectedResponseError('El servicio no registró la firma');
+  }
+}
+
 function pdfFrom(body: unknown): Buffer | undefined {
   const root = obj(body);
   const candidates = [root.document, root.signedDocument, root.data, obj(root.document).data, obj(root.signedDocument).data];

@@ -134,6 +134,22 @@ describe('MultilateralClient', () => {
     });
   });
 
+  it('registerSignature acepta un 200 vacío o con estado correcto', async () => {
+    happyService({ '/multilateral/update/': () => json(200, { status: 'OK' }) });
+    await expect(
+      new MultilateralClient().registerSignature('ml-1', { serial: '1', pkcs7: Buffer.from('p7'), name: 'F.pdf' }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('registerSignature rechaza un 200 cuyo cuerpo declara un error', async () => {
+    for (const body of [{ error: 'firma inválida' }, { errors: ['x'] }, { status: 'ERROR' }, { status: 'FAILED' }]) {
+      happyService({ '/multilateral/update/': () => json(200, body) });
+      await expect(
+        new MultilateralClient().registerSignature('ml-1', { serial: '1', pkcs7: Buffer.from('p7'), name: 'F.pdf' }),
+      ).rejects.toMatchObject({ response: { error: 'MULTILATERAL_REJECTED' } });
+    }
+  });
+
   it('finalize usa GET con /false y devuelve el PDF firmado', async () => {
     const fetchMock = happyService();
     const out = await new MultilateralClient().finalize('ml-1');
