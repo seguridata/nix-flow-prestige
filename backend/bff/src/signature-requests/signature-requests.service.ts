@@ -34,7 +34,10 @@ import { SignaturePolicyService } from '../signing/signature-policy';
 import { TenantIdResolver } from '../prisma/tenant-id-resolver';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
-import { allowedMethodsForRequest, creationWarnings } from './allowed-methods';
+import { allowedMethodsForRequest, assertMultilateralExclusive, creationWarnings } from './allowed-methods';
+
+/** El material de firma viaja en base64 (JSON); se decodifica a PEM justo antes de entregarlo al adaptador. */
+const decodePem = (base64: string): string => Buffer.from(base64, 'base64').toString('utf8');
 import { STABLE_ORDER, finishPage, mapPage, pageArgs, prismaPage, type PageQueryDto } from '../common/pagination';
 
 export type { SignatureMethod, SigningOrder, SignerRole, KycPolicy };
@@ -220,6 +223,7 @@ export class SignatureRequestsService {
     requirePasskey?: boolean;
     slaHours?: number;
   }) {
+    assertMultilateralExclusive(body.allowedMethods);
     return this.prisma.envelopeTemplate.create({
       data: {
         tenantId: body.tenantId,
@@ -297,6 +301,16 @@ export class SignatureRequestsService {
     const methods = body.methods?.length ? body.methods : (template?.allowedMethods ?? []);
     if (!methods.length) {
       throw new BadRequestException('Debes autorizar al menos un método de firma');
+    }
+    // MULTILATERAL es todo o nada, venga la lista del cuerpo o de la plantilla.
+    assertMultilateralExclusive(methods);
+    if (methods.includes('MULTILATERAL')) {
+      const multilateral = this.signing.capabilities().find((c) => c.method === 'MULTILATERAL');
+      if (multilateral && multilateral.configured === false) {
+        throw new BadRequestException(
+          'El método MULTILATERAL no está disponible: el servicio de firma multilateral no está configurado',
+        );
+      }
     }
     const requirePasskey = body.requirePasskey ?? template?.requirePasskey ?? false;
     const kycPolicy = body.kycPolicy ?? template?.kycPolicy ?? 'NONE';
@@ -669,6 +683,8 @@ export class SignatureRequestsService {
       biometricSessionId?: string;
       /** Verificación WebAuthn ya resuelta en `/passkey/finish`, pendiente de consumir. */
       passkeyAssertionId?: string;
+      /** MULTILATERAL: certificado y llave en PEM codificados en base64, y la contraseña de la llave. Nunca se guardan. */
+      multilateral?: { certificate: string; privateKey: string; password?: string };
       consentAccepted?: boolean;
       /** IP y user-agent REALES de la conexión (los pone el controller, no el cliente). */
       ip?: string;
@@ -691,6 +707,14 @@ export class SignatureRequestsService {
     if (before.expiresAt && before.expiresAt.getTime() <= Date.now()) {
       await this.expire(before);
       throw new GoneException({ error: 'REQUEST_EXPIRED', message: 'La solicitud de firma expiró' });
+    }
+
+    // Falla antes de consentimiento, storage o adaptadores: sin material no hay nada que firmar.
+    if (body.method === 'MULTILATERAL' && !body.multilateral) {
+      throw new BadRequestException({
+        error: 'MULTILATERAL_MATERIAL_REQUIRED',
+        message: 'La firma multilateral exige certificado, llave privada y contraseña',
+      });
     }
 
     if (body.consentAccepted) {
@@ -912,7 +936,20 @@ export class SignatureRequestsService {
           : undefined,
         biometricSessionId: body.biometricSessionId,
         passkeyAssertionId: body.passkeyAssertionId,
+        ...(body.method === 'MULTILATERAL' && body.multilateral
+          ? {
+              multilateral: {
+                certificatePem: decodePem(body.multilateral.certificate),
+                privateKeyPem: decodePem(body.multilateral.privateKey),
+                password: body.multilateral.password,
+              },
+              multilateralProcessId: request.multilateralProcessId ?? undefined,
+              // Mismo criterio que `allSigned`: ningún otro firmante sin firmar.
+              isLastSigner: request.signers.every((s) => s.id === signer.id || s.status === 'FIRMADO'),
+            }
+          : {}),
       });
+      const processData = signed.multilateralProcessId ? { multilateralProcessId: signed.multilateralProcessId } : {};
 
       // Fase B — firma asíncrona: el adaptador la inició pero falta la
       // confirmación del proveedor (2FA / biometría). Volvemos a PENDIENTE con
@@ -929,7 +966,7 @@ export class SignatureRequestsService {
         });
         const stillPending = await tx.signatureRequest.update({
           where: { id, tenantId },
-          data: { status: 'EN_FIRMA' },
+          data: { status: 'EN_FIRMA', ...processData },
           include: INCLUDE_SIGNERS,
         });
         return { kind: 'pending', request: stillPending, signerRowId: signer.id, signed };
@@ -985,7 +1022,7 @@ export class SignatureRequestsService {
 
       const updated = await tx.signatureRequest.update({
         where: { id, tenantId },
-        data: { status: allSigned ? 'COMPLETADA' : 'EN_FIRMA' },
+        data: { status: allSigned ? 'COMPLETADA' : 'EN_FIRMA', ...processData },
         include: INCLUDE_SIGNERS,
       });
       return { kind: 'signed', request: updated, signerRowId: signer.id, signed, strokeObjectKey, onBehalfOf };
@@ -1074,6 +1111,7 @@ export class SignatureRequestsService {
         provider: sr.provider,
         signatureHash: sr.signatureHash,
         certificate: sr.certificate,
+        multilateralProcessId: sr.multilateralProcessId,
         eventTimestamp,
         strokeObjectKey: result.strokeObjectKey,
       },

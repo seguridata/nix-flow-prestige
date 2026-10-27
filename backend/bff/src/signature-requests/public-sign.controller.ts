@@ -25,7 +25,7 @@ import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
 import { allowedMethodsForRequest } from './allowed-methods';
 import { SignatureRequestsService } from './signature-requests.service';
-import { ConsentAcceptDto, PasskeyFinishDto, PublicRejectDto, SignActionDto } from './dto';
+import { ConsentAcceptDto, PasskeyFinishDto, PublicRejectDto, SignActionDto, multilateralFrom } from './dto';
 
 const MAX_STROKE_BYTES = 2 * 1024 * 1024;
 
@@ -186,6 +186,7 @@ export class PublicSignController {
           consentAccepted: body.consentAccepted,
           biometricSessionId: body.biometricSessionId,
           passkeyAssertionId: body.passkeyAssertionId,
+          multilateral: multilateralFrom(body),
           ip,
           userAgent,
         },

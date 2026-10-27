@@ -2,6 +2,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBase64,
   IsBoolean,
   IsEmail,
   IsIn,
@@ -20,7 +21,7 @@ import { Transform, Type } from 'class-transformer';
 import { PageQueryDto } from '../common/pagination';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 
-const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY'] as const;
+const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY', 'MULTILATERAL'] as const;
 const ORDERS = ['SECUENCIAL', 'PARALELO'] as const;
 const ROLES = ['FIRMANTE', 'REVISOR'] as const;
 const KYC_POLICIES = ['NONE', 'ONCE', 'EVERY_SIGN'] as const;
@@ -82,6 +83,41 @@ export class SignActionDto {
 
   @IsOptional() @Transform(toBool) @IsBoolean()
   consentAccepted?: boolean;
+
+  /** MULTILATERAL — certificado en PEM, en base64 (≤ 16 KB de PEM). */
+  @IsOptional() @IsString() @MaxLength(22_000) @IsBase64()
+  multilateralCertificate?: string;
+
+  /** MULTILATERAL — llave privada en PEM, en base64 (≤ 16 KB de PEM). Nunca se guarda ni se registra. */
+  @IsOptional() @IsString() @MaxLength(22_000) @IsBase64()
+  multilateralPrivateKey?: string;
+
+  /** MULTILATERAL — contraseña de la llave. Nunca se guarda ni se registra. */
+  @IsOptional() @IsString() @MaxLength(256)
+  multilateralPassword?: string;
+}
+
+/** Material de firma MULTILATERAL tal como lo espera el servicio; `undefined` si faltan certificado o llave. */
+export function multilateralFrom(
+  body: Pick<SignActionDto, 'multilateralCertificate' | 'multilateralPrivateKey' | 'multilateralPassword'>,
+): { certificate: string; privateKey: string; password?: string } | undefined {
+  if (!body.multilateralCertificate || !body.multilateralPrivateKey) return undefined;
+  return {
+    certificate: body.multilateralCertificate,
+    privateKey: body.multilateralPrivateKey,
+    password: body.multilateralPassword,
+  };
+}
+
+/** Carga de firma para el servicio: campos explícitos, sin copiar los campos planos del material. */
+export function toSignPayload(body: SignActionDto) {
+  return {
+    method: body.method,
+    biometricSessionId: body.biometricSessionId,
+    passkeyAssertionId: body.passkeyAssertionId,
+    consentAccepted: body.consentAccepted,
+    multilateral: multilateralFrom(body),
+  };
 }
 
 export class PasskeyFinishDto {
