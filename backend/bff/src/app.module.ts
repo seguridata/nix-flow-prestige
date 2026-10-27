@@ -36,6 +36,7 @@ import { AiModule } from './ai/ai.module';
 import { ChatModule } from './chat/chat.module';
 import { LookupTablesModule } from './lookup-tables/lookup-tables.module';
 import { TenantObservabilityInterceptor } from './common/tenant-observability.interceptor';
+import { LOG_REDACT_PATHS } from './common/log-redaction';
 import { McpModule } from './mcp/mcp.module';
 
 /** Misma instancia dinámica para AppModule y ThrottleGuardModule (comparten opciones y storage). */
@@ -62,7 +63,7 @@ class ThrottleGuardModule {}
           process.env.NODE_ENV !== 'production'
             ? { target: 'pino-pretty', options: { singleLine: true, translateTime: 'SYS:HH:MM:ss' } }
             : undefined,
-        redact: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-prestige-worker-token"]'],
+        redact: [...LOG_REDACT_PATHS],
         // Correlación: lee/genera `x-correlation-id` y lo devuelve en la respuesta.
         genReqId,
         // tenantId/actorId salen de `req.user` (se evalúa al cerrar la petición, ya autenticada).
