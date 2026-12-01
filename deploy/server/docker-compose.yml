@@ -112,7 +112,7 @@ services:
     networks: [internal]
 
   keycloak:
-    image: prestige-keycloak:26.0
+    image: prestige-keycloak:26.8
     container_name: prestige-keycloak
     restart: unless-stopped
     command: ["start", "--optimized", "--import-realm"]

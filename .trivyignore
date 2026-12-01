@@ -1,0 +1,7 @@
+# Excepciones del escaneo de imágenes (Trivy). Cada una lleva su motivo y se revisa al actualizar la dependencia.
+
+# @opentelemetry/propagator-jaeger 1.27.0 llega por @opentelemetry/sdk-trace-node 1.27.0 (dependencia de @temporalio/worker).
+# La corrección solo existe en la 2.x, incompatible con el resto de paquetes OpenTelemetry 1.x que fija Temporal. El BFF no
+# configura el propagador Jaeger (solo se activa con OTEL_PROPAGATORS=jaeger) y no procesa cabeceras uber-trace-id.
+# Retirar cuando @temporalio/worker suba a OpenTelemetry 2.x.
+CVE-2026-59892

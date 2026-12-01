@@ -27,8 +27,8 @@ Estimación de memoria de este compose: ~1.6 GB (BFF 0.5, Keycloak 0.6, worker 0
 1. **Imágenes** (se construyen fuera del servidor, porque compilar Next y Nest en 3.8 GB es el pico más peligroso):
    ```bash
    docker build -f backend/bff/Dockerfile -t prestige-bff:prod .
-   docker build -f deploy/keycloak/Dockerfile -t prestige-keycloak:26.0 .
-   docker save prestige-bff:prod prestige-keycloak:26.0 | gzip | ssh servidor 'gunzip | docker load'
+   docker build -f deploy/keycloak/Dockerfile -t prestige-keycloak:26.8 .
+   docker save prestige-bff:prod prestige-keycloak:26.8 | gzip | ssh servidor 'gunzip | docker load'
    ```
 2. **`prestige.env` en el servidor**, con permisos 600 (el compose lo recibe con `--env-file prestige.env`). Los secretos aleatorios (`STORAGE_MASTER_KEY`, `WORKER_SHARED_SECRET`, `PKI_PASSPHRASE`, contraseñas de Postgres y de Keycloak) se generan allí con `openssl rand -base64 32` y no pasan por el repo.
 3. **Realm de Keycloak**: partir de `deploy/keycloak/prestige-realm.prod.json` (sin usuarios demo) y sustituir el origen de ejemplo por la URL pública de la web. Colocarlo como `prestige-realm.prod.json` junto al compose.
