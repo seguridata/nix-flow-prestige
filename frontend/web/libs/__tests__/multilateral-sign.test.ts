@@ -179,6 +179,13 @@ describe("prepareMultilateralSigner — validar antes de pedir el hash", () => {
     expect(Buffer.from(signer.certificatePemBase64, "base64").toString("utf8")).toBe(fx.certificatePem);
   });
 
+  it("con un .pem combinado (llave + certificado) solo viaja el certificado, nunca la llave", async () => {
+    const signer = await prepare({ certificatePem: `${fx.plain}\n${fx.certificatePem}` });
+    const sent = Buffer.from(signer.certificatePemBase64, "base64").toString("utf8");
+    expect(sent).not.toMatch(/PRIVATE KEY/);
+    expect(sent).toMatch(/BEGIN CERTIFICATE/);
+  });
+
   it("un hash inválido se rechaza al firmar", async () => {
     const signer = await prepare();
     expect(() => signer.signHash("ab".repeat(20), NOW)).toThrow(/hash/i);

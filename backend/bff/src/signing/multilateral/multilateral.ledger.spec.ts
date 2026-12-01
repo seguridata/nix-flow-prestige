@@ -31,6 +31,12 @@ function setup(requests: Record<string, string | null> = { 'sr-1': null }) {
         Object.assign(row, data);
         return { count: 1 };
       },
+      deleteMany: async ({ where }: { where: { signatureRequestId: string; signerId: string; state: string } }) => {
+        const k = key(where.signatureRequestId, where.signerId);
+        if (rows.get(k)?.state !== where.state) return { count: 0 };
+        rows.delete(k);
+        return { count: 1 };
+      },
       upsert: async ({ where, create, update }: { where: never; create: Row; update: Record<string, unknown> }) => {
         const existing = rows.get(at(where));
         if (existing) Object.assign(existing, update);
@@ -58,6 +64,19 @@ const begun = {
   certificate: CERTIFICATE,
 };
 const registered = { signatureRequestId: 'sr-1', signerId: 'maria', processId: 'ml-9', signatureHash: 'h'.repeat(64), pkcs7: 'UDc=', certificate: CERTIFICATE };
+
+describe('MultilateralLedger — descartar un BEGUN', () => {
+  it('borra el BEGUN pero nunca una firma ya registrada', async () => {
+    const { ledger } = setup();
+    await ledger.recordBegun(begun);
+    await ledger.discardBegun('sr-1', 'maria');
+    await expect(ledger.begun('sr-1', 'maria')).resolves.toBeNull();
+
+    await ledger.recordRegistered(registered);
+    await ledger.discardBegun('sr-1', 'maria');
+    await expect(ledger.registered('sr-1', 'maria')).resolves.not.toBeNull();
+  });
+});
 
 describe('MultilateralLedger — pedir el hash (BEGUN)', () => {
   it('begun devuelve null si no hay nada', async () => {

@@ -173,6 +173,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     } catch (error) {
       // El servicio rechazó la firma: lo más probable es un hash que ya no vale; se repite desde `begin`.
       if (error instanceof HttpException && (error.getResponse() as { error?: string })?.error === 'MULTILATERAL_REJECTED') {
+        await this.ledger.discardBegun(command.signatureRequestId, command.signerId);
         throw conflict('MULTILATERAL_HASH_STALE', 'El servicio rechazó la firma; vuelve a pedir el hash y firma de nuevo');
       }
       throw error;

@@ -108,7 +108,8 @@ export async function prepareMultilateralSigner(input: PrepareInput): Promise<Mu
   const offset = tbs[0]!.tagClass === Class.CONTEXT_SPECIFIC && tbs[0]!.type === 0 ? 1 : 0;
 
   return {
-    certificatePemBase64: forge.util.encode64(forge.util.encodeUtf8(input.certificatePem)),
+    // Solo el bloque CERTIFICATE: un .pem combinado (llave + certificado) nunca debe viajar completo al BFF.
+    certificatePemBase64: forge.util.encode64(forge.pem.encode({ type: "CERTIFICATE", body: certificateDer })),
 
     signHash(hashHex: string, signedAt: Date = new Date()): string {
       if (!HEX_SHA256.test(hashHex)) throw new Error("El hash a firmar no es válido.");

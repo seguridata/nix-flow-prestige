@@ -88,6 +88,11 @@ export class MultilateralLedger {
     await this.prisma.multilateralSignature.create({ data: { signatureRequestId, signerId, state: 'BEGUN', ...data } });
   }
 
+  /** Descarta un BEGUN (el servicio rechazó la firma): el siguiente `begin` pide un hash nuevo. Nunca toca un REGISTERED. */
+  async discardBegun(signatureRequestId: string, signerId: string): Promise<void> {
+    await this.prisma.multilateralSignature.deleteMany({ where: { signatureRequestId, signerId, state: 'BEGUN' } });
+  }
+
   /** Convierte el BEGUN en firma registrada; sin BEGUN la crea, y si ya estaba registrada no la pisa. */
   async recordRegistered(input: RegisteredSignature & Key): Promise<void> {
     const { signatureRequestId, signerId, ...signature } = input;

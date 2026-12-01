@@ -53,6 +53,9 @@ function memoryLedger(seed: { begun?: Partial<BegunSignature>; registered?: Regi
     recordBegun: vi.fn(async (input: Omit<BegunSignature, 'begunAt'>) => {
       begunRow = { ...input, begunAt: new Date() };
     }),
+    discardBegun: vi.fn(async () => {
+      begunRow = null;
+    }),
     recordRegistered: vi.fn(async (input: RegisteredSignature) => {
       registeredRow = input;
       begunRow = null;
@@ -235,6 +238,9 @@ describe('MultilateralSignerAdapter.sign', () => {
     const { adapter: a, ledger } = adapter(client, memoryLedger({ begun: {} }));
     await expect(a.sign(sign())).rejects.toMatchObject({ status: 409, response: { error: 'MULTILATERAL_HASH_STALE' } });
     expect(ledger.recordRegistered).not.toHaveBeenCalled();
+    // El BEGUN se descarta: el reintento desde begin debe pedir un hash NUEVO, no reutilizar el rechazado.
+    expect(ledger.discardBegun).toHaveBeenCalledWith('sr-1', 'maria');
+    expect(await ledger.begun()).toBeNull();
   });
 
   it('si el servicio no está disponible propaga ese error tal cual', async () => {

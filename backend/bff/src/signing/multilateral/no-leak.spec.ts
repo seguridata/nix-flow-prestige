@@ -36,6 +36,7 @@ function begunLedger(): MultilateralLedger {
     recordProcess: async (_r: string, _t: string, p: string) => p,
     recordBegun: async () => undefined,
     recordRegistered: async () => undefined,
+    discardBegun: async () => undefined,
   } as unknown as MultilateralLedger;
 }
 
