@@ -1,0 +1,155 @@
+// @vitest-environment node
+import { X509Certificate, createVerify, generateKeyPairSync } from "node:crypto";
+import forge from "node-forge";
+import { describe, expect, it } from "vitest";
+
+import { signMultilateralHash } from "@/libs/multilateral-sign";
+
+const PASSWORD = "contraseña-secreta-de-prueba";
+const HASH = "ab".repeat(32);
+const NOW = new Date("2026-12-01T12:00:00Z");
+
+interface Fixture {
+  certificatePem: string;
+  /** PKCS#8 sin cifrar. */
+  plain: string;
+  /** PKCS#1 sin cifrar. */
+  plainPkcs1: string;
+  encrypted: (cipher: "aes-256-cbc" | "aes-128-cbc" | "des-ede3-cbc") => string;
+  encryptedPkcs1: string;
+}
+
+function makeFixture(opts: { cn?: string; notBefore?: Date; notAfter?: Date } = {}): Fixture {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const cert = forge.pki.createCertificate();
+  cert.publicKey = forge.pki.publicKeyFromPem(publicKey.export({ type: "spki", format: "pem" }).toString());
+  cert.serialNumber = "01a2b3c4d5";
+  cert.validity.notBefore = opts.notBefore ?? new Date("2026-01-01T00:00:00Z");
+  cert.validity.notAfter = opts.notAfter ?? new Date("2036-01-01T00:00:00Z");
+  const attrs = [{ name: "commonName", value: opts.cn ?? "Firmante de Prueba" }];
+  cert.setSubject(attrs);
+  cert.setIssuer(attrs);
+  cert.sign(forge.pki.privateKeyFromPem(privateKey.export({ type: "pkcs8", format: "pem" }).toString()), forge.md.sha256.create());
+  return {
+    certificatePem: forge.pki.certificateToPem(cert),
+    plain: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    plainPkcs1: privateKey.export({ type: "pkcs1", format: "pem" }).toString(),
+    encrypted: (cipher) => privateKey.export({ type: "pkcs8", format: "pem", cipher, passphrase: PASSWORD }).toString(),
+    encryptedPkcs1: privateKey.export({ type: "pkcs1", format: "pem", cipher: "aes-256-cbc", passphrase: PASSWORD }).toString(),
+  };
+}
+
+const fx = makeFixture();
+const input = (over: Partial<Parameters<typeof signMultilateralHash>[0]> = {}) => ({
+  certificatePem: fx.certificatePem,
+  privateKeyPem: fx.plain,
+  password: "",
+  hashHex: HASH,
+  now: NOW,
+  ...over,
+});
+
+const { asn1 } = forge;
+type Node = forge.asn1.Asn1;
+const kids = (n: Node | undefined): Node[] => (Array.isArray(n?.value) ? (n!.value as Node[]) : []);
+
+/** Verificación independiente: estructura RFC 5652, digest del atributo y firma RSA-SHA256 con `node:crypto`. */
+function inspect(pkcs7B64: string, certificatePem: string) {
+  const root = asn1.fromDer(forge.util.createBuffer(Buffer.from(pkcs7B64, "base64").toString("binary")));
+  const signedData = kids(kids(root)[1])[0]!;
+  const fields = kids(signedData);
+  const signerInfo = kids(fields[fields.length - 1])[0]!;
+  const [, , , signedAttrs, , signature] = kids(signerInfo);
+  const attrs = kids(signedAttrs);
+  const digestAttr = attrs.find((a) => asn1.derToOid(kids(a)[0]!.value as string) === "1.2.840.113549.1.9.4")!;
+  const digest = Buffer.from(String(kids(kids(digestAttr)[1])[0]!.value), "binary");
+  const signedBytes = Buffer.from(asn1.toDer(asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SET, true, attrs)).getBytes(), "binary");
+  const valid = createVerify("sha256")
+    .update(signedBytes)
+    .verify(new X509Certificate(certificatePem).publicKey, Buffer.from(String(signature!.value), "binary"));
+  const embedded = fields.find((f) => f.tagClass === asn1.Class.CONTEXT_SPECIFIC && f.type === 0);
+  const embeddedDer = embedded ? Buffer.from(asn1.toDer(kids(embedded)[0]!).getBytes(), "binary") : undefined;
+  return { digest, valid, embeddedDer };
+}
+
+describe("signMultilateralHash — llaves", () => {
+  it.each([
+    ["PKCS#8 sin cifrar", () => ({ privateKeyPem: fx.plain })],
+    ["PKCS#1 sin cifrar", () => ({ privateKeyPem: fx.plainPkcs1 })],
+    ["PKCS#8 cifrada con AES-256", () => ({ privateKeyPem: fx.encrypted("aes-256-cbc"), password: PASSWORD })],
+    ["PKCS#8 cifrada con AES-128", () => ({ privateKeyPem: fx.encrypted("aes-128-cbc"), password: PASSWORD })],
+    ["PKCS#8 cifrada con 3DES", () => ({ privateKeyPem: fx.encrypted("des-ede3-cbc"), password: PASSWORD })],
+    ["PKCS#1 cifrada", () => ({ privateKeyPem: fx.encryptedPkcs1, password: PASSWORD })],
+  ])("firma con una llave %s", async (_name, over) => {
+    const pkcs7 = await signMultilateralHash(input(over()));
+    const out = inspect(pkcs7, fx.certificatePem);
+    expect(out.valid).toBe(true);
+    expect(out.digest.equals(Buffer.from(HASH, "hex"))).toBe(true);
+  });
+});
+
+describe("signMultilateralHash — resultado", () => {
+  it("incrusta el certificado EXACTO de la entrada (mismos bytes DER que verá el BFF)", async () => {
+    const out = inspect(await signMultilateralHash(input()), fx.certificatePem);
+    expect(out.embeddedDer!.equals(new X509Certificate(fx.certificatePem).raw)).toBe(true);
+  });
+
+  it("es determinista para la misma llave, hash y hora", async () => {
+    expect(await signMultilateralHash(input())).toBe(await signMultilateralHash(input()));
+  });
+
+  it("usa el primer certificado de un PEM con varios", async () => {
+    const other = makeFixture({ cn: "Otro Certificado" });
+    const pkcs7 = await signMultilateralHash(input({ certificatePem: fx.certificatePem + other.certificatePem }));
+    expect(inspect(pkcs7, fx.certificatePem).valid).toBe(true);
+  });
+});
+
+describe("signMultilateralHash — errores (sin eco de la llave ni de la contraseña)", () => {
+  const message = async (over: Partial<Parameters<typeof signMultilateralHash>[0]>) => {
+    try {
+      await signMultilateralHash(input(over));
+    } catch (e) {
+      return (e as Error).message;
+    }
+    throw new Error("debía fallar");
+  };
+
+  it("contraseña incorrecta", async () => {
+    const msg = await message({ privateKeyPem: fx.encrypted("aes-256-cbc"), password: "otra-clave-mal-puesta" });
+    expect(msg).toMatch(/llave/i);
+    expect(msg).not.toContain("otra-clave-mal-puesta");
+  });
+
+  it("PEM de llave mal formado", async () => {
+    const msg = await message({ privateKeyPem: "-----BEGIN PRIVATE KEY-----\nSECRETO-DE-PRUEBA\n-----END PRIVATE KEY-----\n" });
+    expect(msg).toMatch(/llave/i);
+    expect(msg).not.toContain("SECRETO-DE-PRUEBA");
+  });
+
+  it("llave que no corresponde al certificado", async () => {
+    const other = makeFixture();
+    expect(await message({ privateKeyPem: other.plain })).toMatch(/no corresponde/i);
+  });
+
+  it("llave EC (no RSA)", async () => {
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    expect(await message({ privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString() })).toMatch(/RSA|llave/i);
+  });
+
+  it("certificado vencido y aún no vigente", async () => {
+    const expired = makeFixture({ notBefore: new Date("2020-01-01"), notAfter: new Date("2021-01-01") });
+    expect(await message({ certificatePem: expired.certificatePem, privateKeyPem: expired.plain })).toMatch(/vencido/i);
+    const future = makeFixture({ notBefore: new Date("2030-01-01"), notAfter: new Date("2031-01-01") });
+    expect(await message({ certificatePem: future.certificatePem, privateKeyPem: future.plain })).toMatch(/vigente/i);
+  });
+
+  it("certificado que no es PEM", async () => {
+    expect(await message({ certificatePem: "no es un certificado" })).toMatch(/certificado/i);
+  });
+
+  it("hash que no mide 32 bytes", async () => {
+    expect(await message({ hashHex: "ab".repeat(20) })).toMatch(/hash/i);
+    expect(await message({ hashHex: "zz".repeat(32) })).toMatch(/hash/i);
+  });
+});
