@@ -22,7 +22,9 @@ import { signerBlockedBy } from "@/libs/signing-turn";
 import { splitMethods } from "@/libs/allowed-methods";
 import { DocumentViewer } from "@/components/documents/document-viewer";
 import { fetchDocument } from "@/services/documents-service";
+import { runMultilateralSign } from "@/libs/multilateral-flow";
 import {
+  beginMultilateral,
   fetchConsentText,
   fetchSignatureRequestsForDocument,
   fetchSigningCapabilities,
@@ -102,11 +104,19 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
     const multilateral = method === "MULTILATERAL" ? material : undefined;
     setMaterial(EMPTY_MATERIAL);
     try {
-      await signRequest(
-        mine.request.id,
-        { method, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined, multilateral },
-        method === "AUTOGRAFA" ? stroke ?? undefined : undefined,
-      );
+      const requestId = mine.request.id;
+      const signWith = (multilateralPkcs7?: string) =>
+        signRequest(
+          requestId,
+          { method, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined, multilateralPkcs7 },
+          method === "AUTOGRAFA" ? stroke ?? undefined : undefined,
+        );
+      if (multilateral) {
+        // La llave se queda en el navegador: aquí se firma el hash y solo viaja el PKCS#7.
+        await runMultilateralSign({ material: multilateral, begin: (cert) => beginMultilateral(requestId, cert), sign: signWith });
+      } else {
+        await signWith();
+      }
       setStep("listo");
       toast.success("Firma aplicada.");
     } catch (e) {

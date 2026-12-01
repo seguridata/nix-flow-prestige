@@ -24,7 +24,9 @@ import { buildDelegatePayload } from "@/services/payloads";
 import { signerBlockedBy } from "@/libs/signing-turn";
 import { useDocumentRealtime } from "@/hooks/use-document-realtime";
 import { fetchDocument, documentContentUrl } from "@/services/documents-service";
+import { runMultilateralSign } from "@/libs/multilateral-flow";
 import {
+  beginMultilateral,
   cancelRequest,
   delegateRequest,
   fetchConsentText,
@@ -116,17 +118,25 @@ export default function DocumentDetailPage({
       passkeyAssertionId?: string;
     }) => {
       if (!request) throw new Error("No hay solicitud de firma para este documento");
-      return signRequest(
-        request.id,
-        {
-          method: payload.method,
-          consentAccepted: payload.consentAccepted,
-          passkeyAssertionId: payload.passkeyAssertionId,
-          // La llave y la contraseña no viajan como `variables` de la mutación (React Query las retendría).
-          multilateral: multilateralMaterial.take(),
-        },
-        payload.autograph,
-      );
+      const requestId = request.id;
+      const signWith = (multilateralPkcs7?: string) =>
+        signRequest(
+          requestId,
+          {
+            method: payload.method,
+            consentAccepted: payload.consentAccepted,
+            passkeyAssertionId: payload.passkeyAssertionId,
+            multilateralPkcs7,
+          },
+          payload.autograph,
+        );
+      // La llave y la contraseña no viajan como `variables` de la mutación (React Query las retendría) ni al BFF:
+      // se firma el hash aquí, en el navegador, y solo viaja el PKCS#7.
+      const material = multilateralMaterial.take();
+      if (payload.method === "MULTILATERAL" && material) {
+        return runMultilateralSign({ material, begin: (cert) => beginMultilateral(requestId, cert), sign: signWith });
+      }
+      return signWith();
     },
     onSuccess: () => {
       toast.success("Documento firmado. El trazo queda dentro del recuadro verde.");

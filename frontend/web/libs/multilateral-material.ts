@@ -50,12 +50,3 @@ export function toBase64(text: string): string {
   const bytes = new TextEncoder().encode(text);
   return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
 }
-
-/** Campos del DTO `SignActionDto` del BFF: certificado y llave en base64, contraseña tal cual. */
-export function buildMultilateralFields(material: MultilateralMaterial) {
-  return {
-    multilateralCertificate: toBase64(material.certificatePem),
-    multilateralPrivateKey: toBase64(material.privateKeyPem),
-    multilateralPassword: material.password,
-  };
-}

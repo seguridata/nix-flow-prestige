@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_MATERIAL,
   MAX_PEM_BYTES,
-  buildMultilateralFields,
   isMaterialReady,
   needsPassword,
   readPemFile,
@@ -39,17 +38,6 @@ describe("toBase64", () => {
     const text = "-----BEGIN PRIVATE KEY-----\nclave ñandú\n-----END PRIVATE KEY-----\n";
     const decoded = new TextDecoder().decode(Uint8Array.from(atob(toBase64(text)), (c) => c.charCodeAt(0)));
     expect(decoded).toBe(text);
-  });
-});
-
-describe("buildMultilateralFields", () => {
-  it("devuelve los tres campos del DTO con certificado y llave en base64 y la contraseña tal cual", () => {
-    const out = buildMultilateralFields({ certificatePem: "CERT", privateKeyPem: "KEY", password: "p@ss" });
-    expect(out).toEqual({
-      multilateralCertificate: toBase64("CERT"),
-      multilateralPrivateKey: toBase64("KEY"),
-      multilateralPassword: "p@ss",
-    });
   });
 });
 

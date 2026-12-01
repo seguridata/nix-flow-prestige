@@ -3,22 +3,34 @@
  * el hash que dictó el servicio, y devuelve el PKCS#7 desprendido (RFC 5652) en base64. La llave y la contraseña
  * nunca salen de aquí: al BFF solo viaja el PKCS#7.
  *
- * `node-forge` se carga con `import()` solo al firmar (pesa bastante y la mayoría de las firmas no lo necesitan).
+ * Se separa en dos pasos para validar ANTES de pedir nada al servidor: `prepareMultilateralSigner` abre y valida la
+ * llave y el certificado; `signHash` firma el hash cuando ya se tiene (y se puede repetir con otro hash si hay que
+ * reintentar). `node-forge` se carga con `import()` solo al firmar (pesa bastante y casi nadie lo necesita).
  * Los errores son mensajes fijos en español: nunca repiten la contraseña ni el contenido de la llave.
  */
 import type forge from "node-forge";
 
-export interface SignHashInput {
+export interface PrepareInput {
   /** Certificado PÚBLICO en PEM (el primero si vienen varios). */
   certificatePem: string;
   /** Llave privada en PEM: PKCS#8 o PKCS#1, cifrada o no. */
   privateKeyPem: string;
   /** Contraseña de la llave; vacía si no está cifrada. */
   password: string;
+  /** Hora con la que se valida la vigencia; por defecto, ahora. */
+  now?: Date;
+}
+
+export interface SignHashInput extends PrepareInput {
   /** Hash (SHA-256) que dictó el servicio, en hexadecimal (64 caracteres). */
   hashHex: string;
-  /** Hora de la firma; por defecto, ahora. */
-  now?: Date;
+}
+
+export interface MultilateralSigner {
+  /** El certificado PEM tal cual, en base64: lo único que se manda a `multilateral/begin`. */
+  certificatePemBase64: string;
+  /** Firma el hash y devuelve el PKCS#7 desprendido en base64. */
+  signHash(hashHex: string, now?: Date): string;
 }
 
 const MAX_PEM_CHARS = 16_384;
@@ -34,8 +46,7 @@ const OID = {
   rsa: "1.2.840.113549.1.1.1",
 };
 
-export async function signMultilateralHash(input: SignHashInput): Promise<string> {
-  if (!HEX_SHA256.test(input.hashHex)) throw new Error("El hash a firmar no es válido.");
+export async function prepareMultilateralSigner(input: PrepareInput): Promise<MultilateralSigner> {
   if (input.certificatePem.length > MAX_PEM_CHARS || input.privateKeyPem.length > MAX_PEM_CHARS) {
     throw new Error("El certificado o la llave exceden el tamaño permitido.");
   }
@@ -72,13 +83,13 @@ export async function signMultilateralHash(input: SignHashInput): Promise<string
     key = null;
   }
   if (!key) throw new Error("No se pudo abrir la llave: revisa el archivo, la contraseña y que sea RSA.");
+  const privateKey = key;
 
   const publicKey = certificate.publicKey as forge.pki.rsa.PublicKey;
-  if (publicKey.n.compareTo(key.n) !== 0 || publicKey.e.compareTo(key.e) !== 0) {
+  if (publicKey.n.compareTo(privateKey.n) !== 0 || publicKey.e.compareTo(privateKey.e) !== 0) {
     throw new Error("La llave privada no corresponde al certificado.");
   }
 
-  // --- PKCS#7 desprendido cuyo messageDigest es EXACTAMENTE el hash dado. ---
   type Node = forge.asn1.Asn1;
   const { Class, Type } = asn1;
   const oid = (v: string): Node => asn1.create(Class.UNIVERSAL, Type.OID, false, asn1.oidToDer(v).getBytes());
@@ -92,38 +103,50 @@ export async function signMultilateralHash(input: SignHashInput): Promise<string
   const der = (n: Node): string => asn1.toDer(n).getBytes();
   const algorithm = (id: string): Node => seq([oid(id), nul()]);
 
-  const hash = forge.util.hexToBytes(input.hashHex.toLowerCase());
-  // Orden DER de un SET OF: se ordenan los atributos por su codificación.
-  const attrs = [
-    attribute(OID.contentType, oid(OID.data)),
-    attribute(OID.signingTime, asn1.create(Class.UNIVERSAL, Type.UTCTIME, false, asn1.dateToUtcTime(now))),
-    attribute(OID.messageDigest, octets(hash)),
-  ].sort((a, b) => (der(a) < der(b) ? -1 : der(a) > der(b) ? 1 : 0));
-
-  // La firma cubre el DER de los atributos como SET (RFC 5652 §5.4).
-  const md = forge.md.sha256.create();
-  md.update(der(set(attrs)));
-  const signature = key.sign(md);
-
   // Emisor y serial tal como están codificados en el certificado original.
   const tbs = (asn1.fromDer(certificateDer).value as Node[])[0]!.value as Node[];
   const offset = tbs[0]!.tagClass === Class.CONTEXT_SPECIFIC && tbs[0]!.type === 0 ? 1 : 0;
 
-  const signerInfo = seq([
-    int(1),
-    seq([tbs[offset + 2]!, tbs[offset]!]),
-    algorithm(OID.sha256),
-    tagged(0, attrs),
-    algorithm(OID.rsa),
-    octets(signature),
-  ]);
-  const signedData = seq([
-    int(1),
-    set([algorithm(OID.sha256)]),
-    seq([oid(OID.data)]),
-    tagged(0, [asn1.fromDer(certificateDer)]),
-    set([signerInfo]),
-  ]);
+  return {
+    certificatePemBase64: forge.util.encode64(forge.util.encodeUtf8(input.certificatePem)),
 
-  return forge.util.encode64(der(seq([oid(OID.signedData), tagged(0, [signedData])])));
+    signHash(hashHex: string, signedAt: Date = new Date()): string {
+      if (!HEX_SHA256.test(hashHex)) throw new Error("El hash a firmar no es válido.");
+
+      // PKCS#7 desprendido cuyo messageDigest es EXACTAMENTE el hash dado. Orden DER de un SET OF: por codificación.
+      const attrs = [
+        attribute(OID.contentType, oid(OID.data)),
+        attribute(OID.signingTime, asn1.create(Class.UNIVERSAL, Type.UTCTIME, false, asn1.dateToUtcTime(signedAt))),
+        attribute(OID.messageDigest, octets(forge.util.hexToBytes(hashHex.toLowerCase()))),
+      ].sort((a, b) => (der(a) < der(b) ? -1 : der(a) > der(b) ? 1 : 0));
+
+      // La firma cubre el DER de los atributos como SET (RFC 5652 §5.4).
+      const md = forge.md.sha256.create();
+      md.update(der(set(attrs)));
+      const signature = privateKey.sign(md);
+
+      const signerInfo = seq([
+        int(1),
+        seq([tbs[offset + 2]!, tbs[offset]!]),
+        algorithm(OID.sha256),
+        tagged(0, attrs),
+        algorithm(OID.rsa),
+        octets(signature),
+      ]);
+      const signedData = seq([
+        int(1),
+        set([algorithm(OID.sha256)]),
+        seq([oid(OID.data)]),
+        tagged(0, [asn1.fromDer(certificateDer)]),
+        set([signerInfo]),
+      ]);
+      return forge.util.encode64(der(seq([oid(OID.signedData), tagged(0, [signedData])])));
+    },
+  };
+}
+
+/** Conveniencia: abre y valida la llave y firma un hash ya conocido. */
+export async function signMultilateralHash(input: SignHashInput): Promise<string> {
+  const signer = await prepareMultilateralSigner(input);
+  return signer.signHash(input.hashHex, input.now);
 }

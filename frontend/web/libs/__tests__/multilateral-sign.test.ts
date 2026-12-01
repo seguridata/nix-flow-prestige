@@ -3,7 +3,7 @@ import { X509Certificate, createVerify, generateKeyPairSync } from "node:crypto"
 import forge from "node-forge";
 import { describe, expect, it } from "vitest";
 
-import { signMultilateralHash } from "@/libs/multilateral-sign";
+import { prepareMultilateralSigner, signMultilateralHash } from "@/libs/multilateral-sign";
 
 const PASSWORD = "contraseña-secreta-de-prueba";
 const HASH = "ab".repeat(32);
@@ -151,5 +151,36 @@ describe("signMultilateralHash — errores (sin eco de la llave ni de la contras
   it("hash que no mide 32 bytes", async () => {
     expect(await message({ hashHex: "ab".repeat(20) })).toMatch(/hash/i);
     expect(await message({ hashHex: "zz".repeat(32) })).toMatch(/hash/i);
+  });
+});
+
+describe("prepareMultilateralSigner — validar antes de pedir el hash", () => {
+  const prepare = (over: Partial<Parameters<typeof prepareMultilateralSigner>[0]> = {}) =>
+    prepareMultilateralSigner({ certificatePem: fx.certificatePem, privateKeyPem: fx.plain, password: "", ...over });
+
+  it("rechaza sin necesitar ningún hash: contraseña incorrecta, llave ajena y certificado vencido", async () => {
+    await expect(prepare({ privateKeyPem: fx.encrypted("aes-256-cbc"), password: "mal" })).rejects.toThrow(/llave/i);
+    await expect(prepare({ privateKeyPem: makeFixture().plain })).rejects.toThrow(/no corresponde/i);
+    const expired = makeFixture({ notBefore: new Date("2020-01-01"), notAfter: new Date("2021-01-01") });
+    await expect(prepare({ certificatePem: expired.certificatePem, privateKeyPem: expired.plain })).rejects.toThrow(/vencido/i);
+  });
+
+  it("firma con la llave ya abierta y se puede usar más de una vez (reintento con otro hash)", async () => {
+    const signer = await prepare({ privateKeyPem: fx.encrypted("aes-256-cbc"), password: PASSWORD });
+    const first = inspect(signer.signHash(HASH, NOW), fx.certificatePem);
+    const second = inspect(signer.signHash("cd".repeat(32), NOW), fx.certificatePem);
+    expect(first.valid && second.valid).toBe(true);
+    expect(first.digest.equals(Buffer.from(HASH, "hex"))).toBe(true);
+    expect(second.digest.equals(Buffer.from("cd".repeat(32), "hex"))).toBe(true);
+  });
+
+  it("devuelve el certificado en base64 tal cual para pedir el hash", async () => {
+    const signer = await prepare();
+    expect(Buffer.from(signer.certificatePemBase64, "base64").toString("utf8")).toBe(fx.certificatePem);
+  });
+
+  it("un hash inválido se rechaza al firmar", async () => {
+    const signer = await prepare();
+    expect(() => signer.signHash("ab".repeat(20), NOW)).toThrow(/hash/i);
   });
 });

@@ -9,7 +9,6 @@ import {
   buildPublicRejectPayload,
   buildSignPayload,
 } from "@/services/payloads";
-import { toBase64 } from "@/libs/multilateral-material";
 
 /**
  * Listas permitidas copiadas de los DTO del BFF (ValidationPipe con
@@ -31,9 +30,7 @@ const SIGN_KEYS = [
   "biometricSessionId",
   "passkeyAssertionId",
   "consentAccepted",
-  "multilateralCertificate",
-  "multilateralPrivateKey",
-  "multilateralPassword",
+  "multilateralPkcs7",
 ];
 // backend/bff/src/signature-requests/dto.ts (ConsentAcceptDto: vacío)
 const CONSENT_KEYS: string[] = [];
@@ -109,28 +106,28 @@ describe("contratos de payload hacia el BFF", () => {
     expect(p).toEqual({ method: "PASSKEY", consentAccepted: true, passkeyAssertionId: "a1" });
   });
 
-  it("sign MULTILATERAL: solo campos del DTO, con certificado y llave en base64", () => {
-    const p = buildSignPayload({
-      method: "MULTILATERAL",
-      consentAccepted: true,
-      multilateral: { certificatePem: "CERT", privateKeyPem: "KEY", password: "p@ss" },
-    });
+  it("sign MULTILATERAL: solo campos del DTO; el PKCS#7 ya firmado y nada de llave ni contraseña", () => {
+    const p = buildSignPayload({ method: "MULTILATERAL", consentAccepted: true, multilateralPkcs7: "UEtDUzc=" });
     expect(onlyAllowed(p, SIGN_KEYS)).toEqual([]);
-    expect(p).toEqual({
-      method: "MULTILATERAL",
-      consentAccepted: true,
-      multilateralCertificate: toBase64("CERT"),
-      multilateralPrivateKey: toBase64("KEY"),
-      multilateralPassword: "p@ss",
-    });
+    expect(p).toEqual({ method: "MULTILATERAL", consentAccepted: true, multilateralPkcs7: "UEtDUzc=" });
   });
 
-  it("sign: el material multilateral solo viaja con el método MULTILATERAL", () => {
-    const p = buildSignPayload({
-      method: "ACCEPT",
-      consentAccepted: true,
-      multilateral: { certificatePem: "CERT", privateKeyPem: "KEY", password: "p@ss" },
-    });
+  it("sign MULTILATERAL: aunque alguien le pase llave, contraseña o certificado, el payload no los lleva", () => {
+    const dirty = {
+      method: "MULTILATERAL",
+      multilateralPkcs7: "UEtDUzc=",
+      multilateralPrivateKey: "LLAVE",
+      multilateralPassword: "CLAVE",
+      multilateralCertificate: "CERT",
+      privateKeyPem: "LLAVE",
+      password: "CLAVE",
+    } as unknown as Parameters<typeof buildSignPayload>[0];
+    const text = JSON.stringify(buildSignPayload(dirty));
+    for (const secret of ["LLAVE", "CLAVE", "CERT"]) expect(text).not.toContain(secret);
+  });
+
+  it("sign: el PKCS#7 solo viaja con el método MULTILATERAL", () => {
+    const p = buildSignPayload({ method: "ACCEPT", consentAccepted: true, multilateralPkcs7: "UEtDUzc=" });
     expect(p).toEqual({ method: "ACCEPT", consentAccepted: true });
   });
 

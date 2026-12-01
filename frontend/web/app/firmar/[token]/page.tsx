@@ -22,9 +22,11 @@ import {
   type SigningMethod,
 } from "@/components/signature/signing-parts";
 import { splitMethods } from "@/libs/allowed-methods";
+import { runMultilateralSign } from "@/libs/multilateral-flow";
 import {
   acceptPublicConsent,
   beginPasskey,
+  beginPublicMultilateral,
   finishPasskey,
   PublicLinkError,
   rejectPublicLink,
@@ -35,6 +37,8 @@ import {
 
 /** Mensajes en español por código HTTP del portal público. */
 function publicErrorMessage(e: Error): string {
+  // Los errores de la firma multilateral ya traen su mensaje en español y no son «ya firmaste».
+  if (e instanceof PublicLinkError && /^(MULTILATERAL_|INVALID_(CERTIFICATE|SIGNATURE))/.test(e.code ?? "")) return e.message;
   const status = e instanceof PublicLinkError ? e.status : 0;
   if (status === 410) return "Este enlace ya se utilizó o expiró. Solicita uno nuevo al remitente.";
   if (status === 409) return "Ya firmaste esta solicitud, por lo que no puede rechazarse.";
@@ -99,11 +103,17 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       setMaterial(EMPTY_MATERIAL);
       // Registra la prueba de consentimiento (IP/UA los toma el servidor) antes de firmar.
       await acceptPublicConsent(token);
-      return signPublicLink(
-        token,
-        { method: method!, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined, multilateral },
-        method === "AUTOGRAFA" ? stroke ?? undefined : undefined,
-      );
+      const signWith = (multilateralPkcs7?: string) =>
+        signPublicLink(
+          token,
+          { method: method!, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined, multilateralPkcs7 },
+          method === "AUTOGRAFA" ? stroke ?? undefined : undefined,
+        );
+      if (multilateral) {
+        // La llave se queda en el navegador: aquí se firma el hash y solo viaja el PKCS#7.
+        return runMultilateralSign({ material: multilateral, begin: (cert) => beginPublicMultilateral(token, cert), sign: signWith });
+      }
+      return signWith();
     },
     onSuccess: () => {
       setDone(true);
