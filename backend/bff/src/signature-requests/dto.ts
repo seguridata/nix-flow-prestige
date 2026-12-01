@@ -84,32 +84,26 @@ export class SignActionDto {
   @IsOptional() @Transform(toBool) @IsBoolean()
   consentAccepted?: boolean;
 
-  /** MULTILATERAL — certificado en PEM, en base64 (≤ 16 KB de PEM). */
+  /**
+   * MULTILATERAL — el PKCS#7 que firmó el NAVEGADOR sobre el hash que dio `.../multilateral/begin`, en base64.
+   * La llave y la contraseña nunca llegan al BFF. Puede faltar si la firma ya está registrada (reintento).
+   */
   @IsOptional() @IsString() @MaxLength(22_000) @IsBase64()
-  multilateralCertificate?: string;
-
-  /** MULTILATERAL — llave privada en PEM, en base64 (≤ 16 KB de PEM). Nunca se guarda ni se registra. */
-  @IsOptional() @IsString() @MaxLength(22_000) @IsBase64()
-  multilateralPrivateKey?: string;
-
-  /** MULTILATERAL — contraseña de la llave. Nunca se guarda ni se registra. */
-  @IsOptional() @IsString() @MaxLength(256)
-  multilateralPassword?: string;
+  multilateralPkcs7?: string;
 }
 
-/** Material de firma MULTILATERAL tal como lo espera el servicio; `undefined` si faltan certificado o llave. */
-export function multilateralFrom(
-  body: Pick<SignActionDto, 'multilateralCertificate' | 'multilateralPrivateKey' | 'multilateralPassword'>,
-): { certificate: string; privateKey: string; password?: string } | undefined {
-  if (!body.multilateralCertificate || !body.multilateralPrivateKey) return undefined;
-  return {
-    certificate: body.multilateralCertificate,
-    privateKey: body.multilateralPrivateKey,
-    password: body.multilateralPassword,
-  };
+/** Cuerpo de `POST .../multilateral/begin`: solo el certificado PÚBLICO del firmante (PEM en base64). */
+export class MultilateralBeginDto {
+  @IsString() @MaxLength(22_000) @IsBase64()
+  certificate!: string;
 }
 
-/** Carga de firma para el servicio: campos explícitos, sin copiar los campos planos del material. */
+/** PKCS#7 de MULTILATERAL tal como lo espera el servicio; `undefined` si no viene. */
+export function multilateralFrom(body: Pick<SignActionDto, 'multilateralPkcs7'>): { pkcs7: string } | undefined {
+  return body.multilateralPkcs7 ? { pkcs7: body.multilateralPkcs7 } : undefined;
+}
+
+/** Carga de firma para el servicio: campos explícitos, nunca el cuerpo completo. */
 export function toSignPayload(body: SignActionDto) {
   return {
     method: body.method,

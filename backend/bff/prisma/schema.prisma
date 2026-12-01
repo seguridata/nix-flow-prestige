@@ -163,10 +163,16 @@ model MultilateralSignature {
   /// Actor que firmó (el `signerId` del comando de firma).
   signerId           String
   processId          String
-  /// SHA-256 (hex) del PKCS#7: el `signatureHash` de la evidencia.
-  signatureHash      String
-  /// PKCS#7 enviado al servicio, en base64. Es público: no contiene llave ni contraseña.
-  pkcs7              String
+  /// `BEGUN` = se pidió el hash al servicio y falta la firma del navegador; `REGISTERED` = el servicio ya tiene la firma.
+  state              String   @default("REGISTERED")
+  /// BEGUN: hash (hex) que dictó el servicio y certificado público (DER en base64) para el que se pidió.
+  hash               String?
+  certificateDer     String?
+  begunAt            DateTime?
+  /// REGISTERED: SHA-256 (hex) del PKCS#7: el `signatureHash` de la evidencia.
+  signatureHash      String?
+  /// REGISTERED: PKCS#7 enviado al servicio, en base64. Es público: no contiene llave ni contraseña.
+  pkcs7              String?
   /// Serial, sujeto, emisor y vigencia del certificado (público).
   certificate        Json
   createdAt          DateTime @default(now())

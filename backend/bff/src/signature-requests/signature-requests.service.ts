@@ -22,6 +22,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { EvidenceService } from '../evidence/evidence.service';
 import { WorkflowService } from '../workflow/workflow.service';
 import { SigningRouter } from '../signing/signing.router';
+import type { MultilateralBeginResult } from '../signing/multilateral.adapter';
 import { PdfStampService } from '../signing/pdf-stamp.service';
 import { requestTimestamp } from '../signing/tsa/rfc3161';
 import { StorageService } from '../storage/storage.service';
@@ -35,9 +36,6 @@ import { TenantIdResolver } from '../prisma/tenant-id-resolver';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
 import { allowedMethodsForRequest, assertMultilateralExclusive, creationWarnings } from './allowed-methods';
-
-/** El material de firma viaja en base64 (JSON); se decodifica a PEM justo antes de entregarlo al adaptador. */
-const decodePem = (base64: string): string => Buffer.from(base64, 'base64').toString('utf8');
 import { STABLE_ORDER, finishPage, mapPage, pageArgs, prismaPage, type PageQueryDto } from '../common/pagination';
 
 export type { SignatureMethod, SigningOrder, SignerRole, KycPolicy };
@@ -681,6 +679,73 @@ export class SignatureRequestsService {
     return this.sign(id, body, autographImage, request.tenantId);
   }
 
+  /**
+   * MULTILATERAL, paso 1: el navegador manda su certificado PÚBLICO y recibe el hash que debe firmar en local.
+   * Valida lo mismo que la firma (solicitud abierta, firmante pendiente, su turno y documento congelado) antes de
+   * dejar que el adaptador toque el servicio remoto. La llave nunca pasa por aquí.
+   */
+  async beginMultilateral(
+    id: string,
+    body: { signerId: string; certificate: string },
+    tenantId: string,
+  ): Promise<MultilateralBeginResult> {
+    const request = await this.prisma.signatureRequest.findUnique({
+      where: { id, tenantId },
+      include: { ...INCLUDE_SIGNERS, document: true },
+    });
+    if (!request) throw new NotFoundException(`Solicitud de firma ${id} no encontrada`);
+    if (CLOSED_REQUEST.includes(request.status)) {
+      throw new ConflictException({ error: 'REQUEST_CLOSED', message: 'La solicitud de firma ya está cerrada' });
+    }
+    if (request.expiresAt && request.expiresAt.getTime() <= Date.now()) {
+      throw new GoneException({ error: 'REQUEST_EXPIRED', message: 'La solicitud de firma expiró' });
+    }
+    const signer = this.resolveActor(request.signers, body.signerId);
+    if (!signer) throw new NotFoundException(`Firmante ${body.signerId} no está en la solicitud ${id}`);
+    if (signer.status === 'FIRMADO' || signer.status === 'RECHAZADO') {
+      throw new ConflictException({ error: 'SIGNER_DONE', message: 'Este firmante ya actuó en la solicitud' });
+    }
+    if (!request.methods.includes('MULTILATERAL')) {
+      throw new BadRequestException('La solicitud no admite la firma multilateral');
+    }
+    if (request.order === 'SECUENCIAL') {
+      const pendingBefore = request.signers.filter((s) => s.sortOrder < signer.sortOrder).some((s) => s.status === 'PENDIENTE');
+      if (pendingBefore) {
+        throw new BadRequestException('Todavía hay firmantes anteriores pendientes en el orden secuencial');
+      }
+    }
+    if (!request.document.locked) {
+      throw new ConflictException({ error: 'DOCUMENT_NOT_FROZEN', message: 'El documento no está congelado; no se puede firmar' });
+    }
+
+    return this.signing.multilateralBegin({
+      signatureRequestId: request.id,
+      tenantId: request.tenantId,
+      signerId: body.signerId,
+      documentId: request.documentId,
+      certificatePem: Buffer.from(body.certificate, 'base64').toString('utf8'),
+      multilateralProcessId: request.multilateralProcessId ?? undefined,
+      // Solo si hay que crear el proceso remoto: la copia presentada (con firmas previas) o, si no hay, el canónico.
+      loadPdf: () => {
+        const presented = request.document.presentedObjectKey;
+        return this.storage.getObject(
+          presented ?? request.document.objectKey,
+          (presented ? request.document.presentedEnc : request.document.enc) as unknown as EncMeta,
+          request.document.tenantId,
+        );
+      },
+    });
+  }
+
+  /** Igual que `beginMultilateral`, desde el portal público: el firmante sale del enlace y el tenant de la solicitud. */
+  async beginMultilateralFromPublicLink(
+    id: string,
+    body: { signerId: string; certificate: string },
+  ): Promise<MultilateralBeginResult> {
+    const request = await this.getOrThrowUnscoped(id);
+    return this.beginMultilateral(id, body, request.tenantId);
+  }
+
   async sign(
     id: string,
     body: {
@@ -689,8 +754,8 @@ export class SignatureRequestsService {
       biometricSessionId?: string;
       /** Verificación WebAuthn ya resuelta en `/passkey/finish`, pendiente de consumir. */
       passkeyAssertionId?: string;
-      /** MULTILATERAL: certificado y llave en PEM codificados en base64, y la contraseña de la llave. Nunca se guardan. */
-      multilateral?: { certificate: string; privateKey: string; password?: string };
+      /** MULTILATERAL: el PKCS#7 que firmó el navegador, en base64. Puede faltar si la firma ya está registrada. */
+      multilateral?: { pkcs7?: string };
       consentAccepted?: boolean;
       /** IP y user-agent REALES de la conexión (los pone el controller, no el cliente). */
       ip?: string;
@@ -713,14 +778,6 @@ export class SignatureRequestsService {
     if (before.expiresAt && before.expiresAt.getTime() <= Date.now()) {
       await this.expire(before);
       throw new GoneException({ error: 'REQUEST_EXPIRED', message: 'La solicitud de firma expiró' });
-    }
-
-    // Falla antes de consentimiento, storage o adaptadores: sin material no hay nada que firmar.
-    if (body.method === 'MULTILATERAL' && !body.multilateral) {
-      throw new BadRequestException({
-        error: 'MULTILATERAL_MATERIAL_REQUIRED',
-        message: 'La firma multilateral exige certificado, llave privada y contraseña',
-      });
     }
 
     if (body.consentAccepted) {
@@ -942,14 +999,10 @@ export class SignatureRequestsService {
           : undefined,
         biometricSessionId: body.biometricSessionId,
         passkeyAssertionId: body.passkeyAssertionId,
-        ...(body.method === 'MULTILATERAL' && body.multilateral
+        ...(body.method === 'MULTILATERAL'
           ? {
-              multilateral: {
-                certificatePem: decodePem(body.multilateral.certificate),
-                privateKeyPem: decodePem(body.multilateral.privateKey),
-                password: body.multilateral.password,
-              },
-              multilateralProcessId: request.multilateralProcessId ?? undefined,
+              // El PKCS#7 lo firmó el navegador; el BFF nunca recibe la llave ni la contraseña.
+              multilateral: { pkcs7: body.multilateral?.pkcs7 ? Buffer.from(body.multilateral.pkcs7, 'base64') : undefined },
               // Mismo criterio que `allSigned`: ningún otro firmante sin firmar.
               isLastSigner: request.signers.every((s) => s.id === signer.id || s.status === 'FIRMADO'),
             }

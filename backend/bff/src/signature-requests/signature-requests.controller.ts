@@ -25,6 +25,7 @@ import {
   DelegateDto,
   EnvelopeTemplateDto,
   ListSignatureRequestsQueryDto,
+  MultilateralBeginDto,
   RejectDto,
   SignActionDto,
   toSignPayload,
@@ -162,6 +163,16 @@ export class SignatureRequestsController {
       file?.buffer,
       user.tenantId,
     );
+  }
+
+  /**
+   * MULTILATERAL, paso 1: el navegador manda su certificado PÚBLICO y recibe el hash que debe firmar en local.
+   * Lleva la misma guarda que firmar (sesión reciente); la llave y la contraseña nunca llegan al BFF.
+   */
+  @StepUp(300)
+  @Post(':id/multilateral/begin')
+  multilateralBegin(@Param('id') id: string, @Body() body: MultilateralBeginDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.signatureRequests.beginMultilateral(id, { signerId: user.actorId, certificate: body.certificate }, user.tenantId);
   }
 
   @Post(':id/actions/reject')

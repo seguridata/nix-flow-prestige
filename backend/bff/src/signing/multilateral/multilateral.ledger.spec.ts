@@ -1,75 +1,136 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { MultilateralLedger } from './multilateral.ledger';
 
 const CERTIFICATE = { serialNumber: '01a2b3', subject: 'CN=María', issuer: 'CN=María', notBefore: 'a', notAfter: 'b' };
+const key = (r: string, s: string) => `${r}:${s}`;
 
-function setup(row: unknown = null) {
+type Row = Record<string, unknown> & { signatureRequestId: string; signerId: string; state: string };
+
+/** Prisma en memoria: solo lo que usa el libro, con la semántica real de `where` por clave y por estado. */
+function setup(requests: Record<string, string | null> = { 'sr-1': null }) {
+  const rows = new Map<string, Row>();
+  const processes = new Map<string, string | null>(Object.entries(requests));
+  const at = (where: { signatureRequestId_signerId: { signatureRequestId: string; signerId: string } }) =>
+    key(where.signatureRequestId_signerId.signatureRequestId, where.signatureRequestId_signerId.signerId);
   const prisma = {
     multilateralSignature: {
-      findUnique: vi.fn(async () => row),
-      upsert: vi.fn(async () => ({})),
+      findUnique: async ({ where }: { where: never }) => rows.get(at(where)) ?? null,
+      create: async ({ data }: { data: Row }) => {
+        rows.set(key(data.signatureRequestId, data.signerId), { ...data });
+        return data;
+      },
+      update: async ({ where, data }: { where: never; data: Record<string, unknown> }) => {
+        const row = rows.get(at(where))!;
+        Object.assign(row, data);
+        return row;
+      },
+      updateMany: async ({ where, data }: { where: { signatureRequestId: string; signerId: string; state: string }; data: Record<string, unknown> }) => {
+        const row = rows.get(key(where.signatureRequestId, where.signerId));
+        if (!row || row.state !== where.state) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      },
+      upsert: async ({ where, create, update }: { where: never; create: Row; update: Record<string, unknown> }) => {
+        const existing = rows.get(at(where));
+        if (existing) Object.assign(existing, update);
+        else rows.set(key(create.signatureRequestId, create.signerId), { ...create });
+      },
     },
-    signatureRequest: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    signatureRequest: {
+      updateMany: async ({ where, data }: { where: { id: string; tenantId: string; multilateralProcessId: null }; data: { multilateralProcessId: string } }) => {
+        if (processes.get(where.id) !== null || !processes.has(where.id)) return { count: 0 };
+        processes.set(where.id, data.multilateralProcessId);
+        return { count: 1 };
+      },
+      findFirst: async ({ where }: { where: { id: string } }) => ({ multilateralProcessId: processes.get(where.id) ?? null }),
+    },
   };
-  return { prisma, ledger: new MultilateralLedger(prisma as unknown as PrismaService) };
+  return { rows, processes, ledger: new MultilateralLedger(prisma as unknown as PrismaService) };
 }
 
-describe('MultilateralLedger', () => {
-  it('registered devuelve null si el firmante no tiene firma registrada', async () => {
-    const { ledger, prisma } = setup(null);
-    await expect(ledger.registered('sr-1', 'maria')).resolves.toBeNull();
-    expect(prisma.multilateralSignature.findUnique).toHaveBeenCalledWith({
-      where: { signatureRequestId_signerId: { signatureRequestId: 'sr-1', signerId: 'maria' } },
-    });
+const begun = {
+  signatureRequestId: 'sr-1',
+  signerId: 'maria',
+  processId: 'ml-9',
+  hash: 'ab'.repeat(32),
+  certificateDer: 'REVS',
+  certificate: CERTIFICATE,
+};
+const registered = { signatureRequestId: 'sr-1', signerId: 'maria', processId: 'ml-9', signatureHash: 'h'.repeat(64), pkcs7: 'UDc=', certificate: CERTIFICATE };
+
+describe('MultilateralLedger — pedir el hash (BEGUN)', () => {
+  it('begun devuelve null si no hay nada', async () => {
+    await expect(setup().ledger.begun('sr-1', 'maria')).resolves.toBeNull();
   });
 
-  it('registered devuelve proceso, hash, PKCS#7 y certificado de la fila', async () => {
-    const { ledger } = setup({
-      processId: 'ml-9',
-      signatureHash: 'h'.repeat(64),
-      pkcs7: 'UDc=',
-      certificate: CERTIFICATE,
-      signerId: 'maria',
-    });
+  it('recordBegun guarda hash y certificado y begun los devuelve con la fecha', async () => {
+    const { ledger } = setup();
+    const before = Date.now();
+    await ledger.recordBegun(begun);
+    const out = await ledger.begun('sr-1', 'maria');
+    expect(out).toMatchObject({ processId: 'ml-9', hash: 'ab'.repeat(32), certificateDer: 'REVS', certificate: CERTIFICATE });
+    expect(out!.begunAt.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it('un nuevo recordBegun reemplaza el anterior y renueva la fecha', async () => {
+    const { ledger, rows } = setup();
+    await ledger.recordBegun(begun);
+    rows.get('sr-1:maria')!.begunAt = new Date(Date.now() - 3_600_000);
+    await ledger.recordBegun({ ...begun, hash: 'cd'.repeat(32) });
+    const out = await ledger.begun('sr-1', 'maria');
+    expect(out!.hash).toBe('cd'.repeat(32));
+    expect(Date.now() - out!.begunAt.getTime()).toBeLessThan(60_000);
+  });
+
+  it('recordBegun no pisa una firma ya registrada', async () => {
+    const { ledger } = setup();
+    await ledger.recordRegistered(registered);
+    await ledger.recordBegun(begun);
+    await expect(ledger.begun('sr-1', 'maria')).resolves.toBeNull();
+    await expect(ledger.registered('sr-1', 'maria')).resolves.toMatchObject({ signatureHash: 'h'.repeat(64) });
+  });
+});
+
+describe('MultilateralLedger — firma registrada (REGISTERED)', () => {
+  it('registered devuelve null si no hay fila o si solo se pidió el hash', async () => {
+    const { ledger } = setup();
+    await expect(ledger.registered('sr-1', 'maria')).resolves.toBeNull();
+    await ledger.recordBegun(begun);
+    await expect(ledger.registered('sr-1', 'maria')).resolves.toBeNull();
+  });
+
+  it('recordRegistered convierte el BEGUN en REGISTERED con PKCS#7, hash y certificado', async () => {
+    const { ledger } = setup();
+    await ledger.recordBegun(begun);
+    await ledger.recordRegistered(registered);
     await expect(ledger.registered('sr-1', 'maria')).resolves.toEqual({
       processId: 'ml-9',
       signatureHash: 'h'.repeat(64),
       pkcs7: 'UDc=',
       certificate: CERTIFICATE,
     });
+    await expect(ledger.begun('sr-1', 'maria')).resolves.toBeNull();
   });
 
-  it('recordProcess acota por tenant y solo escribe el proceso si la solicitud aún no tiene uno', async () => {
-    const { ledger, prisma } = setup();
-    await ledger.recordProcess('sr-1', 'seguridata', 'ml-9');
-    expect(prisma.signatureRequest.updateMany).toHaveBeenCalledWith({
-      where: { id: 'sr-1', tenantId: 'seguridata', multilateralProcessId: null },
-      data: { multilateralProcessId: 'ml-9' },
-    });
+  it('recordRegistered sin BEGUN previo crea la fila, y repetirlo no pisa la existente', async () => {
+    const { ledger } = setup();
+    await ledger.recordRegistered(registered);
+    await ledger.recordRegistered({ ...registered, signatureHash: 'z'.repeat(64) });
+    await expect(ledger.registered('sr-1', 'maria')).resolves.toMatchObject({ signatureHash: 'h'.repeat(64) });
+  });
+});
+
+describe('MultilateralLedger.recordProcess', () => {
+  it('guarda el proceso acotado por tenant y devuelve ese mismo id', async () => {
+    const { ledger, processes } = setup();
+    await expect(ledger.recordProcess('sr-1', 'seguridata', 'ml-9')).resolves.toBe('ml-9');
+    expect(processes.get('sr-1')).toBe('ml-9');
   });
 
-  it('recordRegistered guarda la firma con upsert que no pisa una fila existente', async () => {
-    const { ledger, prisma } = setup();
-    await ledger.recordRegistered({
-      signatureRequestId: 'sr-1',
-      signerId: 'maria',
-      processId: 'ml-9',
-      signatureHash: 'h'.repeat(64),
-      pkcs7: 'UDc=',
-      certificate: CERTIFICATE,
-    });
-    expect(prisma.multilateralSignature.upsert).toHaveBeenCalledWith({
-      where: { signatureRequestId_signerId: { signatureRequestId: 'sr-1', signerId: 'maria' } },
-      create: {
-        signatureRequestId: 'sr-1',
-        signerId: 'maria',
-        processId: 'ml-9',
-        signatureHash: 'h'.repeat(64),
-        pkcs7: 'UDc=',
-        certificate: CERTIFICATE,
-      },
-      update: {},
-    });
+  it('si otra petición ya guardó un proceso, devuelve el ganador y no lo pisa', async () => {
+    const { ledger, processes } = setup({ 'sr-1': 'ml-ganador' });
+    await expect(ledger.recordProcess('sr-1', 'seguridata', 'ml-perdedor')).resolves.toBe('ml-ganador');
+    expect(processes.get('sr-1')).toBe('ml-ganador');
   });
 });

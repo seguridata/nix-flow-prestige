@@ -4,7 +4,11 @@ import { AcceptSignerAdapter } from './accept.adapter';
 import { AutographSignerAdapter } from './autograph.adapter';
 import { BiometricSignerAdapter } from './biometric.adapter';
 import { DigitalSignerAdapter } from './digital.adapter';
-import { MultilateralSignerAdapter } from './multilateral.adapter';
+import {
+  MultilateralSignerAdapter,
+  type MultilateralBeginCommand,
+  type MultilateralBeginResult,
+} from './multilateral.adapter';
 import { PasskeySignerAdapter } from './passkey.adapter';
 import type {
   ReconcileResult,
@@ -18,6 +22,8 @@ import type {
 export class SigningRouter {
   private readonly byMethod: Record<SignatureMethod, SignerAdapter>;
 
+  private readonly multilateral: MultilateralSignerAdapter;
+
   constructor(
     digital: DigitalSignerAdapter,
     autograph: AutographSignerAdapter,
@@ -26,6 +32,7 @@ export class SigningRouter {
     passkey: PasskeySignerAdapter,
     multilateral: MultilateralSignerAdapter,
   ) {
+    this.multilateral = multilateral;
     this.byMethod = {
       DIGITAL: digital,
       AUTOGRAFA: autograph,
@@ -34,6 +41,11 @@ export class SigningRouter {
       PASSKEY: passkey,
       MULTILATERAL: multilateral,
     };
+  }
+
+  /** MULTILATERAL, paso 1: pide al servicio el hash que el navegador debe firmar. */
+  multilateralBegin(command: MultilateralBeginCommand): Promise<MultilateralBeginResult> {
+    return this.multilateral.begin(command);
   }
 
   capabilities() {
