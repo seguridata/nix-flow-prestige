@@ -703,6 +703,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/signature-requests/{id}/multilateral/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Firma multilateral, paso 1: el navegador manda su certificado PÚBLICO y recibe el hash que debe
+         *     firmar en local, o `{ registered: true }` si su firma ya está registrada. */
+        post: operations["SignatureRequestsController_multilateralBegin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/links/{token}/multilateral/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Igual que la ruta interna, desde el portal externo; no consume el enlace. */
+        post: operations["PublicSignController_multilateralBegin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/signature-requests/{id}/actions/sign": {
         parameters: {
             query?: never;
@@ -2341,12 +2376,13 @@ export interface components {
             biometricSessionId?: string;
             passkeyAssertionId?: string;
             consentAccepted?: boolean;
-            /** @description MULTILATERAL — certificado en PEM, en base64 (≤ 16 KB de PEM). */
-            multilateralCertificate?: string;
-            /** @description MULTILATERAL — llave privada en PEM, en base64 (≤ 16 KB de PEM). Nunca se guarda ni se registra. */
-            multilateralPrivateKey?: string;
-            /** @description MULTILATERAL — contraseña de la llave. Nunca se guarda ni se registra. */
-            multilateralPassword?: string;
+            /** @description MULTILATERAL — el PKCS#7 que firmó el NAVEGADOR sobre el hash de `multilateral/begin`, en base64.
+             *     La llave y la contraseña nunca llegan al BFF. Puede omitirse solo si la firma ya está registrada. */
+            multilateralPkcs7?: string;
+        };
+        /** @description Cuerpo de `multilateral/begin`: solo el certificado PÚBLICO del firmante (PEM en base64). */
+        MultilateralBeginDto: {
+            certificate: string;
         };
         RejectDto: {
             reason?: string;
@@ -3607,6 +3643,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    SignatureRequestsController_multilateralBegin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MultilateralBeginDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": { hash: string } | { registered: true };
+                };
+            };
+        };
+    };
+    PublicSignController_multilateralBegin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MultilateralBeginDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": { hash: string } | { registered: true };
+                };
             };
         };
     };

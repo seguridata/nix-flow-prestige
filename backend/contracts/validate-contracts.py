@@ -46,11 +46,17 @@ def controller_routes(source, prefix):
                        "all": match[1] == "All", "status": code[1] if code else "201" if method == "post" else "200"}
 
 
-MULTILATERAL_FIELDS = ("multilateralCertificate", "multilateralPrivateKey", "multilateralPassword")
+# La firma multilateral se hace en el navegador: el contrato no debe documentar llave, contraseña ni certificado
+# como campos que viajen al BFF (solo el certificado PÚBLICO en `begin` y el PKCS#7 ya firmado).
+KEY_MATERIAL_FIELDS = ("multilateralCertificate", "multilateralPrivateKey", "multilateralPassword")
+BEGIN_ROUTES = (
+    ("/signature-requests/{id}/multilateral/begin", "backend/bff/src/signature-requests/signature-requests.controller.ts", "@Post(':id/multilateral/begin')"),
+    ("/public/links/{token}/multilateral/begin", "backend/bff/src/signature-requests/public-sign.controller.ts", "@Post(':token/multilateral/begin')"),
+)
 
 
 def check_signature_methods(contract, postman, root):
-    """Signature methods in the contract must match the DTO, and MULTILATERAL key material stays write-only."""
+    """Signature methods match the DTO, and MULTILATERAL is documented as signed in the client (no key material)."""
     dto = (root / "backend/bff/src/signature-requests/dto.ts").read_text(encoding="utf-8")
     methods = set(re.findall(r"'([A-Z]+)'", re.search(r"const METHODS = \[(.*?)\] as const", dto, re.S)[1]))
     schemas = contract["components"]["schemas"]
@@ -61,14 +67,24 @@ def check_signature_methods(contract, postman, root):
     }
     for name, schema in documented.items():
         assert set(schema["enum"]) == methods, ("method drift", name, sorted(methods ^ set(schema["enum"])))
+
     properties = schemas["SignAction"]["properties"]
-    for field in MULTILATERAL_FIELDS:
-        assert field in properties and properties[field].get("writeOnly") is True, ("multilateral field must be write-only", field)
+    assert "multilateralPkcs7" in properties, "SignAction must document multilateralPkcs7"
+    for field in KEY_MATERIAL_FIELDS:
+        assert field not in properties, ("key material must not be documented in SignAction", field)
+    begin = schemas["MultilateralBegin"]
+    assert set(begin["properties"]) == {"certificate"}, ("key material must not be documented in MultilateralBegin", sorted(begin["properties"]))
+    for path, controller, decorator in BEGIN_ROUTES:
+        assert "post" in contract["paths"][path], ("begin route missing in the contract", path)
+        assert decorator in (root / controller).read_text(encoding="utf-8"), ("begin route missing in the controller", path)
+
+    has_begin = False
     for request in postman:
         raw = request.get("body", {}).get("raw", "")
-        for field in MULTILATERAL_FIELDS:
-            for value in re.findall(rf'"{field}":\s*"([^"]*)"', raw):
-                assert value.startswith("{{"), ("Hardcoded multilateral key material in collection", field)
+        for field in KEY_MATERIAL_FIELDS:
+            assert not re.search(rf'"{field}"\s*:', raw), ("key material in collection", field)
+        has_begin = has_begin or str(request["url"]).split("?")[0].endswith("/multilateral/begin")
+    assert has_begin, "The collection must include the multilateral begin request"
 
 
 def validate(contract, collection, root=ROOT):

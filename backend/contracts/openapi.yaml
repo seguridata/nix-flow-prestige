@@ -262,6 +262,55 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SignatureRequest' }
 
+  /signature-requests/{id}/multilateral/begin:
+    post:
+      summary: Firma multilateral, paso 1 — pedir el hash que el navegador debe firmar
+      description: |
+        El navegador manda solo su certificado PÚBLICO. El BFF crea o reutiliza el proceso remoto, pide el hash al
+        servicio y lo devuelve. Es idempotente con el mismo certificado (15 minutos); con otro certificado y un hash
+        vigente responde 409 MULTILATERAL_CERTIFICATE_CHANGED. Si el firmante ya está registrado responde `registered`.
+        La llave y la contraseña se quedan en el navegador, que firma el hash y manda el PKCS#7 a `actions/sign`.
+      operationId: beginMultilateralSignature
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MultilateralBegin' }
+      responses:
+        '201':
+          description: Hash a firmar, o firma ya registrada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MultilateralBeginResult' }
+
+  /public/links/{token}/multilateral/begin:
+    post:
+      summary: Firma multilateral, paso 1 desde el portal externo — pedir el hash que el navegador debe firmar
+      description: Igual que la ruta interna, con el firmante del enlace. No consume el enlace; un fallo cuenta como intento.
+      operationId: beginPublicMultilateralSignature
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MultilateralBegin' }
+      responses:
+        '201':
+          description: Hash a firmar, o firma ya registrada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MultilateralBeginResult' }
+
   /signature-requests/{id}/status:
     get:
       summary: Consultar estatus de una solicitud de firma
@@ -2874,25 +2923,37 @@ components:
         signerId: { type: string }
         method: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
         consentVersion: { type: string }
-        multilateralCertificate:
+        multilateralPkcs7:
           type: string
           format: byte
           maxLength: 22000
-          writeOnly: true
-          description: MULTILATERAL. Certificado del firmante en PEM, codificado en base64 (hasta 16 KB de PEM).
-        multilateralPrivateKey:
-          type: string
-          format: byte
-          maxLength: 22000
-          writeOnly: true
           description: |
-            MULTILATERAL. Llave privada del firmante en PEM (con o sin cifrado), codificada en base64 (hasta 16 KB de PEM).
-            Solo se usa en memoria para firmar el hash; nunca se guarda ni se registra, y no llega al servicio remoto.
-        multilateralPassword:
+            MULTILATERAL. PKCS#7 desprendido que el NAVEGADOR firmó sobre el hash que devolvió `multilateral/begin`,
+            en base64. La llave privada y su contraseña nunca llegan al BFF. Puede omitirse solo si la firma ya está
+            registrada en el servicio (reintento tras un fallo local). Errores: 409 MULTILATERAL_NOT_BEGUN,
+            409 MULTILATERAL_HASH_STALE, 400 INVALID_SIGNATURE, 400 MULTILATERAL_PKCS7_REQUIRED.
+
+    MultilateralBegin:
+      type: object
+      required: [certificate]
+      additionalProperties: false
+      properties:
+        certificate:
           type: string
-          maxLength: 256
-          writeOnly: true
-          description: MULTILATERAL. Contraseña de la llave privada. Nunca se guarda ni se registra.
+          format: byte
+          maxLength: 22000
+          description: Certificado PÚBLICO del firmante en PEM, codificado en base64 (hasta 16 KB de PEM). Solo RSA.
+
+    MultilateralBeginResult:
+      oneOf:
+        - type: object
+          required: [hash]
+          properties:
+            hash: { type: string, pattern: '^[0-9a-f]{64}$', description: Hash (SHA-256, hex) que el navegador debe firmar. }
+        - type: object
+          required: [registered]
+          properties:
+            registered: { type: boolean, enum: [true], description: La firma de este firmante ya está registrada en el servicio; no hay nada que firmar. }
 
     SignatureRequest:
       type: object
