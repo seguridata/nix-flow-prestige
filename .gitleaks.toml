@@ -15,6 +15,11 @@ description = "Falsos positivos conocidos en historial git"
 commits = [
   "36058a7619a4a4693169c4a2563f7c2a2807201c",
   "3e2bf39ac0ecdeb73317e1c5dec40b45d13327d3", # frase PKI de prueba en un spec (no es un secreto); el valor ya se corrigió a la de ejemplo documentada
+  # Firma multilateral: pruebas con llaves PEM de relleno ("-----BEGIN PRIVATE KEY-----\nS0VZ…") y un campo `privateKeyPem`
+  # de prueba. Son cadenas inventadas para probar la detección de llave cifrada y que no se filtren; no hay material real.
+  "c0fdaa82b43da4ab73f541ce440872d24d64bc3d",
+  "acd4bcd2bb31c13b2258a4c9bee90caeb40652dc",
+  "9464608c7bd9553b95c96f67c55e2d081b647fc7",
 ]
 
 # Formato propio de Prestige. Las reglas genéricas no distinguen un
