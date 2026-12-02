@@ -93,6 +93,15 @@ const config = (value: string | undefined) => {
 
 type TxRunner = Pick<PrismaClient, '$transaction' | '$executeRaw'>;
 
+let rawWarned = false;
+/** SQL crudo sin tenant ni `runAsSystem`: con RLS no verá filas. Se avisa una vez para ubicar el punto de llamada. */
+function warnRawWithoutTenant(): void {
+  if (rawWarned) return;
+  rawWarned = true;
+  const where = new Error().stack?.split('\n').slice(2, 6).join('\n') ?? '';
+  log.warn(`SQL crudo sin tenant de petición ni runAsSystem: con RLS activo no devolverá filas. Envuélvelo en runWithTenant/runAsSystem.\n${where}`);
+}
+
 type Hook = { args: unknown; query: (a: never) => Promise<unknown>; __internalParams?: { transaction?: { kind?: string } } };
 
 /** Núcleo común de los ganchos: fija el tenant según el contexto (suelta, transacción interactiva o de lote). */
@@ -120,7 +129,12 @@ async function applyRls(base: TxRunner, want: string | undefined, hook: Hook): P
 
 /** Extensión de consultas. `base` es el cliente sin extender (para abrir el lote). */
 export function rlsExtension(base: TxRunner) {
-  const raw = async (hook: Hook) => (rlsEnabled() ? applyRls(base, desired(undefined), hook) : hook.query(hook.args as never));
+  const raw = async (hook: Hook) => {
+    if (!rlsEnabled()) return hook.query(hook.args as never);
+    const want = desired(undefined);
+    if (want === undefined && !hook.__internalParams?.transaction) warnRawWithoutTenant();
+    return applyRls(base, want, hook);
+  };
   return Prisma.defineExtension({
     name: 'rls',
     query: {
@@ -182,4 +196,9 @@ export async function assertRlsEffective(client: Pick<PrismaClient, '$queryRaw'>
   const message = 'RLS_ENABLED=true pero el rol de conexión es dueño de las tablas o tiene BYPASSRLS: las políticas NO se aplican';
   if (process.env.NODE_ENV === 'production') throw new Error(message);
   log.warn(message);
+}
+
+/** Igual que `runWithTenant` pero síncrona: para envolver la suscripción de un observable (interceptores). */
+export function withTenant<T>(tenant: string, fn: () => T): T {
+  return store.run({ ...store.getStore(), tenant }, fn);
 }

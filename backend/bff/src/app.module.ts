@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { RlsTenantInterceptor } from './prisma/rls-tenant.interceptor';
 import { HttpExceptionFilter } from './common/http-exception.filter';
 import { LoggerModule } from 'nestjs-pino';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -107,6 +108,7 @@ class ThrottleGuardModule {}
   ],
   providers: [
     { provide: APP_INTERCEPTOR, useClass: TenantObservabilityInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: RlsTenantInterceptor },
     { provide: APP_FILTER, useClass: HttpExceptionFilter },
     { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
   ],

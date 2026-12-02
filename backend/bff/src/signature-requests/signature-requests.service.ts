@@ -17,6 +17,7 @@ import type {
   SignerStatus,
   SigningOrder,
 } from '@prisma/client';
+import { runWithTenant } from '../prisma/rls';
 import { runAsSystem } from '../prisma/tenant-guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -598,7 +599,7 @@ export class SignatureRequestsService {
     body: { signerId: string; ip?: string; userAgent?: string },
   ) {
     const request = await this.getOrThrowUnscoped(id);
-    return this.recordConsent(id, body, request.tenantId);
+    return runWithTenant(request.tenantId, () => this.recordConsent(id, body, request.tenantId));
   }
 
   /** Desde sesión: el controller siempre pasa el tenant del usuario. */
@@ -621,13 +622,15 @@ export class SignatureRequestsService {
   ) {
     // Portal público por token (sin tenant de sesión): ver `getOrThrowUnscoped`.
     const request = await this.getOrThrowUnscoped(id);
-    await this.collab.audit({
-      signatureRequestId: id,
-      documentId: request.documentId,
-      actorId: body.signerId,
-      action: 'SIGNED_COPY_DOWNLOADED',
-      payload: { ip: body.ip, userAgent: body.userAgent },
-    });
+    await runWithTenant(request.tenantId, () =>
+      this.collab.audit({
+        signatureRequestId: id,
+        documentId: request.documentId,
+        actorId: body.signerId,
+        action: 'SIGNED_COPY_DOWNLOADED',
+        payload: { ip: body.ip, userAgent: body.userAgent },
+      }),
+    );
   }
 
   /** Marca la solicitud EXPIRADA (si sigue abierta) y avisa al workflow. */
@@ -677,7 +680,7 @@ export class SignatureRequestsService {
     autographImage?: Buffer,
   ): Promise<SignOutcome> {
     const request = await this.getOrThrowUnscoped(id);
-    return this.sign(id, body, autographImage, request.tenantId);
+    return runWithTenant(request.tenantId, () => this.sign(id, body, autographImage, request.tenantId));
   }
 
   /**
@@ -795,7 +798,7 @@ export class SignatureRequestsService {
     body: { signerId: string; certificate: string; passkeyAssertionId?: string },
   ): Promise<MultilateralBeginResult> {
     const request = await this.getOrThrowUnscoped(id);
-    return this.beginMultilateral(id, body, request.tenantId);
+    return runWithTenant(request.tenantId, () => this.beginMultilateral(id, body, request.tenantId));
   }
 
   async sign(
@@ -1348,7 +1351,7 @@ export class SignatureRequestsService {
   /** Portal público por token: el tenant sale de la solicitud ligada al enlace. */
   async rejectFromPublicLink(id: string, body: { signerId: string; reason?: string }) {
     const request = await this.getOrThrowUnscoped(id);
-    return this.reject(id, body, request.tenantId);
+    return runWithTenant(request.tenantId, () => this.reject(id, body, request.tenantId));
   }
 
   /**

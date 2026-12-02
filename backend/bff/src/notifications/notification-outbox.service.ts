@@ -1,3 +1,4 @@
+import { runWithTenant } from '../prisma/rls';
 import { runAsSystem } from '../prisma/tenant-guard';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -104,7 +105,8 @@ export class NotificationOutboxService {
     // `null` = barrido global EXPLÍCITO (sólo el worker de plataforma); un string
     // (incluso vacío) SIEMPRE filtra: ya no se omite el filtro por ser falsy.
     const tenantFilter = tenantId === null ? Prisma.empty : Prisma.sql`AND "tenantId" = ${tenantId}`;
-    return this.prisma.$queryRaw<ClaimedRow[]>(Prisma.sql`
+    // El tenant va en el SQL (no en argumentos de modelo): RLS lo toma del contexto, así que se fija aquí.
+    const run = () => this.prisma.$queryRaw<ClaimedRow[]>(Prisma.sql`
       UPDATE "NotificationOutbox"
          SET "nextAttemptAt" = now() + make_interval(secs => ${LEASE_SECONDS}),
              "updatedAt" = now()
@@ -118,6 +120,7 @@ export class NotificationOutboxService {
           FOR UPDATE SKIP LOCKED
        )
       RETURNING *`);
+    return tenantId === null ? run() : runWithTenant(tenantId, run);
   }
 
   async enqueueEmail(msg: EnqueueEmail) {
