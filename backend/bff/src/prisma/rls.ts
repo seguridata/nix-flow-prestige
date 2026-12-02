@@ -79,6 +79,9 @@ export function tenantFromArgs(args: unknown): string | undefined {
   return [...found][0];
 }
 
+/** Hijas sin `tenantId`: su política depende de la fila padre, así que también necesitan el tenant de la petición. */
+export const RLS_CHILD_MODELS: ReadonlySet<string> = new Set(['Signer', 'ConsentAcceptance', 'SignatureEventTimestamp', 'WebhookDelivery']);
+
 const BYPASS = 'bypass';
 /** Lo que se fija: `bypass` dentro de `runAsSystem`; si no, el tenant (o nada: falla cerrado). */
 function desired(argsTenant: string | undefined): string | undefined {
@@ -142,7 +145,7 @@ export function rlsExtension(base: TxRunner) {
       $executeRaw: ({ args, query, ...rest }) => raw({ args, query, ...rest } as Hook) as never,
       $allModels: {
         async $allOperations({ model, args, query, ...rest }) {
-          if (!rlsEnabled() || !tenantModels().has(model)) return query(args);
+          if (!rlsEnabled() || !(tenantModels().has(model) || RLS_CHILD_MODELS.has(model))) return query(args);
           return applyRls(base, desired(tenantFromArgs(args)), { args, query, ...rest } as Hook) as never;
         },
       },

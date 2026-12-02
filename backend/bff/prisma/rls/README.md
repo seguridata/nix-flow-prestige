@@ -1,0 +1,23 @@
+# RLS (ADR-004, segunda cerradura)
+
+Qué hay: el tenant se fija por consulta (`src/prisma/rls.ts`) y Postgres filtra con las políticas de las migraciones
+`20261201140000_rls_etapa1_firma` y `20261201150000_rls_etapa3_resto`. Con `RLS_ENABLED` sin definir no cambia nada.
+
+## Activarlo en un ambiente (etapa 4 en staging, luego producción)
+1. Como DUEÑO de la base: `psql "$OWNER_URL" -v app_password="$APP_PASSWORD" -f prisma/rls/app-role.sql`.
+2. `prisma migrate deploy` sigue corriendo con el rol dueño.
+3. La app usa `DATABASE_URL` con el rol `prestige_app` y `RLS_ENABLED=true` (al arrancar verifica que el rol esté sujeto a RLS;
+   en producción falla si es dueño o tiene BYPASSRLS).
+4. Revisar el log: el aviso «SQL crudo sin tenant…» marca consultas que con RLS no devolverían filas.
+5. Rollback: volver `DATABASE_URL` al rol dueño y quitar `RLS_ENABLED`.
+
+## Reglas para código nuevo
+- Consultas de modelos con tenant: llevan `tenantId` en `where`/`data` (la guarda ADR-004 ya lo exige); RLS lo toma de ahí.
+- SQL crudo y tablas hijas sin `tenantId`: dentro de una petición ya hay tenant; en workers usa `runWithTenant(tenant, …)`;
+  para barridos de todos los tenants usa `runAsSystem(motivo, …)`.
+- Dentro de `$transaction(async tx => …)` usa `tx`; no se puede cambiar de tenant dentro de una transacción.
+- Tabla nueva con datos de tenant: `tenantId` + política `tenant_isolation` (copia una migración); si es hija, agrégala a
+  `RLS_CHILD_MODELS` y dale política por su padre. `src/prisma/rls.sweep.spec.ts` falla si falta.
+
+## Probar contra Postgres real
+`src/prisma/rls.pg.spec.ts` (se omite sin base): ver el encabezado del archivo.

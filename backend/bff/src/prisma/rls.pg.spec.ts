@@ -132,6 +132,40 @@ describe.skipIf(!enabled)('RLS en Postgres real (rol de la app)', () => {
     expect(count).toBe(1);
   });
 
+  it('todas las tablas con datos de tenant (con tenantId o hijas) tienen RLS activo y política en la base real', async () => {
+    const rows = await owner.$queryRaw<{ table: string; rls: boolean; policies: number }[]>`
+      SELECT c.relname AS "table", c.relrowsecurity AS rls,
+             (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname) AS policies
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname <> '_prisma_migrations'`;
+    const unprotected = rows.filter((r) => !r.rls || r.policies < 1).map((r) => r.table);
+    expect(unprotected).toEqual([]);
+  });
+
+  it('las tablas globales siguen accesibles para el rol de la app', async () => {
+    await expect(app.tenant.findMany({ take: 1 })).resolves.toBeDefined();
+    await expect(app.$queryRaw`SELECT count(*)::int AS n FROM "AuditAnchor"`).resolves.toBeDefined();
+    await expect(app.$queryRaw`SELECT count(*)::int AS n FROM "OneTimeLink"`).resolves.toBeDefined();
+  });
+
+  it('una fila hija (WebhookDelivery) solo es visible si lo es su suscripción', async () => {
+    await owner.webhookDelivery.deleteMany({});
+    await owner.webhookSubscription.deleteMany({ where: { id: { in: ['rls-ws-a', 'rls-ws-b'] } } });
+    const sub = (t: string) => owner.webhookSubscription.create({ data: { id: `rls-ws-${t}`, tenantId: t, url: 'https://x', secret: 's', events: ['*'], deliveries: { create: [{ eventType: 'e', eventId: `ev-${t}`, payload: {} }] } } });
+    await sub('a');
+    await sub('b');
+    try {
+      const seen = await runWithTenant('a', () => app.webhookDelivery.findMany({ where: {} }));
+      expect(seen.map((x) => x.eventId)).toEqual(['ev-a']);
+      expect(await app.webhookDelivery.findMany({ where: {} })).toEqual([]);
+      const all = await runAsSystem('prueba RLS hijas', () => app.webhookDelivery.findMany({ where: {} }));
+      expect(all).toHaveLength(2);
+    } finally {
+      await owner.webhookDelivery.deleteMany({});
+      await owner.webhookSubscription.deleteMany({ where: { id: { in: ['rls-ws-a', 'rls-ws-b'] } } });
+    }
+  });
+
   it('el tenant de una consulta no se queda en la conexión para la siguiente', async () => {
     for (let i = 0; i < 6; i += 1) await app.multilateralSignature.findMany({ where: { tenantId: 'a' } });
     expect(await app.$queryRaw`SELECT "tenantId" FROM "MultilateralSignature"`).toEqual([]);
