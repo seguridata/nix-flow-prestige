@@ -160,6 +160,8 @@ model SignatureRequest {
 model MultilateralSignature {
   id                 String   @id @default(uuid())
   signatureRequestId String
+  /// Tenant de la solicitud (ADR-004): toda consulta lo fija.
+  tenantId           String
   /// Actor que firmó (el `signerId` del comando de firma).
   signerId           String
   processId          String
@@ -179,6 +181,7 @@ model MultilateralSignature {
 
   @@unique([signatureRequestId, signerId])
   @@index([processId])
+  @@index([tenantId])
 }
 
 enum SignerStatus {

@@ -11,7 +11,7 @@ CVE-2026-59892
 # Retirar cuando Temporal publique un core-bridge con aws-smithy-json >= 0.62.7.
 CVE-2026-18140
 
-# Keycloak 26.8.2 (última 26.8.x) incluye guava 33.6.0-jre; la corrección es la 33.7.2. La desreferenciación afecta la
+# Keycloak 26.8.2 (última 26.8.x) incluye guava 33.6.0-jre; la corrección es la 33.7.2. El problema afecta la
 # deserialización de Guava, que Keycloak no expone a entradas externas. Retirar al subir Keycloak a una versión con guava >= 33.7.2.
 CVE-2026-102554
 

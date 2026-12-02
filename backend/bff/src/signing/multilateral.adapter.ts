@@ -58,11 +58,11 @@ export class MultilateralSignerAdapter implements SignerAdapter {
 
   /** Paso 1: pide al servicio el hash que el navegador debe firmar. Idempotente con el mismo certificado. */
   async begin(command: MultilateralBeginCommand): Promise<MultilateralBeginResult> {
-    if (await this.ledger.registered(command.signatureRequestId, command.signerId)) return { registered: true };
+    if (await this.ledger.registered(command.signatureRequestId, command.signerId, command.tenantId)) return { registered: true };
 
     const certificate = parseCertificate(command.certificatePem);
 
-    const prior = await this.ledger.begun(command.signatureRequestId, command.signerId);
+    const prior = await this.ledger.begun(command.signatureRequestId, command.signerId, command.tenantId);
     const fresh = prior ? Date.now() - prior.begunAt.getTime() < MULTILATERAL_BEGIN_TTL_MS : false;
     if (prior && fresh) {
       // Mismo certificado (se compara completo, no solo el serial): doble clic o reintento, se devuelve el hash
@@ -95,6 +95,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     await this.ledger.recordBegun({
       signatureRequestId: command.signatureRequestId,
       signerId: command.signerId,
+      tenantId: command.tenantId,
       processId,
       hash: hash.toString('hex'),
       certificateDer: certificate.certificateDer.toString('base64'),
@@ -106,7 +107,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
   /** Paso 2: registra la firma que hizo el navegador (o retoma una ya registrada tras un rollback local). */
   async sign(command: SignCommand): Promise<SignResult> {
     let signature: RegisteredSignature;
-    const prior = await this.ledger.registered(command.signatureRequestId, command.signerId);
+    const prior = await this.ledger.registered(command.signatureRequestId, command.signerId, command.tenantId);
     if (prior) {
       signature = prior;
       this.log.log(`Firma multilateral de ${command.signerId} ya registrada (proceso ${prior.processId}); se retoma`);
@@ -147,7 +148,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
 
   /** Verifica el PKCS#7 contra el hash pedido y lo registra en el servicio. */
   private async register(command: SignCommand): Promise<RegisteredSignature> {
-    const begun = await this.ledger.begun(command.signatureRequestId, command.signerId);
+    const begun = await this.ledger.begun(command.signatureRequestId, command.signerId, command.tenantId);
     if (!begun) {
       throw conflict('MULTILATERAL_NOT_BEGUN', 'Primero hay que pedir el hash a firmar con tu certificado');
     }
@@ -173,7 +174,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     } catch (error) {
       // El servicio rechazó la firma: lo más probable es un hash que ya no vale; se repite desde `begin`.
       if (error instanceof HttpException && (error.getResponse() as { error?: string })?.error === 'MULTILATERAL_REJECTED') {
-        await this.ledger.discardBegun(command.signatureRequestId, command.signerId);
+        await this.ledger.discardBegun(command.signatureRequestId, command.signerId, command.tenantId);
         throw conflict('MULTILATERAL_HASH_STALE', 'El servicio rechazó la firma; vuelve a pedir el hash y firma de nuevo');
       }
       throw error;
@@ -185,7 +186,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
       pkcs7: pkcs7.toString('base64'),
       certificate: begun.certificate,
     };
-    await this.ledger.recordRegistered({ signatureRequestId: command.signatureRequestId, signerId: command.signerId, ...signature });
+    await this.ledger.recordRegistered({ signatureRequestId: command.signatureRequestId, signerId: command.signerId, tenantId: command.tenantId, ...signature });
     this.log.log(`Firma multilateral registrada por ${command.signerId} (proceso ${begun.processId})`);
     return signature;
   }

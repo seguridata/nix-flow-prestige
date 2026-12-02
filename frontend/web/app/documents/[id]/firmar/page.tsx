@@ -113,7 +113,7 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
         );
       if (multilateral) {
         // La llave se queda en el navegador: aquí se firma el hash y solo viaja el PKCS#7.
-        await runMultilateralSign({ material: multilateral, begin: (cert) => beginMultilateral(requestId, cert), sign: signWith });
+        await runMultilateralSign({ material: multilateral, begin: (cert) => beginMultilateral(requestId, cert, assertionId ?? undefined), sign: signWith });
       } else {
         await signWith();
       }

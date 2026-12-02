@@ -224,6 +224,7 @@ export class PublicSignController {
       this.signatureRequests.beginMultilateralFromPublicLink(signatureRequestId, {
         signerId: link.signerId,
         certificate: body.certificate,
+        passkeyAssertionId: body.passkeyAssertionId,
       }),
     );
   }

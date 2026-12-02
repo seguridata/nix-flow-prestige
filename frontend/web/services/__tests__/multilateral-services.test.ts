@@ -24,6 +24,12 @@ describe("beginMultilateral (interno)", () => {
     expect(sent(fn)).toEqual({ url: "/api/bff/signature-requests/sr%201/multilateral/begin", method: "POST", body: { certificate: "Q0VSVA==" } });
   });
 
+  it("si hay passkey, la aserción viaja en begin (el BFF la comprueba sin gastarla)", async () => {
+    const fn = stubFetch(201, { hash: "ab".repeat(32) });
+    await beginMultilateral("sr-1", "Q0VSVA==", "as-1");
+    expect(sent(fn).body).toEqual({ certificate: "Q0VSVA==", passkeyAssertionId: "as-1" });
+  });
+
   it("devuelve registered cuando la firma ya está en el servicio", async () => {
     stubFetch(201, { registered: true });
     await expect(beginMultilateral("sr-1", "Q0VSVA==")).resolves.toEqual({ registered: true });
@@ -41,6 +47,12 @@ describe("beginPublicMultilateral (portal)", () => {
     const fn = stubFetch(201, { hash: "cd".repeat(32) });
     await expect(beginPublicMultilateral("tok/1", "Q0VSVA==")).resolves.toEqual({ hash: "cd".repeat(32) });
     expect(sent(fn)).toEqual({ url: "/api/public-sign/tok%2F1/multilateral/begin", method: "POST", body: { certificate: "Q0VSVA==" } });
+  });
+
+  it("si hay passkey, la aserción viaja en begin del enlace público", async () => {
+    const fn = stubFetch(201, { hash: "cd".repeat(32) });
+    await beginPublicMultilateral("tok", "Q0VSVA==", "as-2");
+    expect(sent(fn).body).toEqual({ certificate: "Q0VSVA==", passkeyAssertionId: "as-2" });
   });
 
   it("expone el código del error del BFF y se reconoce el hash caducado", async () => {

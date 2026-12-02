@@ -2383,6 +2383,7 @@ export interface components {
         /** @description Cuerpo de `multilateral/begin`: solo el certificado PÚBLICO del firmante (PEM en base64). */
         MultilateralBeginDto: {
             certificate: string;
+            passkeyAssertionId?: string;
         };
         RejectDto: {
             reason?: string;

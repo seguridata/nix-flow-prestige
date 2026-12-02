@@ -10,6 +10,7 @@ import {
 import { createHash } from 'crypto';
 import type {
   KycPolicy,
+  Prisma,
   RequestStatus,
   SignatureMethod,
   SignerRole,
@@ -684,9 +685,45 @@ export class SignatureRequestsService {
    * Valida lo mismo que la firma (solicitud abierta, firmante pendiente, su turno y documento congelado) antes de
    * dejar que el adaptador toque el servicio remoto. La llave nunca pasa por aquí.
    */
+  /**
+   * Verificación de identidad que exige la política de la solicitud (`kycPolicy`). La usan la firma y el `begin` de
+   * MULTILATERAL, para que ni el servicio remoto se toque sin ella.
+   */
+  private async assertKycVerified(
+    db: Pick<Prisma.TransactionClient, 'onboardingCase'>,
+    request: { kycPolicy?: KycPolicy | null; tenantId: string; createdAt: Date },
+    signer: { email?: string | null },
+  ): Promise<void> {
+    if (!request.kycPolicy || request.kycPolicy === 'NONE') return;
+    const email = signer.email?.toLowerCase();
+    // EVERY_SIGN exige que el alta se HABILITARA después de crear ESTA
+    // solicitud (obliga a repetir la verificación); ONCE acepta cualquier
+    // alta HABILITADO dentro de los últimos 90 días.
+    const freshCutoff =
+      request.kycPolicy === 'EVERY_SIGN' ? request.createdAt : new Date(Date.now() - KYC_ONCE_MAX_AGE_MS);
+    const verified =
+      email &&
+      (await db.onboardingCase.findFirst({
+        where: {
+          tenantId: request.tenantId,
+          email: { equals: email, mode: 'insensitive' },
+          status: 'HABILITADO',
+          updatedAt: { gte: freshCutoff },
+        },
+        orderBy: { updatedAt: 'desc' },
+      }));
+    if (!verified) {
+      throw new ForbiddenException(
+        request.kycPolicy === 'EVERY_SIGN'
+          ? 'Esta solicitud exige verificar identidad (INE + prueba de vida) después de haberse creado; pide a RH que repita el alta'
+          : 'Esta solicitud exige una verificación de identidad vigente (últimos 90 días); pide a RH que complete el alta',
+      );
+    }
+  }
+
   async beginMultilateral(
     id: string,
-    body: { signerId: string; certificate: string },
+    body: { signerId: string; certificate: string; passkeyAssertionId?: string },
     tenantId: string,
   ): Promise<MultilateralBeginResult> {
     const request = await this.prisma.signatureRequest.findUnique({
@@ -718,6 +755,21 @@ export class SignatureRequestsService {
       throw new ConflictException({ error: 'DOCUMENT_NOT_FROZEN', message: 'El documento no está congelado; no se puede firmar' });
     }
 
+    // Mismas exigencias de identidad que la firma: sin passkey ni KYC no se toca el servicio remoto.
+    if (request.requirePasskey) {
+      if (!body.passkeyAssertionId) {
+        throw new ForbiddenException('Esta solicitud exige verificación con passkey antes de firmar');
+      }
+      // Solo se comprueba: la aserción se gasta al firmar (un `begin` no debe inutilizarla).
+      await this.passkeys.assertUsable({
+        assertionId: body.passkeyAssertionId,
+        tenantId: request.tenantId,
+        signatureRequestId: request.id,
+        signerId: body.signerId,
+      });
+    }
+    await this.assertKycVerified(this.prisma, request, signer);
+
     return this.signing.multilateralBegin({
       signatureRequestId: request.id,
       tenantId: request.tenantId,
@@ -740,7 +792,7 @@ export class SignatureRequestsService {
   /** Igual que `beginMultilateral`, desde el portal público: el firmante sale del enlace y el tenant de la solicitud. */
   async beginMultilateralFromPublicLink(
     id: string,
-    body: { signerId: string; certificate: string },
+    body: { signerId: string; certificate: string; passkeyAssertionId?: string },
   ): Promise<MultilateralBeginResult> {
     const request = await this.getOrThrowUnscoped(id);
     return this.beginMultilateral(id, body, request.tenantId);
@@ -892,32 +944,7 @@ export class SignatureRequestsService {
         });
       }
 
-      if (request.kycPolicy && request.kycPolicy !== 'NONE') {
-        const email = signer.email?.toLowerCase();
-        // EVERY_SIGN exige que el alta se HABILITARA después de crear ESTA
-        // solicitud (obliga a repetir la verificación); ONCE acepta cualquier
-        // alta HABILITADO dentro de los últimos 90 días.
-        const freshCutoff =
-          request.kycPolicy === 'EVERY_SIGN' ? request.createdAt : new Date(Date.now() - KYC_ONCE_MAX_AGE_MS);
-        const verified =
-          email &&
-          (await tx.onboardingCase.findFirst({
-            where: {
-              tenantId: request.tenantId,
-              email: { equals: email, mode: 'insensitive' },
-              status: 'HABILITADO',
-              updatedAt: { gte: freshCutoff },
-            },
-            orderBy: { updatedAt: 'desc' },
-          }));
-        if (!verified) {
-          throw new ForbiddenException(
-            request.kycPolicy === 'EVERY_SIGN'
-              ? 'Esta solicitud exige verificar identidad (INE + prueba de vida) después de haberse creado; pide a RH que repita el alta'
-              : 'Esta solicitud exige una verificación de identidad vigente (últimos 90 días); pide a RH que complete el alta',
-          );
-        }
-      }
+      await this.assertKycVerified(tx, request, signer);
 
       if (request.order === 'SECUENCIAL') {
         const pendingBefore = request.signers

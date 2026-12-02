@@ -134,7 +134,7 @@ export default function DocumentDetailPage({
       // se firma el hash aquí, en el navegador, y solo viaja el PKCS#7.
       const material = multilateralMaterial.take();
       if (payload.method === "MULTILATERAL" && material) {
-        return runMultilateralSign({ material, begin: (cert) => beginMultilateral(requestId, cert), sign: signWith });
+        return runMultilateralSign({ material, begin: (cert) => beginMultilateral(requestId, cert, payload.passkeyAssertionId), sign: signWith });
       }
       return signWith();
     },

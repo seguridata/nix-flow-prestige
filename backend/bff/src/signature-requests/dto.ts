@@ -96,6 +96,10 @@ export class SignActionDto {
 export class MultilateralBeginDto {
   @IsString() @MaxLength(22_000) @IsBase64()
   certificate!: string;
+
+  /** Obligatorio si la solicitud exige passkey: se comprueba sin gastarla (se gasta al firmar). */
+  @IsOptional() @IsString() @MaxLength(200)
+  passkeyAssertionId?: string;
 }
 
 /** PKCS#7 de MULTILATERAL tal como lo espera el servicio; `undefined` si no viene. */

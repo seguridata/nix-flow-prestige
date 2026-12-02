@@ -99,11 +99,11 @@ export function signPublicLink(
  * Firma multilateral, paso 1 desde el portal: manda SOLO el certificado público (PEM en base64) y recibe el hash
  * que el navegador debe firmar, o `registered`. No consume el enlace. La llave nunca viaja.
  */
-export function beginPublicMultilateral(token: string, certificateB64: string) {
+export function beginPublicMultilateral(token: string, certificateB64: string, passkeyAssertionId?: string) {
   return fetch(`${BASE}/${encodeURIComponent(token)}/multilateral/begin`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ certificate: certificateB64 }),
+    body: JSON.stringify({ certificate: certificateB64, ...(passkeyAssertionId ? { passkeyAssertionId } : {}) }),
   }).then(parse<BeginResult>);
 }
 

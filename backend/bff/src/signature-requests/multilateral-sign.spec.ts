@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { SignatureMethod } from '@prisma/client';
 import { SignatureRequestsService } from './signature-requests.service';
@@ -23,10 +24,16 @@ interface Opts {
   signResult?: Partial<SignResult>;
   beginResult?: unknown;
   configured?: boolean;
+  requirePasskey?: boolean;
+  kycPolicy?: string;
+  /** ¿Hay un alta HABILITADO vigente para el firmante? */
+  kycVerified?: boolean;
+  /** ¿`assertUsable` de passkey acepta la aserción? */
+  passkeyUsable?: boolean;
 }
 
 function makeService(opts: Opts = {}) {
-  const maria = { id: 'row-1', signerId: 'maria', status: opts.mariaStatus ?? 'PENDIENTE', sortOrder: 1, delegatedTo: null, pendingRef: opts.mariaPendingRef ?? null };
+  const maria = { id: 'row-1', signerId: 'maria', email: 'maria@ejemplo.mx', status: opts.mariaStatus ?? 'PENDIENTE', sortOrder: 1, delegatedTo: null, pendingRef: opts.mariaPendingRef ?? null };
   const juan = { id: 'row-2', signerId: 'juan', status: opts.otherSigner ?? 'PENDIENTE', sortOrder: 0, delegatedTo: null, pendingRef: null };
   const request = {
     id: 'sr-1',
@@ -35,8 +42,9 @@ function makeService(opts: Opts = {}) {
     methods: opts.methods ?? (['MULTILATERAL'] as SignatureMethod[]),
     order: opts.order ?? 'PARALELO',
     expiresAt: null as Date | null,
-    requirePasskey: false,
-    kycPolicy: 'NONE',
+    requirePasskey: opts.requirePasskey ?? false,
+    kycPolicy: opts.kycPolicy ?? 'NONE',
+    createdAt: new Date('2026-12-01T00:00:00Z'),
     documentId: 'doc-1',
     requestedBy: null as string | null,
     multilateralProcessId: opts.processId ?? null,
@@ -67,6 +75,7 @@ function makeService(opts: Opts = {}) {
     document: { update: documentUpdate },
     signatureField: { findFirst: async () => null },
     consentAcceptance: { findUnique: async () => null, create: async () => ({}) },
+    onboardingCase: { findFirst: vi.fn(async () => (opts.kycVerified ? { id: 'case-1' } : null)) },
     envelopeTemplate: { findFirst: async () => ({ order: 'SECUENCIAL', kycPolicy: 'NONE', allowedMethods: ['MULTILATERAL', 'ACCEPT'], requirePasskey: false, slaHours: 72 }) },
     $queryRaw: vi.fn(async () => {
       order.push('lock');
@@ -93,6 +102,12 @@ function makeService(opts: Opts = {}) {
     multilateralBegin,
     capabilities: vi.fn(() => [{ method: 'MULTILATERAL', configured: opts.configured ?? true }]),
   };
+  const passkeys = {
+    consume: vi.fn(async () => ({ credentialId: 'cred' })),
+    assertUsable: vi.fn(async () => {
+      if (opts.passkeyUsable === false) throw new ConflictException({ error: 'PASSKEY_ASSERTION_INVALID' });
+    }),
+  };
   const getObject = vi.fn(async () => PDF);
   const storage = { getObject, putObject: vi.fn(async () => ({ objectKey: 'presented/x', enc: {}, sha256: 'h' })) };
   const collab = { audit: vi.fn(async () => ({})), notify: vi.fn(async () => ({})) };
@@ -110,8 +125,9 @@ function makeService(opts: Opts = {}) {
     collab as never,
     undefined as never,
     policy as never,
+    passkeys as never,
   );
-  return { svc, sign, signing, multilateralBegin, getObject, storage, collab, signatureRequestUpdate, documentUpdate, order, transaction };
+  return { svc, passkeys, sign, signing, multilateralBegin, getObject, storage, collab, signatureRequestUpdate, documentUpdate, order, transaction };
 }
 
 const body = (extra: Record<string, unknown> = {}) => ({
@@ -291,6 +307,45 @@ describe('SignatureRequestsService.beginMultilateral', () => {
     const unfrozen = makeService({ locked: false });
     await expect(begin(unfrozen.svc)).rejects.toMatchObject({ status: 409, response: { error: 'DOCUMENT_NOT_FROZEN' } });
     expect(unfrozen.multilateralBegin).not.toHaveBeenCalled();
+  });
+
+  it('si la solicitud exige passkey, sin aserción no se toca el servicio remoto (403)', async () => {
+    const { svc, multilateralBegin, passkeys } = makeService({ requirePasskey: true });
+    await expect(begin(svc)).rejects.toMatchObject({ status: 403 });
+    expect(passkeys.assertUsable).not.toHaveBeenCalled();
+    expect(multilateralBegin).not.toHaveBeenCalled();
+  });
+
+  it('con passkey la aserción solo se comprueba (no se gasta) para el firmante, la solicitud y el tenant', async () => {
+    const { svc, multilateralBegin, passkeys } = makeService({ requirePasskey: true });
+    await expect(begin(svc, { passkeyAssertionId: 'as-1' })).resolves.toEqual({ hash: 'ab'.repeat(32) });
+    expect(passkeys.assertUsable).toHaveBeenCalledWith({ assertionId: 'as-1', tenantId: 'seguridata', signatureRequestId: 'sr-1', signerId: 'maria' });
+    expect(passkeys.consume).not.toHaveBeenCalled();
+    expect(multilateralBegin).toHaveBeenCalled();
+  });
+
+  it('una aserción de passkey inválida, gastada o ajena frena el begin', async () => {
+    const { svc, multilateralBegin } = makeService({ requirePasskey: true, passkeyUsable: false });
+    await expect(begin(svc, { passkeyAssertionId: 'as-1' })).rejects.toMatchObject({ status: 409 });
+    expect(multilateralBegin).not.toHaveBeenCalled();
+  });
+
+  it('sin requirePasskey no se pide la aserción', async () => {
+    const { svc, passkeys } = makeService();
+    await begin(svc);
+    expect(passkeys.assertUsable).not.toHaveBeenCalled();
+  });
+
+  it('con kycPolicy ONCE y sin alta vigente el begin responde 403 y no llama al servicio', async () => {
+    const { svc, multilateralBegin } = makeService({ kycPolicy: 'ONCE', kycVerified: false });
+    await expect(begin(svc)).rejects.toMatchObject({ status: 403 });
+    expect(multilateralBegin).not.toHaveBeenCalled();
+  });
+
+  it('con kycPolicy ONCE y alta vigente el begin sigue', async () => {
+    const { svc, multilateralBegin } = makeService({ kycPolicy: 'ONCE', kycVerified: true });
+    await expect(begin(svc)).resolves.toEqual({ hash: 'ab'.repeat(32) });
+    expect(multilateralBegin).toHaveBeenCalled();
   });
 
   it('desde el enlace público toma el tenant de la solicitud', async () => {

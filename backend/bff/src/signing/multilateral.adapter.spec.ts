@@ -239,7 +239,7 @@ describe('MultilateralSignerAdapter.sign', () => {
     await expect(a.sign(sign())).rejects.toMatchObject({ status: 409, response: { error: 'MULTILATERAL_HASH_STALE' } });
     expect(ledger.recordRegistered).not.toHaveBeenCalled();
     // El BEGUN se descarta: el reintento desde begin debe pedir un hash NUEVO, no reutilizar el rechazado.
-    expect(ledger.discardBegun).toHaveBeenCalledWith('sr-1', 'maria');
+    expect(ledger.discardBegun).toHaveBeenCalledWith('sr-1', 'maria', 'seguridata');
     expect(await ledger.begun()).toBeNull();
   });
 

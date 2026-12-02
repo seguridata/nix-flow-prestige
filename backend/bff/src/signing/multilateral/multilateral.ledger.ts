@@ -24,8 +24,9 @@ export interface BegunSignature {
   begunAt: Date;
 }
 
-type Key = { signatureRequestId: string; signerId: string };
-const keyOf = ({ signatureRequestId, signerId }: Key) => ({ signatureRequestId_signerId: { signatureRequestId, signerId } });
+type Key = { signatureRequestId: string; signerId: string; tenantId: string };
+/** Toda consulta fija el tenant (ADR-004): la clave única compuesta se acompaña de `tenantId`. */
+const whereOf = ({ signatureRequestId, signerId, tenantId }: Key) => ({ signatureRequestId_signerId: { signatureRequestId, signerId }, tenantId });
 const asJson = (certificate: SignedCertificate) => certificate as unknown as Prisma.InputJsonValue;
 
 /**
@@ -37,8 +38,8 @@ const asJson = (certificate: SignedCertificate) => certificate as unknown as Pri
 export class MultilateralLedger {
   constructor(private readonly prisma: PrismaService) {}
 
-  async registered(signatureRequestId: string, signerId: string): Promise<RegisteredSignature | null> {
-    const row = await this.prisma.multilateralSignature.findUnique({ where: keyOf({ signatureRequestId, signerId }) });
+  async registered(signatureRequestId: string, signerId: string, tenantId: string): Promise<RegisteredSignature | null> {
+    const row = await this.prisma.multilateralSignature.findUnique({ where: whereOf({ signatureRequestId, signerId, tenantId }) });
     if (!row || row.state !== 'REGISTERED') return null;
     return {
       processId: row.processId,
@@ -48,8 +49,8 @@ export class MultilateralLedger {
     };
   }
 
-  async begun(signatureRequestId: string, signerId: string): Promise<BegunSignature | null> {
-    const row = await this.prisma.multilateralSignature.findUnique({ where: keyOf({ signatureRequestId, signerId }) });
+  async begun(signatureRequestId: string, signerId: string, tenantId: string): Promise<BegunSignature | null> {
+    const row = await this.prisma.multilateralSignature.findUnique({ where: whereOf({ signatureRequestId, signerId, tenantId }) });
     if (!row || row.state !== 'BEGUN' || !row.hash || !row.certificateDer) return null;
     return {
       processId: row.processId,
@@ -77,25 +78,25 @@ export class MultilateralLedger {
 
   /** Anota el hash pedido. Reemplaza un BEGUN anterior; nunca pisa una firma ya registrada. */
   async recordBegun(input: Key & Pick<BegunSignature, 'processId' | 'hash' | 'certificateDer' | 'certificate'>): Promise<void> {
-    const { signatureRequestId, signerId, processId, hash, certificateDer, certificate } = input;
-    const existing = await this.prisma.multilateralSignature.findUnique({ where: keyOf(input) });
+    const { signatureRequestId, signerId, tenantId, processId, hash, certificateDer, certificate } = input;
+    const existing = await this.prisma.multilateralSignature.findUnique({ where: whereOf(input) });
     if (existing?.state === 'REGISTERED') return;
     const data = { processId, hash, certificateDer, certificate: asJson(certificate), begunAt: new Date() };
     if (existing) {
-      await this.prisma.multilateralSignature.update({ where: keyOf(input), data });
+      await this.prisma.multilateralSignature.update({ where: whereOf(input), data });
       return;
     }
-    await this.prisma.multilateralSignature.create({ data: { signatureRequestId, signerId, state: 'BEGUN', ...data } });
+    await this.prisma.multilateralSignature.create({ data: { signatureRequestId, signerId, tenantId, state: 'BEGUN', ...data } });
   }
 
   /** Descarta un BEGUN (el servicio rechazó la firma): el siguiente `begin` pide un hash nuevo. Nunca toca un REGISTERED. */
-  async discardBegun(signatureRequestId: string, signerId: string): Promise<void> {
-    await this.prisma.multilateralSignature.deleteMany({ where: { signatureRequestId, signerId, state: 'BEGUN' } });
+  async discardBegun(signatureRequestId: string, signerId: string, tenantId: string): Promise<void> {
+    await this.prisma.multilateralSignature.deleteMany({ where: { signatureRequestId, signerId, tenantId, state: 'BEGUN' } });
   }
 
   /** Convierte el BEGUN en firma registrada; sin BEGUN la crea, y si ya estaba registrada no la pisa. */
   async recordRegistered(input: RegisteredSignature & Key): Promise<void> {
-    const { signatureRequestId, signerId, ...signature } = input;
+    const { signatureRequestId, signerId, tenantId, ...signature } = input;
     const data = {
       processId: signature.processId,
       signatureHash: signature.signatureHash,
@@ -103,13 +104,13 @@ export class MultilateralLedger {
       certificate: asJson(signature.certificate),
     };
     const { count } = await this.prisma.multilateralSignature.updateMany({
-      where: { signatureRequestId, signerId, state: 'BEGUN' },
+      where: { signatureRequestId, signerId, tenantId, state: 'BEGUN' },
       data: { ...data, state: 'REGISTERED' },
     });
     if (count > 0) return;
     await this.prisma.multilateralSignature.upsert({
-      where: keyOf({ signatureRequestId, signerId }),
-      create: { signatureRequestId, signerId, state: 'REGISTERED', ...data },
+      where: whereOf({ signatureRequestId, signerId, tenantId }),
+      create: { signatureRequestId, signerId, tenantId, state: 'REGISTERED', ...data },
       update: {},
     });
   }

@@ -111,7 +111,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
         );
       if (multilateral) {
         // La llave se queda en el navegador: aquí se firma el hash y solo viaja el PKCS#7.
-        return runMultilateralSign({ material: multilateral, begin: (cert) => beginPublicMultilateral(token, cert), sign: signWith });
+        return runMultilateralSign({ material: multilateral, begin: (cert) => beginPublicMultilateral(token, cert, assertionId ?? undefined), sign: signWith });
       }
       return signWith();
     },
