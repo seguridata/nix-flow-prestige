@@ -166,6 +166,13 @@ describe.skipIf(!enabled)('RLS en Postgres real (rol de la app)', () => {
     }
   });
 
+  it('una petición de un tenant no puede consultar con el tenant de otro (aunque la consulta esté bien armada)', async () => {
+    await expect(runWithTenant('a', () => app.multilateralSignature.findMany({ where: { tenantId: 'b' } }))).rejects.toThrow(/distinto al de la petición/);
+    await expect(runWithTenant('a', () => app.multilateralSignature.create({ data: row('b', 'x') }))).rejects.toThrow(/distinto al de la petición/);
+    // runAsSystem sí puede (es el camino explícito para operar entre tenants)
+    await expect(runAsSystem('prueba', () => runWithTenant('a', () => app.multilateralSignature.findMany({ where: { tenantId: 'b' } })))).resolves.toHaveLength(1);
+  });
+
   it('el tenant de una consulta no se queda en la conexión para la siguiente', async () => {
     for (let i = 0; i < 6; i += 1) await app.multilateralSignature.findMany({ where: { tenantId: 'a' } });
     expect(await app.$queryRaw`SELECT "tenantId" FROM "MultilateralSignature"`).toEqual([]);
