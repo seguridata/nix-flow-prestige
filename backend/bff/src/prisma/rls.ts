@@ -30,6 +30,8 @@ interface Ctx {
 }
 
 const store = new AsyncLocalStorage<Ctx>();
+/** Marca las llamadas internas que fijan el ajuste: no deben volver a pasar por el gancho de SQL crudo (recursión). */
+const applyingConfig = new AsyncLocalStorage<true>();
 const log = new Logger('Rls');
 
 export const rlsEnabled = (): boolean => process.env.RLS_ENABLED === 'true';
@@ -124,14 +126,14 @@ async function applyRls(base: TxRunner, want: string | undefined, hook: Hook): P
   if (itx) {
     const scope = store.getStore()?.scope;
     if (!scope) return query(args as never);
-    if (scope.applied !== want) {
-      if (scope.applied !== undefined && want !== undefined) {
-        throw new Error('RLS: no se puede cambiar de tenant dentro de una transacción');
-      }
-      if (want !== undefined) {
-        await scope.tx.$executeRaw(config(want));
-        scope.applied = want;
-      }
+    if (scope.applied !== want && want !== undefined) {
+      // Pasar de un tenant a OTRO es un cruce y se rechaza. Entrar o salir de `runAsSystem` (bypass) es una decisión
+      // explícita del código (p. ej. la auditoría deriva el tenant del evento) y sí se permite; el ajuste es local a la
+      // transacción y se vuelve a fijar en cada cambio.
+      const crossing = scope.applied !== undefined && scope.applied !== BYPASS && want !== BYPASS;
+      if (crossing) throw new Error('RLS: no se puede cambiar de tenant dentro de una transacción');
+      await applyingConfig.run(true, async () => await scope.tx.$executeRaw(config(want)));
+      scope.applied = want;
     }
     return query(args as never);
   }
@@ -142,7 +144,7 @@ async function applyRls(base: TxRunner, want: string | undefined, hook: Hook): P
 /** Extensión de consultas. `base` es el cliente sin extender (para abrir el lote). */
 export function rlsExtension(base: TxRunner) {
   const raw = async (hook: Hook) => {
-    if (!rlsEnabled()) return hook.query(hook.args as never);
+    if (!rlsEnabled() || applyingConfig.getStore()) return hook.query(hook.args as never);
     const want = desired(undefined);
     if (want === undefined && !hook.__internalParams?.transaction) warnRawWithoutTenant();
     return applyRls(base, want, hook);
@@ -180,7 +182,7 @@ export function wrapTransaction<C extends object>(client: C): C {
               const scope: Scope = { tx };
               const want = desired(undefined);
               if (want !== undefined) {
-                await tx.$executeRaw(config(want));
+                await applyingConfig.run(true, async () => await tx.$executeRaw(config(want)));
                 scope.applied = want;
               }
               return store.run({ ...store.getStore(), scope }, async () => await (arg as (t: unknown) => Promise<unknown>)(tx));

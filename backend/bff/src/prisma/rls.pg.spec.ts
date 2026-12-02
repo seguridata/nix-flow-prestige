@@ -108,6 +108,19 @@ describe.skipIf(!enabled)('RLS en Postgres real (rol de la app)', () => {
     ).rejects.toThrow(/cambiar de tenant/);
   });
 
+  it('dentro de una transacción de un tenant, una consulta runAsSystem ve todo y luego se vuelve al tenant (auditoría)', async () => {
+    const out = await runWithTenant('a', () =>
+      app.$transaction(async (tx) => {
+        const mine = await tx.multilateralSignature.findMany({ where: { tenantId: 'a' } });
+        const all = await runAsSystem('prueba: derivar tenant', () => tx.multilateralSignature.findMany({ where: { tenantId: 'b' } }));
+        const back = await tx.multilateralSignature.findMany({ where: { tenantId: 'a' } });
+        const raw = await tx.$queryRaw<{ tenantId: string }[]>`SELECT "tenantId" FROM "MultilateralSignature"`;
+        return { mine: mine.length, all: all.length, back: back.length, raw: raw.map((r) => r.tenantId) };
+      }),
+    );
+    expect(out).toEqual({ mine: 1, all: 1, back: 1, raw: ['a'] });
+  });
+
   it('transacción interactiva con el tenant de la petición: el SQL crudo del inicio ya lo respeta', async () => {
     const raw = await runWithTenant('b', () =>
       app.$transaction(async (tx) => (await tx.$queryRaw<{ tenantId: string }[]>`SELECT "tenantId" FROM "MultilateralSignature"`).map((r) => r.tenantId)),
