@@ -1,0 +1,185 @@
+/**
+ * RLS (ADR-004, segunda cerradura). Postgres decide qué filas ve cada consulta según dos ajustes de la
+ * TRANSACCIÓN: `app.tenant` (el tenant) y `app.bypass` (`on` solo dentro de `runAsSystem`). Las políticas viven en las
+ * migraciones; aquí se fijan esos ajustes en cada consulta.
+ *
+ * Cómo se fija el tenant:
+ *  - Consulta suelta de un modelo con tenant: el tenant sale de sus propios argumentos (`where`/`data`, que la guarda
+ *    ADR-004 ya exige) y la consulta corre junto a `set_config` en UNA transacción de lote.
+ *  - Transacción interactiva (`$transaction(async tx => …)`): el envoltorio fija el tenant en la conexión de la
+ *    transacción (el de la petición, o el de la primera consulta) y no admite cambiarlo.
+ *  - Lote (`$transaction([...])`) y SQL crudo: usan el tenant de la petición (`runWithTenant`).
+ *  - Sin tenant, el ajuste queda vacío y las políticas no devuelven nada (falla cerrado).
+ *
+ * Solo hace efecto si `RLS_ENABLED=true` y la app se conecta con un rol que NO es dueño de las tablas ni tiene
+ * BYPASSRLS (ver prisma/rls/app-role.sql); con el rol dueño las políticas no se aplican.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { Logger } from '@nestjs/common';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { inSystemContext, tenantModels } from './tenant-guard';
+
+interface Scope {
+  tx: Prisma.TransactionClient;
+  /** Lo que ya se fijó en la conexión de la transacción: el tenant, `bypass` o `undefined` si aún nada. */
+  applied?: string;
+}
+interface Ctx {
+  tenant?: string;
+  scope?: Scope;
+}
+
+const store = new AsyncLocalStorage<Ctx>();
+const log = new Logger('Rls');
+
+export const rlsEnabled = (): boolean => process.env.RLS_ENABLED === 'true';
+
+/** Corre `fn` con el tenant de la petición (lo usan los puntos de entrada que ya saben quién es el tenant). */
+export function runWithTenant<T>(tenant: string, fn: () => Promise<T>): Promise<T> {
+  return store.run({ ...store.getStore(), tenant }, async () => await fn());
+}
+
+/** Fija el tenant para el resto de la petición actual (guarda de autenticación). */
+export function enterTenant(tenant: string): void {
+  store.enterWith({ ...store.getStore(), tenant });
+}
+
+export const currentTenant = (): string | undefined => store.getStore()?.tenant;
+
+type Json = Record<string, unknown>;
+const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function fromWhere(where: unknown, out: Set<string>): void {
+  if (!isObj(where)) return;
+  const t = where.tenantId;
+  if (typeof t === 'string' && t) out.add(t);
+  else if (isObj(t) && typeof t.equals === 'string' && t.equals) out.add(t.equals);
+  for (const [key, value] of Object.entries(where)) {
+    if (key.split('_').includes('tenantId') && isObj(value) && typeof value.tenantId === 'string') out.add(value.tenantId);
+  }
+  for (const k of ['AND', 'OR'] as const) {
+    const v = where[k];
+    for (const w of Array.isArray(v) ? v : v === undefined ? [] : [v]) fromWhere(w, out);
+  }
+}
+
+function fromData(data: unknown, out: Set<string>): void {
+  if (Array.isArray(data)) return data.forEach((d) => fromData(d, out));
+  if (isObj(data) && typeof data.tenantId === 'string' && data.tenantId) out.add(data.tenantId);
+}
+
+/** Tenant que fijan los argumentos de una consulta; `undefined` si no dicen ninguno. Lanza si dicen más de uno. */
+export function tenantFromArgs(args: unknown): string | undefined {
+  if (!isObj(args)) return undefined;
+  const found = new Set<string>();
+  fromWhere(args.where, found);
+  fromData(args.data, found);
+  fromData(args.create, found);
+  if (found.size > 1) throw new Error('RLS: la consulta toca más de un tenant; se rechaza');
+  return [...found][0];
+}
+
+const BYPASS = 'bypass';
+/** Lo que se fija: `bypass` dentro de `runAsSystem`; si no, el tenant (o nada: falla cerrado). */
+function desired(argsTenant: string | undefined): string | undefined {
+  if (inSystemContext()) return BYPASS;
+  return argsTenant ?? store.getStore()?.tenant;
+}
+
+const config = (value: string | undefined) => {
+  const bypass = value === BYPASS;
+  return Prisma.sql`SELECT set_config('app.tenant', ${bypass ? '' : (value ?? '')}, true), set_config('app.bypass', ${bypass ? 'on' : 'off'}, true)`;
+};
+
+type TxRunner = Pick<PrismaClient, '$transaction' | '$executeRaw'>;
+
+type Hook = { args: unknown; query: (a: never) => Promise<unknown>; __internalParams?: { transaction?: { kind?: string } } };
+
+/** Núcleo común de los ganchos: fija el tenant según el contexto (suelta, transacción interactiva o de lote). */
+async function applyRls(base: TxRunner, want: string | undefined, hook: Hook): Promise<unknown> {
+  const { args, query } = hook;
+  const itx = hook.__internalParams?.transaction;
+  if (itx?.kind === 'batch') return query(args as never); // lo fija el envoltorio de `$transaction([...])`
+  if (itx) {
+    const scope = store.getStore()?.scope;
+    if (!scope) return query(args as never);
+    if (scope.applied !== want) {
+      if (scope.applied !== undefined && want !== undefined) {
+        throw new Error('RLS: no se puede cambiar de tenant dentro de una transacción');
+      }
+      if (want !== undefined) {
+        await scope.tx.$executeRaw(config(want));
+        scope.applied = want;
+      }
+    }
+    return query(args as never);
+  }
+  const [, result] = await base.$transaction([base.$executeRaw(config(want)), query(args as never)] as never);
+  return result;
+}
+
+/** Extensión de consultas. `base` es el cliente sin extender (para abrir el lote). */
+export function rlsExtension(base: TxRunner) {
+  const raw = async (hook: Hook) => (rlsEnabled() ? applyRls(base, desired(undefined), hook) : hook.query(hook.args as never));
+  return Prisma.defineExtension({
+    name: 'rls',
+    query: {
+      $queryRaw: ({ args, query, ...rest }) => raw({ args, query, ...rest } as Hook) as never,
+      $executeRaw: ({ args, query, ...rest }) => raw({ args, query, ...rest } as Hook) as never,
+      $allModels: {
+        async $allOperations({ model, args, query, ...rest }) {
+          if (!rlsEnabled() || !tenantModels().has(model)) return query(args);
+          return applyRls(base, desired(tenantFromArgs(args)), { args, query, ...rest } as Hook) as never;
+        },
+      },
+    },
+  });
+}
+
+/**
+ * `$transaction` con el tenant fijado: interactiva (fija la conexión de la transacción y deja el ámbito a las
+ * consultas de dentro) o de lote (antepone `set_config`). Sin RLS activo delega tal cual.
+ */
+export function wrapTransaction<C extends object>(client: C): C {
+  return new Proxy(client, {
+    get(target, prop, receiver) {
+      if (prop !== '$transaction') return Reflect.get(target, prop, receiver) as unknown;
+      const original = (target as unknown as { $transaction: (...a: unknown[]) => Promise<unknown> }).$transaction;
+      return (arg: unknown, options?: unknown) => {
+        if (!rlsEnabled()) return original.call(target, arg, options);
+        if (typeof arg === 'function') {
+          return original.call(
+            target,
+            async (tx: Prisma.TransactionClient) => {
+              const scope: Scope = { tx };
+              const want = desired(undefined);
+              if (want !== undefined) {
+                await tx.$executeRaw(config(want));
+                scope.applied = want;
+              }
+              return store.run({ ...store.getStore(), scope }, async () => await (arg as (t: unknown) => Promise<unknown>)(tx));
+            },
+            options,
+          );
+        }
+        const want = desired(undefined);
+        const stmts = [(target as unknown as TxRunner).$executeRaw(config(want)), ...(arg as unknown[])];
+        return original.call(target, stmts, options).then((results) => (results as unknown[]).slice(1));
+      };
+    },
+  });
+}
+
+/** Comprueba, al arrancar, que el rol de conexión de verdad queda sujeto a las políticas. */
+export async function assertRlsEffective(client: Pick<PrismaClient, '$queryRaw'>): Promise<void> {
+  if (!rlsEnabled()) return;
+  const rows = await client.$queryRaw<{ bypass: boolean; owner: boolean }[]>`
+    SELECT (r.rolsuper OR r.rolbypassrls) AS bypass,
+           EXISTS (SELECT 1 FROM pg_class c WHERE c.relname = 'SignatureRequest' AND c.relowner = r.oid) AS owner
+    FROM pg_roles r WHERE r.rolname = current_user`;
+  const effective = rows[0] && !rows[0].bypass && !rows[0].owner;
+  if (effective) return log.log('RLS activo: la app se conecta con un rol sujeto a las políticas');
+  const message = 'RLS_ENABLED=true pero el rol de conexión es dueño de las tablas o tiene BYPASSRLS: las políticas NO se aplican';
+  if (process.env.NODE_ENV === 'production') throw new Error(message);
+  log.warn(message);
+}

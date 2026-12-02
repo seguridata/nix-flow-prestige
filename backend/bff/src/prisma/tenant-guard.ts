@@ -79,6 +79,9 @@ const CREATE_OPS = new Set(['create', 'createMany', 'createManyAndReturn', 'upse
 
 const systemContext = new AsyncLocalStorage<string>();
 
+/** ¿Se está dentro de `runAsSystem`? Lo usa RLS para decidir si la consulta puede ver todos los tenants. */
+export const inSystemContext = (): boolean => systemContext.getStore() !== undefined;
+
 /**
  * Ejecuta `fn` sin la guarda. `reason` es obligatoria y queda en el log de depuración.
  *
