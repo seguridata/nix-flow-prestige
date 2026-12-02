@@ -3,6 +3,7 @@ import { Interval } from '@nestjs/schedule';
 import { withTickLock } from '../common/advisory-lock';
 import { RedisService } from '../redis/redis.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { runAsSystem } from '../prisma/tenant-guard';
 import { WebhooksService } from './webhooks.service';
 
 /**
@@ -26,7 +27,10 @@ export class WebhookDispatcher {
     this.running = true;
     try {
       // Una sola réplica por tick (si otra tiene el lock, se omite).
-      await withTickLock({ redis: this.redis, prisma: this.prisma }, 'prestige:webhook-deliveries', () => this.webhooks.dispatchDue());
+      // Barrido de la plataforma: las entregas de todos los tenants (WebhookDelivery no lleva tenantId; su política cuelga de la suscripción).
+      await withTickLock({ redis: this.redis, prisma: this.prisma }, 'prestige:webhook-deliveries', () =>
+        runAsSystem('Despachador de webhooks: entregas de todos los tenants', () => this.webhooks.dispatchDue()),
+      );
     } catch (error) {
       this.log.error(`dispatchDue falló: ${(error as Error).message}`);
     } finally {

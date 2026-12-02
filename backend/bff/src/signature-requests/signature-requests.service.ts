@@ -1341,11 +1341,14 @@ export class SignatureRequestsService {
   /** Firmantes con una firma asíncrona a la espera (para el reconciliador). */
   pendingSignatures(olderThanSeconds = 20) {
     const cutoff = new Date(Date.now() - olderThanSeconds * 1000);
-    return this.prisma.signer.findMany({
-      where: { status: 'PENDIENTE', pendingRef: { not: null }, pendingSince: { lt: cutoff } },
-      include: { signatureRequest: { include: { document: true } } },
-      take: 50,
-    });
+    // Barrido de la plataforma (todos los tenants); cada firmante se procesa después en el tenant de su solicitud.
+    return runAsSystem('Reconciliador: firmas asíncronas pendientes de todos los tenants', () =>
+      this.prisma.signer.findMany({
+        where: { status: 'PENDIENTE', pendingRef: { not: null }, pendingSince: { lt: cutoff } },
+        include: { signatureRequest: { include: { document: true } } },
+        take: 50,
+      }),
+    );
   }
 
   /** Portal público por token: el tenant sale de la solicitud ligada al enlace. */
