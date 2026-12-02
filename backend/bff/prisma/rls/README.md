@@ -21,3 +21,11 @@ Qué hay: el tenant se fija por consulta (`src/prisma/rls.ts`) y Postgres filtra
 
 ## Probar contra Postgres real
 `src/prisma/rls.pg.spec.ts` (se omite sin base): ver el encabezado del archivo.
+
+## Notas del despliegue en el servidor de desarrollo (Supabase)
+- Pooler de Supabase: el usuario lleva el sufijo del proyecto (`prestige_app.<ref>`); se probó en el puerto 5432 (modo sesión).
+  `set_config(..., true)` es local a la transacción, así que también sirve en modo transacción.
+- El compose del servidor tiene `MIGRATE_DATABASE_URL` (rol dueño, lo usa solo el entrypoint al migrar) y `RLS_ENABLED`.
+- Rollback rápido en el servidor: en `prestige.env`, `DATABASE_URL` = el valor de `MIGRATE_DATABASE_URL`, `RLS_ENABLED=false`,
+  y `docker compose --env-file prestige.env up -d --no-deps bff worker`. La imagen anterior queda como `prestige-bff:prod-prev-<fecha>`.
+- Con `NODE_ENV=production` y `RLS_ENABLED=true`, el BFF no arranca si el rol de conexión es dueño o tiene BYPASSRLS.

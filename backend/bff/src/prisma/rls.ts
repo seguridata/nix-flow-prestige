@@ -17,7 +17,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Logger } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { inSystemContext, tenantModels } from './tenant-guard';
+import { inSystemContext, runAsSystem, tenantModels } from './tenant-guard';
 
 interface Scope {
   tx: Prisma.TransactionClient;
@@ -199,10 +199,11 @@ export function wrapTransaction<C extends object>(client: C): C {
 /** Comprueba, al arrancar, que el rol de conexión de verdad queda sujeto a las políticas. */
 export async function assertRlsEffective(client: Pick<PrismaClient, '$queryRaw'>): Promise<void> {
   if (!rlsEnabled()) return;
-  const rows = await client.$queryRaw<{ bypass: boolean; owner: boolean }[]>`
+  // Consulta de catálogo (no toca datos de tenant): corre como sistema para no disparar el aviso de SQL crudo sin tenant.
+  const rows = await runAsSystem('verificación de arranque de RLS', () => client.$queryRaw<{ bypass: boolean; owner: boolean }[]>`
     SELECT (r.rolsuper OR r.rolbypassrls) AS bypass,
            EXISTS (SELECT 1 FROM pg_class c WHERE c.relname = 'SignatureRequest' AND c.relowner = r.oid) AS owner
-    FROM pg_roles r WHERE r.rolname = current_user`;
+    FROM pg_roles r WHERE r.rolname = current_user`);
   const effective = rows[0] && !rows[0].bypass && !rows[0].owner;
   if (effective) return log.log('RLS activo: la app se conecta con un rol sujeto a las políticas');
   const message = 'RLS_ENABLED=true pero el rol de conexión es dueño de las tablas o tiene BYPASSRLS: las políticas NO se aplican';
