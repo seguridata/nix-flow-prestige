@@ -25,7 +25,7 @@ import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
 import { allowedMethodsForRequest } from './allowed-methods';
 import { SignatureRequestsService } from './signature-requests.service';
-import { ConsentAcceptDto, PasskeyFinishDto, PublicRejectDto, SignActionDto } from './dto';
+import { ConsentAcceptDto, MultilateralBeginDto, PasskeyFinishDto, PublicRejectDto, SignActionDto, multilateralFrom } from './dto';
 
 const MAX_STROKE_BYTES = 2 * 1024 * 1024;
 
@@ -186,6 +186,7 @@ export class PublicSignController {
           consentAccepted: body.consentAccepted,
           biometricSessionId: body.biometricSessionId,
           passkeyAssertionId: body.passkeyAssertionId,
+          multilateral: multilateralFrom(body),
           ip,
           userAgent,
         },
@@ -207,6 +208,27 @@ export class PublicSignController {
    * firmante sale del enlace y el tenant de la solicitud ligada. Tras rechazar
    * se consume el enlace. `reject` responde 409 si ya firmó.
    */
+  /**
+   * MULTILATERAL, paso 1: el firmante del enlace manda su certificado PÚBLICO y recibe el hash que debe firmar en
+   * su navegador. No consume el enlace (se consume al firmar) y cuenta como intento si falla. La llave nunca llega aquí.
+   */
+  @Public()
+  @Post(':token/multilateral/begin')
+  async multilateralBegin(@Param('token') token: string, @Body() body: MultilateralBeginDto) {
+    const link = await this.links.resolve(token);
+    if (link.purpose !== 'sign' || !link.signatureRequestId) {
+      throw new BadRequestException('El enlace no sirve para firmar');
+    }
+    const signatureRequestId = link.signatureRequestId;
+    return this.guarded(token, () =>
+      this.signatureRequests.beginMultilateralFromPublicLink(signatureRequestId, {
+        signerId: link.signerId,
+        certificate: body.certificate,
+        passkeyAssertionId: body.passkeyAssertionId,
+      }),
+    );
+  }
+
   @Public()
   @Post(':token/reject')
   async reject(@Param('token') token: string, @Body() body: PublicRejectDto) {

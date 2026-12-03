@@ -40,14 +40,19 @@ COPY backend/bff/prisma backend/bff/prisma
 RUN cd backend/bff && bunx prisma@${PRISMA_VERSION} generate --schema prisma/schema.prisma
 # CLI de Prisma aislado, sólo para `migrate deploy` en el arranque.
 RUN mkdir -p /opt/prisma-cli && cd /opt/prisma-cli \
- && echo '{"name":"prisma-cli","private":true}' > package.json \
+ && echo '{"name":"prisma-cli","private":true,"overrides":{"effect":"3.22.1","deepmerge-ts":"8.0.0"}}' > package.json \
  && bun add prisma@${PRISMA_VERSION}
 
 # ---------- runtime ----------
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
+# `upgrade` trae los parches de seguridad de Debian posteriores a la imagen base; npm/npx/corepack se quitan porque el
+# runtime solo ejecuta `node` (y sus dependencias empaquetadas arrastraban CVE sin usarse nunca).
 RUN apt-get update \
+ && apt-get -y upgrade \
  && apt-get install -y --no-install-recommends openssl ca-certificates tini \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 ENV NODE_ENV=production PORT=3000 PKI_DIR=./pki FACE_MODEL_DIR=./models/face TESSERACT_CACHE_PATH=/app/backend/bff
 WORKDIR /app/backend/bff
 

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { runWithTenant } from '../prisma/rls';
 import { runAsSystem } from '../prisma/tenant-guard';
 
 type Level = 'ok' | 'warn' | 'crit';
@@ -62,7 +63,7 @@ export class SloService {
     // Tiempo medio a COMPLETADA (7 d): agregación en Postgres sobre TODAS las
     // solicitudes de la ventana (antes: muestra de 500 en memoria), acotada por
     // tenant (si hay) y por la ventana de tiempo.
-    const rows = await this.prisma.$queryRaw<{ avg_seconds: number | null }[]>(Prisma.sql`
+    const query = () => this.prisma.$queryRaw<{ avg_seconds: number | null }[]>(Prisma.sql`
       SELECT AVG(EXTRACT(EPOCH FROM (m."createdAt" - r."createdAt")))::float8 AS avg_seconds
       FROM "SignatureRequest" r
       JOIN "EvidenceManifest" m ON m."signatureRequestId" = r."id"
@@ -71,6 +72,8 @@ export class SloService {
         AND m."createdAt" >= r."createdAt"
         ${tenantId === null ? Prisma.empty : Prisma.sql`AND r."tenantId" = ${tenantId}`}
     `);
+    // Con tenant, RLS lo toma del contexto (va en el SQL, no en argumentos de modelo); sin tenant corre como sistema.
+    const rows = await (tenantId === null ? query() : runWithTenant(tenantId, query));
     const avgSeconds = rows[0]?.avg_seconds;
     const avgHoursToComplete = avgSeconds === null || avgSeconds === undefined ? null : Number(avgSeconds) / 3600;
 

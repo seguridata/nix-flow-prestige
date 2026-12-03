@@ -94,6 +94,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
     }
 
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {
+      if (exception.code !== 'P2025') {
+        // Solo el modelo y el índice (meta.target): nunca los valores.
+        const meta = exception.meta as { modelName?: string; target?: unknown } | undefined;
+        this.log.warn(`Prisma ${exception.code} en ${meta?.modelName ?? '?'} (${JSON.stringify(meta?.target ?? null)})`);
+      }
       switch (exception.code) {
         case 'P2025':
           return { status: HttpStatus.NOT_FOUND, error: 'Not Found', message: 'Recurso no encontrado' };

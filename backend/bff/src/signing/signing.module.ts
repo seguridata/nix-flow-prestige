@@ -3,6 +3,9 @@ import { AcceptSignerAdapter } from './accept.adapter';
 import { AutographSignerAdapter } from './autograph.adapter';
 import { BiometricSignerAdapter } from './biometric.adapter';
 import { DigitalSignerAdapter } from './digital.adapter';
+import { MultilateralSignerAdapter } from './multilateral.adapter';
+import { MultilateralClient } from './multilateral/multilateral.client';
+import { MultilateralLedger } from './multilateral/multilateral.ledger';
 import { PasskeySignerAdapter } from './passkey.adapter';
 import { SigningRouter } from './signing.router';
 import { PdfStampService } from './pdf-stamp.service';
@@ -31,6 +34,9 @@ const keyCustodianProvider = {
     BiometricSignerAdapter,
     AcceptSignerAdapter,
     PasskeySignerAdapter,
+    MultilateralClient,
+    MultilateralLedger,
+    MultilateralSignerAdapter,
     SigningRouter,
     PdfStampService,
     SignaturePolicyService,

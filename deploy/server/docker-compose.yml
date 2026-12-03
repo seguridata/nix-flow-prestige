@@ -18,6 +18,9 @@ x-bff-env: &bff-env
   NODE_ENV: production
   PORT: "3000"
   DATABASE_URL: ${DATABASE_URL:?}
+  # RLS (ver backend/bff/prisma/rls/README.md): la app usa el rol restringido en DATABASE_URL; las migraciones, el rol dueño.
+  MIGRATE_DATABASE_URL: ${MIGRATE_DATABASE_URL:-}
+  RLS_ENABLED: ${RLS_ENABLED:-false}
   KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:?}
   # Alta de usuarios desde onboarding (opcional: sin estas variables el alta solo reserva el usuario).
   # La cuenta de servicio se crea con provision-onboarding-admin.sh; la contraseña inicial es temporal.
@@ -125,7 +128,7 @@ services:
     networks: [internal]
 
   keycloak:
-    image: prestige-keycloak:26.0
+    image: prestige-keycloak:26.8
     container_name: prestige-keycloak
     restart: unless-stopped
     command: ["start", "--optimized", "--import-realm"]

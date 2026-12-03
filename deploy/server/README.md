@@ -28,8 +28,8 @@ Estimación de memoria de este compose: ~1.6 GB (BFF 0.5, Keycloak 0.6, worker 0
 1. **Imágenes** (se construyen fuera del servidor, porque compilar Next y Nest en 3.8 GB es el pico más peligroso) y se suben sin registro:
    ```bash
    docker build -f backend/bff/Dockerfile -t prestige-bff:prod .
-   docker build -f deploy/keycloak/Dockerfile -t prestige-keycloak:26.0 .
-   docker save prestige-bff:prod prestige-keycloak:26.0 | gzip | ssh servidor 'gunzip | docker load'
+   docker build -f deploy/keycloak/Dockerfile -t prestige-keycloak:26.8 .
+   docker save prestige-bff:prod prestige-keycloak:26.8 | gzip | ssh servidor 'gunzip | docker load'
    ```
 2. **`prestige.env` en el servidor**, a partir de `.env.server.example`, con `chmod 600`. Los secretos se generan allí y no pasan por el repo: `POSTGRES_PASSWORD` con `openssl rand -hex 24`, `KC_BOOTSTRAP_ADMIN_PASSWORD` con `openssl rand -base64 24`, y `STORAGE_MASTER_KEY`, `WORKER_SHARED_SECRET` y `PKI_PASSPHRASE` con `openssl rand -base64 32`. Verifica que `DATABASE_URL` apunte a la base correcta de Supabase (paso 5 aplica migraciones sobre ella).
 3. **Realm de Keycloak**: genéralo con el dominio final de la web y cópialo junto al compose:

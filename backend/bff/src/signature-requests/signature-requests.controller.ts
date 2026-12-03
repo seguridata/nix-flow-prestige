@@ -25,8 +25,10 @@ import {
   DelegateDto,
   EnvelopeTemplateDto,
   ListSignatureRequestsQueryDto,
+  MultilateralBeginDto,
   RejectDto,
   SignActionDto,
+  toSignPayload,
 } from './dto';
 
 const MAX_STROKE_BYTES = 2 * 1024 * 1024; // 2 MB — un PNG de trazo es de ~10–100 KB
@@ -157,8 +159,22 @@ export class SignatureRequestsController {
   ) {
     return this.signatureRequests.sign(
       id,
-      { ...body, signerId: user.actorId, ip, userAgent },
+      { ...toSignPayload(body), signerId: user.actorId, ip, userAgent },
       file?.buffer,
+      user.tenantId,
+    );
+  }
+
+  /**
+   * MULTILATERAL, paso 1: el navegador manda su certificado PÚBLICO y recibe el hash que debe firmar en local.
+   * Lleva la misma guarda que firmar (sesión reciente); la llave y la contraseña nunca llegan al BFF.
+   */
+  @StepUp(300)
+  @Post(':id/multilateral/begin')
+  multilateralBegin(@Param('id') id: string, @Body() body: MultilateralBeginDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.signatureRequests.beginMultilateral(
+      id,
+      { signerId: user.actorId, certificate: body.certificate, passkeyAssertionId: body.passkeyAssertionId },
       user.tenantId,
     );
   }

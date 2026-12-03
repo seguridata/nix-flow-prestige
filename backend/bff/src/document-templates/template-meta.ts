@@ -3,7 +3,7 @@ import type { Flow } from '../flow/flow.types';
 import { parseAttachmentSpecs, type AttachmentSpec } from '../attachments/attachment-specs';
 import type { SignatureBox, TemplateField } from './template.types';
 
-const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY'];
+const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY', 'MULTILATERAL'];
 const KYC = ['NONE', 'ONCE', 'EVERY_SIGN'];
 const PREFILL = ['user.name', 'user.email', 'today'];
 const MAX_FIELDS = 100;

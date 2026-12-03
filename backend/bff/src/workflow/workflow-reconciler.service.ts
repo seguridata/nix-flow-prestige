@@ -1,3 +1,4 @@
+import { runWithTenant } from '../prisma/rls';
 import { runAsSystem } from '../prisma/tenant-guard';
 import { temporalConnectionConfig } from '../temporal/connection-config';
 import { Injectable, Logger, Optional } from '@nestjs/common';
@@ -99,7 +100,7 @@ export class WorkflowReconcilerService {
       }
       result.checked += 1;
       try {
-        if (await this.handleFailed(run, reason)) result.restarted += 1;
+        if (await runWithTenant(run.tenantId, () => this.handleFailed(run, reason))) result.restarted += 1;
         else result.failed += 1;
       } catch (error) {
         this.log.error(`No se pudo reconciliar ${run.workflowId}: ${(error as Error).message}`);

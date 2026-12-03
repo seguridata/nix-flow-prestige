@@ -30,6 +30,8 @@ export const ENVELOPE_METHOD_OPTIONS: { value: SignatureMethod; label: string }[
   { value: "BIOMETRICA", label: "Biométrica" },
   { value: "ACCEPT", label: "Acepto" },
   { value: "PASSKEY", label: "Passkey" },
+  // Siempre al final: nunca es la primera opción (todo o nada, ver `libs/multilateral-methods.ts`).
+  { value: "MULTILATERAL", label: "Multilateral" },
 ];
 
 export const KYC_OPTIONS: { value: KycPolicy; label: string }[] = [

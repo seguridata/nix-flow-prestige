@@ -72,16 +72,23 @@ export function buildSignPayload(body: {
   consentAccepted?: boolean;
   biometricSessionId?: string;
   passkeyAssertionId?: string;
+  /**
+   * Solo con el método MULTILATERAL: el PKCS#7 que firmó el navegador, en base64. La llave y la contraseña NUNCA
+   * forman parte del payload (se quedan en el navegador).
+   */
+  multilateralPkcs7?: string;
 }) {
   const out: {
     method: string;
     consentAccepted?: boolean;
     biometricSessionId?: string;
     passkeyAssertionId?: string;
+    multilateralPkcs7?: string;
   } = { method: body.method };
   if (body.consentAccepted !== undefined) out.consentAccepted = body.consentAccepted;
   if (body.biometricSessionId) out.biometricSessionId = body.biometricSessionId;
   if (body.passkeyAssertionId) out.passkeyAssertionId = body.passkeyAssertionId;
+  if (body.method === "MULTILATERAL" && body.multilateralPkcs7) out.multilateralPkcs7 = body.multilateralPkcs7;
   return out;
 }
 

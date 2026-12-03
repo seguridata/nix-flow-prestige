@@ -10,18 +10,21 @@ import {
 import { createHash } from 'crypto';
 import type {
   KycPolicy,
+  Prisma,
   RequestStatus,
   SignatureMethod,
   SignerRole,
   SignerStatus,
   SigningOrder,
 } from '@prisma/client';
+import { runWithTenant } from '../prisma/rls';
 import { runAsSystem } from '../prisma/tenant-guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { EvidenceService } from '../evidence/evidence.service';
 import { WorkflowService } from '../workflow/workflow.service';
 import { SigningRouter } from '../signing/signing.router';
+import type { MultilateralBeginResult } from '../signing/multilateral.adapter';
 import { PdfStampService } from '../signing/pdf-stamp.service';
 import { requestTimestamp } from '../signing/tsa/rfc3161';
 import { StorageService } from '../storage/storage.service';
@@ -34,7 +37,7 @@ import { SignaturePolicyService } from '../signing/signature-policy';
 import { TenantIdResolver } from '../prisma/tenant-id-resolver';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
-import { allowedMethodsForRequest, creationWarnings } from './allowed-methods';
+import { allowedMethodsForRequest, assertMultilateralExclusive, creationWarnings } from './allowed-methods';
 import { STABLE_ORDER, finishPage, mapPage, pageArgs, prismaPage, type PageQueryDto } from '../common/pagination';
 
 export type { SignatureMethod, SigningOrder, SignerRole, KycPolicy };
@@ -47,6 +50,12 @@ const OPEN_REQUEST: RequestStatus[] = ['PENDIENTE', 'EN_FIRMA'];
 const OPEN_SIGNER: SignerStatus[] = ['PENDIENTE', 'EN_PROCESO'];
 /** La transacción de firma incluye I/O de storage y del adaptador (PAdES/biometría). */
 const SIGN_TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
+/**
+ * MULTILATERAL hace hasta 6 llamadas remotas en serie (inicio de sesión, crear, hash, registrar, finalizar y
+ * estado), cada una con hasta 15 s: 30 s no alcanzan, y un rollback con el servicio ya actualizado lo
+ * recupera el `MultilateralLedger`, pero conviene que no ocurra por tiempo.
+ */
+const MULTILATERAL_SIGN_TX_OPTIONS = { timeout: 120_000, maxWait: 10_000 };
 
 /** Respuesta mínima de `sign()`: nunca el PDF ni datos de otros firmantes. */
 export interface SignOutcome {
@@ -220,6 +229,7 @@ export class SignatureRequestsService {
     requirePasskey?: boolean;
     slaHours?: number;
   }) {
+    assertMultilateralExclusive(body.allowedMethods);
     return this.prisma.envelopeTemplate.create({
       data: {
         tenantId: body.tenantId,
@@ -297,6 +307,16 @@ export class SignatureRequestsService {
     const methods = body.methods?.length ? body.methods : (template?.allowedMethods ?? []);
     if (!methods.length) {
       throw new BadRequestException('Debes autorizar al menos un método de firma');
+    }
+    // MULTILATERAL es todo o nada, venga la lista del cuerpo o de la plantilla.
+    assertMultilateralExclusive(methods);
+    if (methods.includes('MULTILATERAL')) {
+      const multilateral = this.signing.capabilities().find((c) => c.method === 'MULTILATERAL');
+      if (multilateral && multilateral.configured === false) {
+        throw new BadRequestException(
+          'El método MULTILATERAL no está disponible: el servicio de firma multilateral no está configurado',
+        );
+      }
     }
     const requirePasskey = body.requirePasskey ?? template?.requirePasskey ?? false;
     const kycPolicy = body.kycPolicy ?? template?.kycPolicy ?? 'NONE';
@@ -579,7 +599,7 @@ export class SignatureRequestsService {
     body: { signerId: string; ip?: string; userAgent?: string },
   ) {
     const request = await this.getOrThrowUnscoped(id);
-    return this.recordConsent(id, body, request.tenantId);
+    return runWithTenant(request.tenantId, () => this.recordConsent(id, body, request.tenantId));
   }
 
   /** Desde sesión: el controller siempre pasa el tenant del usuario. */
@@ -602,13 +622,15 @@ export class SignatureRequestsService {
   ) {
     // Portal público por token (sin tenant de sesión): ver `getOrThrowUnscoped`.
     const request = await this.getOrThrowUnscoped(id);
-    await this.collab.audit({
-      signatureRequestId: id,
-      documentId: request.documentId,
-      actorId: body.signerId,
-      action: 'SIGNED_COPY_DOWNLOADED',
-      payload: { ip: body.ip, userAgent: body.userAgent },
-    });
+    await runWithTenant(request.tenantId, () =>
+      this.collab.audit({
+        signatureRequestId: id,
+        documentId: request.documentId,
+        actorId: body.signerId,
+        action: 'SIGNED_COPY_DOWNLOADED',
+        payload: { ip: body.ip, userAgent: body.userAgent },
+      }),
+    );
   }
 
   /** Marca la solicitud EXPIRADA (si sigue abierta) y avisa al workflow. */
@@ -658,7 +680,125 @@ export class SignatureRequestsService {
     autographImage?: Buffer,
   ): Promise<SignOutcome> {
     const request = await this.getOrThrowUnscoped(id);
-    return this.sign(id, body, autographImage, request.tenantId);
+    return runWithTenant(request.tenantId, () => this.sign(id, body, autographImage, request.tenantId));
+  }
+
+  /**
+   * MULTILATERAL, paso 1: el navegador manda su certificado PÚBLICO y recibe el hash que debe firmar en local.
+   * Valida lo mismo que la firma (solicitud abierta, firmante pendiente, su turno y documento congelado) antes de
+   * dejar que el adaptador toque el servicio remoto. La llave nunca pasa por aquí.
+   */
+  /**
+   * Verificación de identidad que exige la política de la solicitud (`kycPolicy`). La usan la firma y el `begin` de
+   * MULTILATERAL, para que ni el servicio remoto se toque sin ella.
+   */
+  private async assertKycVerified(
+    db: Pick<Prisma.TransactionClient, 'onboardingCase'>,
+    request: { kycPolicy?: KycPolicy | null; tenantId: string; createdAt: Date },
+    signer: { email?: string | null },
+  ): Promise<void> {
+    if (!request.kycPolicy || request.kycPolicy === 'NONE') return;
+    const email = signer.email?.toLowerCase();
+    // EVERY_SIGN exige que el alta se HABILITARA después de crear ESTA
+    // solicitud (obliga a repetir la verificación); ONCE acepta cualquier
+    // alta HABILITADO dentro de los últimos 90 días.
+    const freshCutoff =
+      request.kycPolicy === 'EVERY_SIGN' ? request.createdAt : new Date(Date.now() - KYC_ONCE_MAX_AGE_MS);
+    const verified =
+      email &&
+      (await db.onboardingCase.findFirst({
+        where: {
+          tenantId: request.tenantId,
+          email: { equals: email, mode: 'insensitive' },
+          status: 'HABILITADO',
+          updatedAt: { gte: freshCutoff },
+        },
+        orderBy: { updatedAt: 'desc' },
+      }));
+    if (!verified) {
+      throw new ForbiddenException(
+        request.kycPolicy === 'EVERY_SIGN'
+          ? 'Esta solicitud exige verificar identidad (INE + prueba de vida) después de haberse creado; pide a RH que repita el alta'
+          : 'Esta solicitud exige una verificación de identidad vigente (últimos 90 días); pide a RH que complete el alta',
+      );
+    }
+  }
+
+  async beginMultilateral(
+    id: string,
+    body: { signerId: string; certificate: string; passkeyAssertionId?: string },
+    tenantId: string,
+  ): Promise<MultilateralBeginResult> {
+    const request = await this.prisma.signatureRequest.findUnique({
+      where: { id, tenantId },
+      include: { ...INCLUDE_SIGNERS, document: true },
+    });
+    if (!request) throw new NotFoundException(`Solicitud de firma ${id} no encontrada`);
+    if (CLOSED_REQUEST.includes(request.status)) {
+      throw new ConflictException({ error: 'REQUEST_CLOSED', message: 'La solicitud de firma ya está cerrada' });
+    }
+    if (request.expiresAt && request.expiresAt.getTime() <= Date.now()) {
+      throw new GoneException({ error: 'REQUEST_EXPIRED', message: 'La solicitud de firma expiró' });
+    }
+    const signer = this.resolveActor(request.signers, body.signerId);
+    if (!signer) throw new NotFoundException(`Firmante ${body.signerId} no está en la solicitud ${id}`);
+    if (signer.status === 'FIRMADO' || signer.status === 'RECHAZADO') {
+      throw new ConflictException({ error: 'SIGNER_DONE', message: 'Este firmante ya actuó en la solicitud' });
+    }
+    if (!request.methods.includes('MULTILATERAL')) {
+      throw new BadRequestException('La solicitud no admite la firma multilateral');
+    }
+    if (request.order === 'SECUENCIAL') {
+      const pendingBefore = request.signers.filter((s) => s.sortOrder < signer.sortOrder).some((s) => s.status === 'PENDIENTE');
+      if (pendingBefore) {
+        throw new BadRequestException('Todavía hay firmantes anteriores pendientes en el orden secuencial');
+      }
+    }
+    if (!request.document.locked) {
+      throw new ConflictException({ error: 'DOCUMENT_NOT_FROZEN', message: 'El documento no está congelado; no se puede firmar' });
+    }
+
+    // Mismas exigencias de identidad que la firma: sin passkey ni KYC no se toca el servicio remoto.
+    if (request.requirePasskey) {
+      if (!body.passkeyAssertionId) {
+        throw new ForbiddenException('Esta solicitud exige verificación con passkey antes de firmar');
+      }
+      // Solo se comprueba: la aserción se gasta al firmar (un `begin` no debe inutilizarla).
+      await this.passkeys.assertUsable({
+        assertionId: body.passkeyAssertionId,
+        tenantId: request.tenantId,
+        signatureRequestId: request.id,
+        signerId: body.signerId,
+      });
+    }
+    await this.assertKycVerified(this.prisma, request, signer);
+
+    return this.signing.multilateralBegin({
+      signatureRequestId: request.id,
+      tenantId: request.tenantId,
+      signerId: body.signerId,
+      documentId: request.documentId,
+      certificatePem: Buffer.from(body.certificate, 'base64').toString('utf8'),
+      multilateralProcessId: request.multilateralProcessId ?? undefined,
+      // Solo si hay que crear el proceso remoto: la copia presentada (con firmas previas) o, si no hay, el canónico.
+      loadPdf: () => {
+        const presented = request.document.presentedObjectKey;
+        return this.storage.getObject(
+          presented ?? request.document.objectKey,
+          (presented ? request.document.presentedEnc : request.document.enc) as unknown as EncMeta,
+          request.document.tenantId,
+        );
+      },
+    });
+  }
+
+  /** Igual que `beginMultilateral`, desde el portal público: el firmante sale del enlace y el tenant de la solicitud. */
+  async beginMultilateralFromPublicLink(
+    id: string,
+    body: { signerId: string; certificate: string; passkeyAssertionId?: string },
+  ): Promise<MultilateralBeginResult> {
+    const request = await this.getOrThrowUnscoped(id);
+    return runWithTenant(request.tenantId, () => this.beginMultilateral(id, body, request.tenantId));
   }
 
   async sign(
@@ -669,6 +809,8 @@ export class SignatureRequestsService {
       biometricSessionId?: string;
       /** Verificación WebAuthn ya resuelta en `/passkey/finish`, pendiente de consumir. */
       passkeyAssertionId?: string;
+      /** MULTILATERAL: el PKCS#7 que firmó el navegador, en base64. Puede faltar si la firma ya está registrada. */
+      multilateral?: { pkcs7?: string };
       consentAccepted?: boolean;
       /** IP y user-agent REALES de la conexión (los pone el controller, no el cliente). */
       ip?: string;
@@ -805,32 +947,7 @@ export class SignatureRequestsService {
         });
       }
 
-      if (request.kycPolicy && request.kycPolicy !== 'NONE') {
-        const email = signer.email?.toLowerCase();
-        // EVERY_SIGN exige que el alta se HABILITARA después de crear ESTA
-        // solicitud (obliga a repetir la verificación); ONCE acepta cualquier
-        // alta HABILITADO dentro de los últimos 90 días.
-        const freshCutoff =
-          request.kycPolicy === 'EVERY_SIGN' ? request.createdAt : new Date(Date.now() - KYC_ONCE_MAX_AGE_MS);
-        const verified =
-          email &&
-          (await tx.onboardingCase.findFirst({
-            where: {
-              tenantId: request.tenantId,
-              email: { equals: email, mode: 'insensitive' },
-              status: 'HABILITADO',
-              updatedAt: { gte: freshCutoff },
-            },
-            orderBy: { updatedAt: 'desc' },
-          }));
-        if (!verified) {
-          throw new ForbiddenException(
-            request.kycPolicy === 'EVERY_SIGN'
-              ? 'Esta solicitud exige verificar identidad (INE + prueba de vida) después de haberse creado; pide a RH que repita el alta'
-              : 'Esta solicitud exige una verificación de identidad vigente (últimos 90 días); pide a RH que complete el alta',
-          );
-        }
-      }
+      await this.assertKycVerified(tx, request, signer);
 
       if (request.order === 'SECUENCIAL') {
         const pendingBefore = request.signers
@@ -912,7 +1029,16 @@ export class SignatureRequestsService {
           : undefined,
         biometricSessionId: body.biometricSessionId,
         passkeyAssertionId: body.passkeyAssertionId,
+        ...(body.method === 'MULTILATERAL'
+          ? {
+              // El PKCS#7 lo firmó el navegador; el BFF nunca recibe la llave ni la contraseña.
+              multilateral: { pkcs7: body.multilateral?.pkcs7 ? Buffer.from(body.multilateral.pkcs7, 'base64') : undefined },
+              // Mismo criterio que `allSigned`: ningún otro firmante sin firmar.
+              isLastSigner: request.signers.every((s) => s.id === signer.id || s.status === 'FIRMADO'),
+            }
+          : {}),
       });
+      const processData = signed.multilateralProcessId ? { multilateralProcessId: signed.multilateralProcessId } : {};
 
       // Fase B — firma asíncrona: el adaptador la inició pero falta la
       // confirmación del proveedor (2FA / biometría). Volvemos a PENDIENTE con
@@ -929,7 +1055,7 @@ export class SignatureRequestsService {
         });
         const stillPending = await tx.signatureRequest.update({
           where: { id, tenantId },
-          data: { status: 'EN_FIRMA' },
+          data: { status: 'EN_FIRMA', ...processData },
           include: INCLUDE_SIGNERS,
         });
         return { kind: 'pending', request: stillPending, signerRowId: signer.id, signed };
@@ -985,11 +1111,11 @@ export class SignatureRequestsService {
 
       const updated = await tx.signatureRequest.update({
         where: { id, tenantId },
-        data: { status: allSigned ? 'COMPLETADA' : 'EN_FIRMA' },
+        data: { status: allSigned ? 'COMPLETADA' : 'EN_FIRMA', ...processData },
         include: INCLUDE_SIGNERS,
       });
       return { kind: 'signed', request: updated, signerRowId: signer.id, signed, strokeObjectKey, onBehalfOf };
-    }, SIGN_TX_OPTIONS);
+    }, body.method === 'MULTILATERAL' ? MULTILATERAL_SIGN_TX_OPTIONS : SIGN_TX_OPTIONS);
 
     const request = result.request;
     if (result.kind === 'noop') return this.outcome(request, result.signerRowId);
@@ -1074,6 +1200,7 @@ export class SignatureRequestsService {
         provider: sr.provider,
         signatureHash: sr.signatureHash,
         certificate: sr.certificate,
+        multilateralProcessId: sr.multilateralProcessId,
         eventTimestamp,
         strokeObjectKey: result.strokeObjectKey,
       },
@@ -1214,17 +1341,20 @@ export class SignatureRequestsService {
   /** Firmantes con una firma asíncrona a la espera (para el reconciliador). */
   pendingSignatures(olderThanSeconds = 20) {
     const cutoff = new Date(Date.now() - olderThanSeconds * 1000);
-    return this.prisma.signer.findMany({
-      where: { status: 'PENDIENTE', pendingRef: { not: null }, pendingSince: { lt: cutoff } },
-      include: { signatureRequest: { include: { document: true } } },
-      take: 50,
-    });
+    // Barrido de la plataforma (todos los tenants); cada firmante se procesa después en el tenant de su solicitud.
+    return runAsSystem('Reconciliador: firmas asíncronas pendientes de todos los tenants', () =>
+      this.prisma.signer.findMany({
+        where: { status: 'PENDIENTE', pendingRef: { not: null }, pendingSince: { lt: cutoff } },
+        include: { signatureRequest: { include: { document: true } } },
+        take: 50,
+      }),
+    );
   }
 
   /** Portal público por token: el tenant sale de la solicitud ligada al enlace. */
   async rejectFromPublicLink(id: string, body: { signerId: string; reason?: string }) {
     const request = await this.getOrThrowUnscoped(id);
-    return this.reject(id, body, request.tenantId);
+    return runWithTenant(request.tenantId, () => this.reject(id, body, request.tenantId));
   }
 
   /**

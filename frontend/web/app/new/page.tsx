@@ -6,7 +6,9 @@ import { useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import { Check, CheckCircle2, CircleDashed, FileText, Fingerprint, KeyRound, PenTool, Plus, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Check, CheckCircle2, CircleDashed, FileText, Fingerprint, KeyRound, PenTool, Plus, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
+import { MultilateralWarningDialog } from "@/components/signature/multilateral-warning-dialog";
+import { useMethodToggle } from "@/libs/use-method-toggle";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/layout/app-shell";
@@ -52,6 +54,7 @@ const METHOD_ICONS = {
   BIOMETRICA: Fingerprint,
   ACCEPT: CheckCircle2,
   PASSKEY: KeyRound,
+  MULTILATERAL: Users,
 } as const;
 
 const STEPS = ["Documento", "Firmantes", "Opciones", "Revisar"] as const;
@@ -103,11 +106,8 @@ function NewSignatureRequest() {
     form.setValue(`signers.${index}.email`, c.email ?? "", { shouldValidate: true, shouldDirty: true });
   };
 
-  function toggleMethod(method: SignatureMethod) {
-    setMethods((prev) =>
-      prev.includes(method) ? prev.filter((m) => m !== method) : [...prev, method],
-    );
-  }
+  // MULTILATERAL es todo o nada: al elegirla se avisa y, si se acepta, queda sola.
+  const { toggle: toggleMethod, warning: multilateralWarning } = useMethodToggle(methods, setMethods);
 
   // Desde Plantillas, «Usar» llega con ?plantilla=<id>: se aplica una sola vez cuando carga la lista.
   useEffect(() => {
@@ -499,6 +499,7 @@ function NewSignatureRequest() {
                     );
                   })}
                 </div>
+                <MultilateralWarningDialog {...multilateralWarning} />
               </fieldset>
 
               <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-background p-4">
