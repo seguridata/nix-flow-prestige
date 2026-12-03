@@ -70,15 +70,38 @@ function fromData(data: unknown, out: Set<string>): void {
   if (isObj(data) && typeof data.tenantId === 'string' && data.tenantId) out.add(data.tenantId);
 }
 
-/** Tenant que fijan los argumentos de una consulta; `undefined` si no dicen ninguno. Lanza si dicen más de uno. */
-export function tenantFromArgs(args: unknown): string | undefined {
-  if (!isObj(args)) return undefined;
+/** Todos los tenants que nombran los argumentos de una consulta. */
+export function tenantsInArgs(args: unknown): Set<string> {
   const found = new Set<string>();
+  if (!isObj(args)) return found;
   fromWhere(args.where, found);
   fromData(args.data, found);
   fromData(args.create, found);
+  return found;
+}
+
+/** Tenant que fijan los argumentos de una consulta; `undefined` si no dicen ninguno. Lanza si dicen más de uno. */
+export function tenantFromArgs(args: unknown): string | undefined {
+  const found = tenantsInArgs(args);
   if (found.size > 1) throw new Error('RLS: la consulta toca más de un tenant; se rechaza');
   return [...found][0];
+}
+
+/** Tenant de las filas compartidas de la plataforma (catálogo de procesos): las puede leer cualquier tenant. */
+export const PLATFORM_TENANT = 'platform';
+/** Modelos que guardan filas de la plataforma junto a las de cada tenant (la política deja LEER las `platform`). */
+const PLATFORM_SHARED_MODELS: ReadonlySet<string> = new Set(['ProcessDefinition']);
+
+/**
+ * Tenant de una consulta sobre un modelo con filas de plataforma. `{ tenantId } o { tenantId: 'platform' }` es una lectura
+ * legítima del tenant de la petición; solo `platform` sin petición (arranque que siembra el catálogo) fija `platform`, y
+ * con petición el alta de filas `platform` queda rechazada por la política (WITH CHECK).
+ */
+export function platformAwareTenant(found: ReadonlySet<string>, requestTenant: string | undefined): string | undefined {
+  const others = [...found].filter((t) => t !== PLATFORM_TENANT);
+  if (others.length > 1) throw new Error('RLS: la consulta toca más de un tenant; se rechaza');
+  if (others.length === 1) return others[0];
+  return found.has(PLATFORM_TENANT) ? (requestTenant ?? PLATFORM_TENANT) : undefined;
 }
 
 /** Hijas sin `tenantId`: su política depende de la fila padre, así que también necesitan el tenant de la petición. */
@@ -157,7 +180,8 @@ export function rlsExtension(base: TxRunner) {
       $allModels: {
         async $allOperations({ model, args, query, ...rest }) {
           if (!rlsEnabled() || !(tenantModels().has(model) || RLS_CHILD_MODELS.has(model))) return query(args);
-          return applyRls(base, desired(tenantFromArgs(args), model), { args, query, ...rest } as Hook) as never;
+          const argsTenant = PLATFORM_SHARED_MODELS.has(model) ? platformAwareTenant(tenantsInArgs(args), store.getStore()?.tenant) : tenantFromArgs(args);
+          return applyRls(base, desired(argsTenant, model), { args, query, ...rest } as Hook) as never;
         },
       },
     },

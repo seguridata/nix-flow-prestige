@@ -79,6 +79,12 @@ const CREATE_OPS = new Set(['create', 'createMany', 'createManyAndReturn', 'upse
 
 const systemContext = new AsyncLocalStorage<string>();
 
+/** Igual que `runAsSystem` pero síncrona: para envolver la suscripción de un observable (interceptores). */
+export function withSystem<T>(reason: string, fn: () => T): T {
+  if (!reason.trim()) throw new Error('withSystem exige una razón');
+  return systemContext.run(reason, fn);
+}
+
 /** ¿Se está dentro de `runAsSystem`? Lo usa RLS para decidir si la consulta puede ver todos los tenants. */
 export const inSystemContext = (): boolean => systemContext.getStore() !== undefined;
 

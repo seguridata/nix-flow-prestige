@@ -26,3 +26,22 @@ describe('tenantFromArgs', () => {
     expect(() => tenantFromArgs({ data: [{ tenantId: 'a' }, { tenantId: 'b' }] })).toThrow(/más de un tenant/);
   });
 });
+
+import { PLATFORM_TENANT, platformAwareTenant } from './rls';
+
+describe('platformAwareTenant (catálogo de procesos con filas de la plataforma)', () => {
+  it('«mi tenant o platform» es una lectura del tenant propio', () => {
+    expect(platformAwareTenant(new Set(['a', PLATFORM_TENANT]), 'a')).toBe('a');
+    expect(platformAwareTenant(new Set(['a', PLATFORM_TENANT]), undefined)).toBe('a');
+  });
+
+  it('solo platform: con petición se usa el tenant de la petición (lee lo compartido, no escribe); sin petición, platform', () => {
+    expect(platformAwareTenant(new Set([PLATFORM_TENANT]), 'a')).toBe('a');
+    expect(platformAwareTenant(new Set([PLATFORM_TENANT]), undefined)).toBe(PLATFORM_TENANT);
+  });
+
+  it('sin tenants no fija nada, y dos tenants distintos de platform se rechazan', () => {
+    expect(platformAwareTenant(new Set(), 'a')).toBeUndefined();
+    expect(() => platformAwareTenant(new Set(['a', 'b', PLATFORM_TENANT]), 'a')).toThrow(/más de un tenant/);
+  });
+});

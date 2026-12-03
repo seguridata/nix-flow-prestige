@@ -186,6 +186,27 @@ describe.skipIf(!enabled)('RLS en Postgres real (rol de la app)', () => {
     await expect(runAsSystem('prueba', () => runWithTenant('a', () => app.multilateralSignature.findMany({ where: { tenantId: 'b' } })))).resolves.toHaveLength(1);
   });
 
+  it('catálogo de procesos: cada tenant lee lo suyo y lo de la plataforma, no lo de otros, y solo escribe en lo propio', async () => {
+    const mk = (tenantId: string) => ({ tenantId, key: `rls-${tenantId}`, name: tenantId, bpmnXml: '<x/>' });
+    await owner.processDefinition.deleteMany({ where: { key: { startsWith: 'rls-' } } });
+    await owner.processDefinition.createMany({ data: [mk('a'), mk('b'), mk('platform')] });
+    try {
+      const where = { tenantId: undefined as never, OR: [{ tenantId: 'a' }, { tenantId: 'platform' }], key: { startsWith: 'rls-' } };
+      const seen = await runWithTenant('a', () => app.processDefinition.findMany({ where: { OR: where.OR, key: where.key } }));
+      expect(seen.map((r) => r.tenantId).sort()).toEqual(['a', 'platform']);
+      const onlyPlatform = await runWithTenant('a', () => app.processDefinition.findFirst({ where: { tenantId: 'platform', key: 'rls-platform' } }));
+      expect(onlyPlatform?.tenantId).toBe('platform');
+      // otro tenant sigue vetado, aunque se mezcle con platform
+      await expect(runWithTenant('a', () => app.processDefinition.findMany({ where: { OR: [{ tenantId: 'b' }, { tenantId: 'platform' }] } }))).rejects.toThrow(/distinto al de la petición/);
+      // un tenant no puede crear filas de la plataforma
+      await expect(runWithTenant('a', () => app.processDefinition.create({ data: { ...mk('platform'), key: 'rls-intruso' } }))).rejects.toThrow(/row-level security/i);
+      // el arranque (sin petición) sí siembra filas platform
+      await expect(app.processDefinition.create({ data: { ...mk('platform'), key: 'rls-semilla' } })).resolves.toBeDefined();
+    } finally {
+      await owner.processDefinition.deleteMany({ where: { key: { startsWith: 'rls-' } } });
+    }
+  });
+
   it('el tenant de una consulta no se queda en la conexión para la siguiente', async () => {
     for (let i = 0; i < 6; i += 1) await app.multilateralSignature.findMany({ where: { tenantId: 'a' } });
     expect(await app.$queryRaw`SELECT "tenantId" FROM "MultilateralSignature"`).toEqual([]);
