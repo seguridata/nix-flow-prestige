@@ -214,7 +214,12 @@ export class PublicSignController {
    */
   @Public()
   @Post(':token/multilateral/begin')
-  async multilateralBegin(@Param('token') token: string, @Body() body: MultilateralBeginDto) {
+  async multilateralBegin(
+    @Param('token') token: string,
+    @Body() body: MultilateralBeginDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
     const link = await this.links.resolve(token);
     if (link.purpose !== 'sign' || !link.signatureRequestId) {
       throw new BadRequestException('El enlace no sirve para firmar');
@@ -225,6 +230,9 @@ export class PublicSignController {
         signerId: link.signerId,
         certificate: body.certificate,
         passkeyAssertionId: body.passkeyAssertionId,
+        consentAccepted: body.consentAccepted,
+        ip,
+        userAgent,
       }),
     );
   }

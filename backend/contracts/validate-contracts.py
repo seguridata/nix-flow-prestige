@@ -73,7 +73,7 @@ def check_signature_methods(contract, postman, root):
     for field in KEY_MATERIAL_FIELDS:
         assert field not in properties, ("key material must not be documented in SignAction", field)
     begin = schemas["MultilateralBegin"]
-    assert set(begin["properties"]) == {"certificate", "passkeyAssertionId"}, ("key material must not be documented in MultilateralBegin", sorted(begin["properties"]))
+    assert set(begin["properties"]) == {"certificate", "passkeyAssertionId", "consentAccepted"}, ("key material must not be documented in MultilateralBegin", sorted(begin["properties"]))
     for path, controller, decorator in BEGIN_ROUTES:
         assert "post" in contract["paths"][path], ("begin route missing in the contract", path)
         assert decorator in (root / controller).read_text(encoding="utf-8"), ("begin route missing in the controller", path)

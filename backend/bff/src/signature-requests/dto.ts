@@ -100,6 +100,10 @@ export class MultilateralBeginDto {
   /** Obligatorio si la solicitud exige passkey: se comprueba sin gastarla (se gasta al firmar). */
   @IsOptional() @IsString() @MaxLength(200)
   passkeyAssertionId?: string;
+
+  /** Acepta el consentimiento versionado; sin él debe existir una aceptación previa (no se pide el hash sin consentimiento). */
+  @IsOptional() @Transform(toBool) @IsBoolean()
+  consentAccepted?: boolean;
 }
 
 /** PKCS#7 de MULTILATERAL tal como lo espera el servicio; `undefined` si no viene. */

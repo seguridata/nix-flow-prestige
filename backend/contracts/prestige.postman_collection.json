@@ -266,7 +266,7 @@
               "language": "json"
             }
           },
-          "raw": "{\n  \"certificate\": \"{{multilateralCertificateB64}}\"\n}"
+          "raw": "{\n  \"certificate\": \"{{multilateralCertificateB64}}\",\n  \"consentAccepted\": true\n}"
         }
       }
     },

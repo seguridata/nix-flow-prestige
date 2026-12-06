@@ -76,10 +76,17 @@ export function signRequest(
  * Firma multilateral, paso 1: manda SOLO el certificado público (PEM en base64) y recibe el hash que el navegador
  * debe firmar, o `registered` si el servicio ya tiene la firma de este firmante. La llave nunca viaja.
  */
-export function beginMultilateral(requestId: string, certificateB64: string, passkeyAssertionId?: string) {
+export function beginMultilateral(
+  requestId: string,
+  certificateB64: string,
+  passkeyAssertionId?: string,
+  consentAccepted?: boolean,
+) {
+  // El BFF exige el consentimiento antes de pedir el hash: se manda el que ya marcó el firmante.
   return apiClient.post<BeginResult>(`/signature-requests/${encodeURIComponent(requestId)}/multilateral/begin`, {
     certificate: certificateB64,
     ...(passkeyAssertionId ? { passkeyAssertionId } : {}),
+    ...(consentAccepted ? { consentAccepted: true } : {}),
   });
 }
 

@@ -171,10 +171,23 @@ export class SignatureRequestsController {
    */
   @StepUp(300)
   @Post(':id/multilateral/begin')
-  multilateralBegin(@Param('id') id: string, @Body() body: MultilateralBeginDto, @CurrentUser() user: AuthenticatedUser) {
+  multilateralBegin(
+    @Param('id') id: string,
+    @Body() body: MultilateralBeginDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
     return this.signatureRequests.beginMultilateral(
       id,
-      { signerId: user.actorId, certificate: body.certificate, passkeyAssertionId: body.passkeyAssertionId },
+      {
+        signerId: user.actorId,
+        certificate: body.certificate,
+        passkeyAssertionId: body.passkeyAssertionId,
+        consentAccepted: body.consentAccepted,
+        ip,
+        userAgent,
+      },
       user.tenantId,
     );
   }

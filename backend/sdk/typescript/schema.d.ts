@@ -2384,6 +2384,7 @@ export interface components {
         MultilateralBeginDto: {
             certificate: string;
             passkeyAssertionId?: string;
+            consentAccepted?: boolean;
         };
         RejectDto: {
             reason?: string;

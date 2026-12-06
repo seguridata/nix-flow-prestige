@@ -55,6 +55,16 @@ const SIGN_TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
  * estado), cada una con hasta 15 s: 30 s no alcanzan, y un rollback con el servicio ya actualizado lo
  * recupera el `MultilateralLedger`, pero conviene que no ocurra por tiempo.
  */
+/** Cuerpo de `multilateral/begin` ya resuelto por el controlador (firmante de la sesión o del enlace, IP/UA reales). */
+type MultilateralBeginInput = {
+  signerId: string;
+  certificate: string;
+  passkeyAssertionId?: string;
+  consentAccepted?: boolean;
+  ip?: string;
+  userAgent?: string;
+};
+
 const MULTILATERAL_SIGN_TX_OPTIONS = { timeout: 120_000, maxWait: 10_000 };
 
 /** Respuesta mínima de `sign()`: nunca el PDF ni datos de otros firmantes. */
@@ -593,6 +603,29 @@ export class SignatureRequestsService {
     }
   }
 
+  /** Registra el consentimiento si se acepta ahora; si no, exige una aceptación previa de la versión vigente. */
+  private async ensureConsent(
+    id: string,
+    body: { signerId: string; consentAccepted?: boolean; ip?: string; userAgent?: string },
+  ): Promise<void> {
+    if (body.consentAccepted) {
+      await this.writeConsent(id, body.signerId, body.ip, body.userAgent);
+      return;
+    }
+    const consent = await this.prisma.consentAcceptance.findUnique({
+      where: {
+        signatureRequestId_signerId_textVersion: {
+          signatureRequestId: id,
+          signerId: body.signerId,
+          textVersion: CONSENT_VERSION,
+        },
+      },
+    });
+    if (!consent) {
+      throw new BadRequestException('Debes aceptar el consentimiento versionado antes de firmar');
+    }
+  }
+
   /** Portal público por token: el tenant sale de la solicitud ligada al enlace (ver `getOrThrowUnscoped`). */
   async recordConsentFromPublicLink(
     id: string,
@@ -726,7 +759,7 @@ export class SignatureRequestsService {
 
   async beginMultilateral(
     id: string,
-    body: { signerId: string; certificate: string; passkeyAssertionId?: string },
+    body: MultilateralBeginInput,
     tenantId: string,
   ): Promise<MultilateralBeginResult> {
     const request = await this.prisma.signatureRequest.findUnique({
@@ -758,7 +791,8 @@ export class SignatureRequestsService {
       throw new ConflictException({ error: 'DOCUMENT_NOT_FROZEN', message: 'El documento no está congelado; no se puede firmar' });
     }
 
-    // Mismas exigencias de identidad que la firma: sin passkey ni KYC no se toca el servicio remoto.
+    // Mismas exigencias que la firma: sin consentimiento, passkey ni KYC no se toca el servicio remoto.
+    await this.ensureConsent(id, body);
     if (request.requirePasskey) {
       if (!body.passkeyAssertionId) {
         throw new ForbiddenException('Esta solicitud exige verificación con passkey antes de firmar');
@@ -795,7 +829,7 @@ export class SignatureRequestsService {
   /** Igual que `beginMultilateral`, desde el portal público: el firmante sale del enlace y el tenant de la solicitud. */
   async beginMultilateralFromPublicLink(
     id: string,
-    body: { signerId: string; certificate: string; passkeyAssertionId?: string },
+    body: MultilateralBeginInput,
   ): Promise<MultilateralBeginResult> {
     const request = await this.getOrThrowUnscoped(id);
     return runWithTenant(request.tenantId, () => this.beginMultilateral(id, body, request.tenantId));
@@ -835,22 +869,7 @@ export class SignatureRequestsService {
       throw new GoneException({ error: 'REQUEST_EXPIRED', message: 'La solicitud de firma expiró' });
     }
 
-    if (body.consentAccepted) {
-      await this.writeConsent(id, body.signerId, body.ip, body.userAgent);
-    } else {
-      const consent = await this.prisma.consentAcceptance.findUnique({
-        where: {
-          signatureRequestId_signerId_textVersion: {
-            signatureRequestId: id,
-            signerId: body.signerId,
-            textVersion: CONSENT_VERSION,
-          },
-        },
-      });
-      if (!consent) {
-        throw new BadRequestException('Debes aceptar el consentimiento versionado antes de firmar');
-      }
-    }
+    await this.ensureConsent(id, body);
 
     type Request = Awaited<ReturnType<SignatureRequestsService['getOrThrow']>>;
     type TxResult =

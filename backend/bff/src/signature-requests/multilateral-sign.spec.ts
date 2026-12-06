@@ -30,6 +30,8 @@ interface Opts {
   kycVerified?: boolean;
   /** ¿`assertUsable` de passkey acepta la aserción? */
   passkeyUsable?: boolean;
+  /** ¿Ya hay una aceptación del consentimiento vigente? */
+  consentOnFile?: boolean;
 }
 
 function makeService(opts: Opts = {}) {
@@ -74,7 +76,7 @@ function makeService(opts: Opts = {}) {
     },
     document: { update: documentUpdate },
     signatureField: { findFirst: async () => null },
-    consentAcceptance: { findUnique: async () => null, create: async () => ({}) },
+    consentAcceptance: { findUnique: async () => (opts.consentOnFile ? { id: 'consent-1' } : null), create: async () => ({}) },
     onboardingCase: { findFirst: vi.fn(async () => (opts.kycVerified ? { id: 'case-1' } : null)) },
     envelopeTemplate: { findFirst: async () => ({ order: 'SECUENCIAL', kycPolicy: 'NONE', allowedMethods: ['MULTILATERAL', 'ACCEPT'], requirePasskey: false, slaHours: 72 }) },
     $queryRaw: vi.fn(async () => {
@@ -244,7 +246,19 @@ describe('SignatureRequestsService.sign — MULTILATERAL', () => {
 
 describe('SignatureRequestsService.beginMultilateral', () => {
   const begin = (svc: SignatureRequestsService, over: Record<string, unknown> = {}) =>
-    svc.beginMultilateral('sr-1', { signerId: 'maria', certificate: b64(CERT_PEM), ...over }, 'seguridata');
+    svc.beginMultilateral('sr-1', { signerId: 'maria', certificate: b64(CERT_PEM), consentAccepted: true, ...over }, 'seguridata');
+
+  it('sin consentimiento (ni aceptado ahora ni previo) no pide el hash al servicio', async () => {
+    const { svc, multilateralBegin } = makeService();
+    await expect(begin(svc, { consentAccepted: undefined })).rejects.toMatchObject({ status: 400 });
+    expect(multilateralBegin).not.toHaveBeenCalled();
+  });
+
+  it('con un consentimiento aceptado antes el begin sigue sin volver a aceptarlo', async () => {
+    const { svc, multilateralBegin } = makeService({ consentOnFile: true });
+    await expect(begin(svc, { consentAccepted: undefined })).resolves.toEqual({ hash: 'ab'.repeat(32) });
+    expect(multilateralBegin).toHaveBeenCalled();
+  });
 
   it('llama al adaptador con el certificado decodificado, el proceso existente y los datos de la solicitud', async () => {
     const { svc, multilateralBegin } = makeService({ processId: 'ml-previo' });
@@ -349,7 +363,8 @@ describe('SignatureRequestsService.beginMultilateral', () => {
   });
 
   it('desde el enlace público toma el tenant de la solicitud', async () => {
-    const { svc, multilateralBegin } = makeService();
+    // El portal registra el consentimiento (`/consent`) antes de pedir el hash.
+    const { svc, multilateralBegin } = makeService({ consentOnFile: true });
     await svc.beginMultilateralFromPublicLink('sr-1', { signerId: 'maria', certificate: b64(CERT_PEM) });
     expect(multilateralBegin).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'seguridata', signerId: 'maria' }));
   });

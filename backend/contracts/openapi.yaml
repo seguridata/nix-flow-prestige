@@ -2947,6 +2947,9 @@ components:
           type: string
           maxLength: 200
           description: Obligatorio si la solicitud exige passkey. Se comprueba sin gastarla (se gasta al firmar con la firma multilateral).
+        consentAccepted:
+          type: boolean
+          description: Acepta el consentimiento versionado. Sin él debe existir una aceptación previa; si no, 400 y no se pide el hash al servicio.
 
     MultilateralBeginResult:
       oneOf:
