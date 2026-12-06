@@ -4,6 +4,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { createHash, randomBytes } from 'crypto';
 import { Prisma, type EvidenceManifest, type Signer } from '@prisma/client';
 import { runAsSystem } from '../prisma/tenant-guard';
+import { runWithTenant } from '../prisma/rls';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, assertTenantKey } from '../storage/storage.service';
 import type { EncMeta } from '../storage/object-crypto';
@@ -371,6 +372,12 @@ export class EvidenceService {
 
   async verify(manifestId: string): Promise<EvidenceVerificationResult> {
     const manifest = await this.findByManifestIdUnscoped(manifestId);
+    // El verificador es público (sin sesión): con RLS, las tablas hijas sin `tenantId` (sellos por evento) solo se
+    // ven dentro del tenant del manifiesto. Sin esto, cada sello salía «inválido o ausente».
+    return runWithTenant(manifest.tenantId, () => this.verifyManifest(manifest));
+  }
+
+  private async verifyManifest(manifest: EvidenceManifest): Promise<EvidenceVerificationResult> {
 
     const request = await this.prisma.signatureRequest.findUnique({
       where: { id: manifest.signatureRequestId, tenantId: manifest.tenantId },
