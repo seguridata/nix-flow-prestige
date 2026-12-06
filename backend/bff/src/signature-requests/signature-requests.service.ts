@@ -156,7 +156,7 @@ export class SignatureRequestsService {
       byKey.set(m.userId.toLowerCase(), m);
       if (m.email) byKey.set(m.email.toLowerCase(), m);
     }
-    return signers.map((s) => {
+    const resolved = signers.map((s) => {
       const hit =
         byKey.get(s.signerId.trim().toLowerCase()) ??
         (s.email ? byKey.get(s.email.trim().toLowerCase()) : undefined);
@@ -168,6 +168,21 @@ export class SignatureRequestsService {
         email: s.email ?? hit.email ?? undefined,
       };
     });
+    // La misma persona dos veces (p. ej. una por usuario y otra por correo) chocaba con el índice único
+    // (signatureRequestId, signerId) y salía como un P2002 genérico («Ya existe un registro…»). Se rechaza antes,
+    // con un mensaje que dice quién está repetido.
+    const seen = new Set<string>();
+    for (const s of resolved) {
+      const id = s.signerId.trim().toLowerCase();
+      if (seen.has(id)) {
+        throw new BadRequestException({
+          error: 'DUPLICATE_SIGNER',
+          message: `El firmante ${s.name ?? s.signerId} aparece más de una vez en la solicitud`,
+        });
+      }
+      seen.add(id);
+    }
+    return resolved;
   }
 
   /**
