@@ -76,17 +76,28 @@ export class MultilateralLedger {
     return stored?.multilateralProcessId ?? processId;
   }
 
-  /** Anota el hash pedido. Reemplaza un BEGUN anterior; nunca pisa una firma ya registrada. */
+  /**
+   * Anota el hash pedido. Reemplaza un BEGUN anterior; nunca pisa una firma ya registrada. Dos `begin` simultáneos
+   * del mismo firmante (doble clic) ya no terminan en 500: el que pierde la carrera del alta (P2002) actualiza la fila
+   * del ganador y queda vigente el último hash pedido, igual que en un reintento secuencial.
+   */
   async recordBegun(input: Key & Pick<BegunSignature, 'processId' | 'hash' | 'certificateDer' | 'certificate'>): Promise<void> {
     const { signatureRequestId, signerId, tenantId, processId, hash, certificateDer, certificate } = input;
-    const existing = await this.prisma.multilateralSignature.findUnique({ where: whereOf(input) });
-    if (existing?.state === 'REGISTERED') return;
     const data = { processId, hash, certificateDer, certificate: asJson(certificate), begunAt: new Date() };
+    // Solo se reemplaza un BEGUN: un REGISTERED nunca se toca (la condición va en el mismo UPDATE, sin carrera).
+    const replaceBegun = () =>
+      this.prisma.multilateralSignature.updateMany({ where: { signatureRequestId, signerId, tenantId, state: 'BEGUN' }, data });
+    const existing = await this.prisma.multilateralSignature.findUnique({ where: whereOf(input) });
     if (existing) {
-      await this.prisma.multilateralSignature.update({ where: whereOf(input), data });
+      if (existing.state === 'BEGUN') await replaceBegun();
       return;
     }
-    await this.prisma.multilateralSignature.create({ data: { signatureRequestId, signerId, tenantId, state: 'BEGUN', ...data } });
+    try {
+      await this.prisma.multilateralSignature.create({ data: { signatureRequestId, signerId, tenantId, state: 'BEGUN', ...data } });
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'P2002') throw error;
+      await replaceBegun();
+    }
   }
 
   /** Descarta un BEGUN (el servicio rechazó la firma): el siguiente `begin` pide un hash nuevo. Nunca toca un REGISTERED. */

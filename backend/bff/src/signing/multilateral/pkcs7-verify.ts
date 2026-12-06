@@ -6,6 +6,7 @@ const { asn1 } = forge;
 const { Class, Type } = asn1;
 type Node = forge.asn1.Asn1;
 
+const OID_DATA = '1.2.840.113549.1.7.1';
 const OID_SIGNED_DATA = '1.2.840.113549.1.7.2';
 const OID_CONTENT_TYPE = '1.2.840.113549.1.9.3';
 const OID_MESSAGE_DIGEST = '1.2.840.113549.1.9.4';
@@ -44,9 +45,15 @@ function check(pkcs7: Buffer, expectedHash: Buffer, certificateDer: Buffer): voi
   const signerInfos = fields[fields.length - 1];
   if (!signerInfos || signerInfos.type !== Type.SET || children(signerInfos).length !== 1) throw invalid();
 
-  // Si el PKCS#7 incrusta certificados, el primero debe ser el esperado.
+  // Desprendido: encapContentInfo es solo `id-data`, sin eContent (el contenido es el hash que dictó el servicio).
+  const encap = children(fields[2]);
+  if (fields[2]?.type !== Type.SEQUENCE || encap.length !== 1 || oidOf(encap[0]) !== OID_DATA) throw invalid();
+
+  // Si el PKCS#7 incrusta certificados, el primero debe ser el esperado. Ambos lados se comparan re-codificados en
+  // DER: un certificado en BER no mínimo no debe colarse ni rechazarse por la forma de codificarlo.
   const embedded = fields.find((f) => f.tagClass === Class.CONTEXT_SPECIFIC && f.type === 0);
-  if (embedded && !der(children(embedded)[0]!).equals(certificateDer)) throw invalid();
+  const expectedCert = der(asn1.fromDer(forge.util.createBuffer(certificateDer.toString('binary'))));
+  if (embedded && !der(children(embedded)[0]!).equals(expectedCert)) throw invalid();
 
   // Emisor y serial del certificado esperado, tal como están codificados en él.
   const tbs = children(children(asn1.fromDer(forge.util.createBuffer(certificateDer.toString('binary'))))[0]);
@@ -65,8 +72,17 @@ function check(pkcs7: Buffer, expectedHash: Buffer, certificateDer: Buffer): voi
   const attrs = children(signedAttrs);
   const find = (type: string) => attrs.filter((a) => oidOf(children(a)[0]) === type);
   const [digestAttr, ...extraDigests] = find(OID_MESSAGE_DIGEST);
-  if (!digestAttr || extraDigests.length || find(OID_CONTENT_TYPE).length !== 1) throw invalid();
-  const digest = Buffer.from(String(children(children(digestAttr)[1])[0]?.value), 'binary');
+  const [typeAttr, ...extraTypes] = find(OID_CONTENT_TYPE);
+  if (!digestAttr || extraDigests.length || !typeAttr || extraTypes.length) throw invalid();
+  // Cada atributo lleva exactamente un valor: contentType = id-data y messageDigest un OCTET STRING.
+  const typeValues = children(children(typeAttr)[1]);
+  if (typeValues.length !== 1 || oidOf(typeValues[0]) !== OID_DATA) throw invalid();
+  const digestValues = children(children(digestAttr)[1]);
+  const digestNode = digestValues[0];
+  if (digestValues.length !== 1 || digestNode?.tagClass !== Class.UNIVERSAL || digestNode.type !== Type.OCTETSTRING || digestNode.constructed) {
+    throw invalid();
+  }
+  const digest = Buffer.from(String(digestNode.value), 'binary');
   if (digest.length !== expectedHash.length || !timingSafeEqual(digest, expectedHash)) throw invalid();
 
   // La firma cubre el DER de los atributos como SET (RFC 5652 §5.4).

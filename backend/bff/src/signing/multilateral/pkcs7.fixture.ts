@@ -37,14 +37,27 @@ export interface BuildOptions {
   at?: Date;
   /** Certificado a incrustar en `certificates`; por defecto el propio. `null` = no incrustar. */
   embed?: Buffer | null;
+  /** Variantes malformadas (bien firmadas) para probar el verificador. */
+  eContent?: Buffer;
+  contentTypeOid?: string;
+  /** Agrega un segundo valor al atributo messageDigest. */
+  duplicateDigestValue?: boolean;
+  /** Codifica el messageDigest como BIT STRING en vez de OCTET STRING. */
+  digestAsBitString?: boolean;
 }
 
 export function buildClientPkcs7(opts: BuildOptions): Buffer {
   const certDer = new X509Certificate(opts.certificatePem).raw;
+  const digestValue = opts.digestAsBitString
+    ? asn1.create(Class.UNIVERSAL, Type.BITSTRING, false, String.fromCharCode(0) + opts.hash.toString('binary'))
+    : octets(opts.hash.toString('binary'));
+  const digestAttr = opts.duplicateDigestValue
+    ? seq([oid(OID.messageDigest), set([digestValue, octets(opts.hash.toString('binary'))])])
+    : attribute(OID.messageDigest, digestValue);
   const attrs = [
-    attribute(OID.contentType, oid(OID.data)),
+    attribute(OID.contentType, oid(opts.contentTypeOid ?? OID.data)),
     attribute(OID.signingTime, asn1.create(Class.UNIVERSAL, Type.UTCTIME, false, asn1.dateToUtcTime(opts.at ?? new Date()))),
-    attribute(OID.messageDigest, octets(opts.hash.toString('binary'))),
+    digestAttr,
   ].sort((a, b) => Buffer.compare(Buffer.from(der(a), 'binary'), Buffer.from(der(b), 'binary')));
 
   const key = createPrivateKey(opts.privateKeyPem);
@@ -66,7 +79,7 @@ export function buildClientPkcs7(opts: BuildOptions): Buffer {
   const signedData = seq([
     int(1),
     set([algorithm(OID.sha256)]),
-    seq([oid(OID.data)]),
+    seq([oid(OID.data), ...(opts.eContent ? [tagged(0, [octets(opts.eContent.toString('binary'))])] : [])]),
     ...(embedded.length ? [tagged(0, embedded)] : []),
     set([signerInfo]),
   ]);

@@ -49,6 +49,19 @@ describe('verifyDetachedPkcs7', () => {
     rejects(() => verifyDetachedPkcs7(build({ embed: new X509Certificate(other.certificatePem).raw }), HASH, certDer));
   });
 
+  it('rechaza un PKCS#7 que no es desprendido (trae eContent)', () => {
+    rejects(() => verifyDetachedPkcs7(build({ eContent: Buffer.from('contenido') }), HASH, certDer));
+  });
+
+  it('rechaza un atributo contentType distinto de id-data', () => {
+    rejects(() => verifyDetachedPkcs7(build({ contentTypeOid: '1.2.840.113549.1.7.2' }), HASH, certDer));
+  });
+
+  it('rechaza un messageDigest con dos valores o que no es OCTET STRING', () => {
+    rejects(() => verifyDetachedPkcs7(build({ duplicateDigestValue: true }), HASH, certDer));
+    rejects(() => verifyDetachedPkcs7(build({ digestAsBitString: true }), HASH, certDer));
+  });
+
   it('rechaza basura y un PKCS#7 truncado', () => {
     rejects(() => verifyDetachedPkcs7(Buffer.from('no es un pkcs7'), HASH, certDer));
     rejects(() => verifyDetachedPkcs7(build().subarray(0, 40), HASH, certDer));

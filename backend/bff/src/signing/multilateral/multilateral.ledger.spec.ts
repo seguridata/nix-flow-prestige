@@ -22,6 +22,8 @@ function setup(requests: Record<string, string | null> = { 'sr-1': null }) {
         return row && row.tenantId === where.tenantId ? row : null;
       },
       create: async ({ data }: { data: Row }) => {
+        // Índice único (signatureRequestId, signerId), como en la base.
+        if (rows.has(key(data.signatureRequestId, data.signerId))) throw Object.assign(new Error('unique'), { code: 'P2002' });
         rows.set(key(data.signatureRequestId, data.signerId), { ...data });
         return data;
       },
@@ -109,6 +111,12 @@ describe('MultilateralLedger — pedir el hash (BEGUN)', () => {
     const out = await ledger.begun('sr-1', 'maria', T);
     expect(out!.hash).toBe('cd'.repeat(32));
     expect(Date.now() - out!.begunAt.getTime()).toBeLessThan(60_000);
+  });
+
+  it('dos recordBegun simultáneos (doble clic) no fallan con P2002: queda vigente el último hash', async () => {
+    const { ledger } = setup();
+    await Promise.all([ledger.recordBegun(begun), ledger.recordBegun({ ...begun, hash: 'cd'.repeat(32) })]);
+    expect((await ledger.begun('sr-1', 'maria', T))?.hash).toBe('cd'.repeat(32));
   });
 
   it('recordBegun no pisa una firma ya registrada', async () => {
