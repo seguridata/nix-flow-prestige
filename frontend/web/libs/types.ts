@@ -22,7 +22,7 @@ export interface DocumentRecord {
   locked: boolean;
 }
 
-export type SignatureMethod = "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY";
+export type SignatureMethod = "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
 export type SigningOrder = "SECUENCIAL" | "PARALELO";
 export type SignerStatus = "PENDIENTE" | "FIRMADO" | "RECHAZADO";
 export type SignatureRequestStatus =
@@ -49,6 +49,11 @@ export interface Signer {
   usedMethod?: SignatureMethod;
   delegatedTo?: string | null;
   delegatedToName?: string | null;
+  /** ADR-009 — regla Y/O (null = cualquiera de la solicitud), avance y lo que puede usar hoy. */
+  methodRule?: SignatureMethod[][] | null;
+  completedMethods?: SignatureMethod[];
+  pendingSteps?: SignatureMethod[][];
+  allowedMethodsNow?: SignatureMethod[];
 }
 
 export interface SignatureRequest {

@@ -10,6 +10,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { AutographPad } from "@/components/signature/autograph-pad";
+import { MultilateralFields } from "@/components/signature/multilateral-fields";
+import { EMPTY_MATERIAL, type MultilateralMaterial, isMaterialReady } from "@/libs/multilateral-material";
 import {
   ConsentCheck,
   MethodOption,
@@ -20,9 +22,13 @@ import {
   type SigningMethod,
 } from "@/components/signature/signing-parts";
 import { splitMethods } from "@/libs/allowed-methods";
+import { runMultilateralSign } from "@/libs/multilateral-flow";
+import { describeRule, remainingAfterSign } from "@/libs/method-rule";
+import type { SignatureMethod } from "@/libs/types";
 import {
   acceptPublicConsent,
   beginPasskey,
+  beginPublicMultilateral,
   finishPasskey,
   PublicLinkError,
   rejectPublicLink,
@@ -33,6 +39,8 @@ import {
 
 /** Mensajes en español por código HTTP del portal público. */
 function publicErrorMessage(e: Error): string {
+  // Los errores de la firma multilateral ya traen su mensaje en español y no son «ya firmaste».
+  if (e instanceof PublicLinkError && /^(MULTILATERAL_|INVALID_(CERTIFICATE|SIGNATURE))/.test(e.code ?? "")) return e.message;
   const status = e instanceof PublicLinkError ? e.status : 0;
   if (status === 410) return "Este enlace ya se utilizó o expiró. Solicita uno nuevo al remitente.";
   if (status === 409) return "Ya firmaste esta solicitud, por lo que no puede rechazarse.";
@@ -43,7 +51,7 @@ function publicErrorMessage(e: Error): string {
 }
 
 type Method = Exclude<SigningMethod, "BIOMETRICA">;
-const METHOD_ORDER: Method[] = ["ACCEPT", "PASSKEY", "AUTOGRAFA", "DIGITAL"];
+const METHOD_ORDER: Method[] = ["ACCEPT", "PASSKEY", "AUTOGRAFA", "DIGITAL", "MULTILATERAL"];
 const isMethod = (m: string): m is Method => METHOD_ORDER.includes(m as Method);
 const byOrder = (a: Method, b: Method) => METHOD_ORDER.indexOf(a) - METHOD_ORDER.indexOf(b);
 
@@ -60,6 +68,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
   const [pickedMethod, setMethod] = useState<Method | null>(null);
   const [stroke, setStroke] = useState<Blob | null>(null);
   const [assertionId, setAssertionId] = useState<string | null>(null);
+  const [material, setMaterial] = useState<MultilateralMaterial>(EMPTY_MATERIAL);
   const [done, setDone] = useState(false);
   const [rejected, setRejected] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -91,15 +100,33 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
 
   const sign = useMutation({
     mutationFn: async () => {
+      // La llave y la contraseña se toman una sola vez y se borran del estado, haya o no error.
+      const multilateral = method === "MULTILATERAL" ? material : undefined;
+      setMaterial(EMPTY_MATERIAL);
       // Registra la prueba de consentimiento (IP/UA los toma el servidor) antes de firmar.
       await acceptPublicConsent(token);
-      return signPublicLink(
-        token,
-        { method: method!, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined },
-        method === "AUTOGRAFA" ? stroke ?? undefined : undefined,
-      );
+      const signWith = (multilateralPkcs7?: string) =>
+        signPublicLink(
+          token,
+          { method: method!, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined, multilateralPkcs7 },
+          method === "AUTOGRAFA" ? stroke ?? undefined : undefined,
+        );
+      if (multilateral) {
+        // La llave se queda en el navegador: aquí se firma el hash y solo viaja el PKCS#7.
+        return runMultilateralSign({ material: multilateral, begin: (cert) => beginPublicMultilateral(token, cert, assertionId ?? undefined), sign: signWith });
+      }
+      return signWith();
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
+      const remaining = remainingAfterSign(result);
+      if (remaining.length) {
+        // ADR-009 — paso cumplido; quedan otros de la regla: se recarga el enlace con lo que falta.
+        setMethod(null);
+        setStroke(null);
+        toast.success(`Paso registrado. Te falta: ${describeRule(remaining as SignatureMethod[][])}.`);
+        void link.refetch();
+        return;
+      }
       setDone(true);
       toast.success("Firma aplicada.");
     },
@@ -214,8 +241,9 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
   } else {
     const ctx = link.data!;
     const { unavailable } = splitFor(ctx);
+    const materialReady = method !== "MULTILATERAL" || isMaterialReady(material);
     const canSubmit =
-      consent && !!method && (method !== "AUTOGRAFA" || !!stroke) && passkeySatisfied && !sign.isPending;
+      consent && !!method && (method !== "AUTOGRAFA" || !!stroke) && passkeySatisfied && materialReady && !sign.isPending;
     body =
       step === "revisar" ? (
         <ReviewStep ctx={ctx} onContinue={() => setStep("firmar")} onReject={() => setRejectOpen(true)} />
@@ -230,6 +258,9 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
           setMethod={setMethod}
           setStroke={setStroke}
           hasStroke={!!stroke}
+          material={material}
+          setMaterial={setMaterial}
+          materialReady={materialReady}
           needsPasskey={needsPasskey}
           passkeyVerified={Boolean(assertionId)}
           verifyingPasskey={verifyPasskey.isPending}
@@ -380,6 +411,9 @@ function SignStep({
   setMethod,
   setStroke,
   hasStroke,
+  material,
+  setMaterial,
+  materialReady,
   needsPasskey,
   passkeyVerified,
   verifyingPasskey,
@@ -399,6 +433,9 @@ function SignStep({
   setMethod: (m: Method) => void;
   setStroke: (b: Blob | null) => void;
   hasStroke: boolean;
+  material: MultilateralMaterial;
+  setMaterial: (m: MultilateralMaterial) => void;
+  materialReady: boolean;
   needsPasskey: boolean;
   passkeyVerified: boolean;
   verifyingPasskey: boolean;
@@ -416,9 +453,11 @@ function SignStep({
       ? "Verifica tu passkey para continuar."
       : method === "AUTOGRAFA" && !hasStroke
         ? "Dibuja tu firma para continuar."
-        : !consent
-          ? "Marca el consentimiento para poder firmar."
-          : null;
+        : !materialReady
+          ? "Carga tu certificado, tu llave y la contraseña para continuar."
+          : !consent
+            ? "Marca el consentimiento para poder firmar."
+            : null;
 
   return (
     <div className="space-y-6">
@@ -433,10 +472,23 @@ function SignStep({
         </legend>
         <div className="space-y-2.5">
           {usable.map((m) => (
-            <MethodOption key={m} selected={method === m} onSelect={() => setMethod(m)} {...SIGNING_METHOD_TEXT[m]}>
+            <MethodOption
+              key={m}
+              selected={method === m}
+              onSelect={() => {
+                if (m !== "MULTILATERAL") setMaterial(EMPTY_MATERIAL);
+                setMethod(m);
+              }}
+              {...SIGNING_METHOD_TEXT[m]}
+            >
               {m === "AUTOGRAFA" && method === "AUTOGRAFA" ? (
                 <div className="mt-3">
                   <AutographPad onChange={setStroke} />
+                </div>
+              ) : null}
+              {m === "MULTILATERAL" && method === "MULTILATERAL" ? (
+                <div className="mt-3">
+                  <MultilateralFields value={material} onChange={setMaterial} disabled={pending} />
                 </div>
               ) : null}
             </MethodOption>

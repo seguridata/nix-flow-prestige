@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CheckCircle2, Fingerprint, KeyRound, PenTool, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Fingerprint, KeyRound, PenTool, ShieldCheck, Users } from "lucide-react";
 
 import {
   Dialog,
@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { AutographPad } from "@/components/signature/autograph-pad";
+import { MultilateralFields } from "@/components/signature/multilateral-fields";
+import { EMPTY_MATERIAL, type MultilateralMaterial, isMaterialReady } from "@/libs/multilateral-material";
 import { cn } from "@/libs/utils";
 import { HIDDEN_VISUAL_METHODS_NOTICE, resolveAllowedMethods } from "@/libs/allowed-methods";
 import type { SignatureMethod } from "@/libs/types";
@@ -45,6 +47,11 @@ const METHOD_INFO: Record<
     description: "Confirmas sobre el hash congelado. Sin trazo ni certificado.",
     icon: CheckCircle2,
   },
+  MULTILATERAL: {
+    label: "Multilateral",
+    description: "Firmas con tu propio certificado y llave (PEM). Todos los firmantes de la solicitud firman así.",
+    icon: Users,
+  },
 };
 
 interface SignMethodDialogProps {
@@ -64,6 +71,8 @@ interface SignMethodDialogProps {
     autograph?: Blob;
     consentAccepted: boolean;
     passkeyAssertionId?: string;
+    /** MULTILATERAL: certificado, llave y contraseña. Se entrega una vez y el diálogo lo borra de inmediato. */
+    multilateral?: MultilateralMaterial;
   }) => void;
   isSubmitting?: boolean;
 }
@@ -90,6 +99,7 @@ export function SignMethodDialog({
   const [assertionId, setAssertionId] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
+  const [material, setMaterial] = useState<MultilateralMaterial>(EMPTY_MATERIAL);
 
   // Reinicia la ceremonia al abrir (o si cambian los métodos permitidos) derivando
   // durante el render en lugar de setState dentro de un efecto.
@@ -104,6 +114,7 @@ export function SignMethodDialog({
       setAccepted(false);
       setAssertionId(null);
       setPasskeyError(null);
+      setMaterial(EMPTY_MATERIAL);
       setSelected(allowedMethods.includes("AUTOGRAFA") ? "AUTOGRAFA" : (allowedMethods[0] ?? null));
     }
   }
@@ -112,6 +123,8 @@ export function SignMethodDialog({
   const needsStroke = selected === "AUTOGRAFA";
   const needsPasskey = requirePasskey || selected === "PASSKEY";
   const passkeyBlocked = needsPasskey && !assertionId;
+  const needsMaterial = selected === "MULTILATERAL";
+  const materialBlocked = needsMaterial && !isMaterialReady(material);
 
   async function verifyPasskey() {
     if (!onVerifyPasskey) return;
@@ -151,7 +164,11 @@ export function SignMethodDialog({
               <button
                 key={method}
                 type="button"
-                onClick={() => setSelected(method)}
+                onClick={() => {
+                  // El material no sobrevive a un cambio de método.
+                  if (method !== "MULTILATERAL") setMaterial(EMPTY_MATERIAL);
+                  setSelected(method);
+                }}
                 className={cn(
                   "flex flex-col items-center gap-2 rounded-md border p-5 text-center transition-transform duration-150 active:scale-[0.97]",
                   isSelected ? "border-primary bg-accent" : "border-border hover:bg-muted",
@@ -168,6 +185,8 @@ export function SignMethodDialog({
         </div>
 
         {needsStroke ? <AutographPad onChange={setStroke} /> : null}
+
+        {needsMaterial ? <MultilateralFields value={material} onChange={setMaterial} disabled={isSubmitting} /> : null}
 
         {consentText ? (
           <label className="flex items-start gap-3 rounded-md border border-border bg-muted/40 p-3 text-sm">
@@ -219,16 +238,20 @@ export function SignMethodDialog({
 
         <Button
           size="lg"
-          disabled={!selected || !accepted || isSubmitting || blocked || passkeyBlocked || (needsStroke && !stroke)}
-          onClick={() =>
-            selected &&
+          disabled={!selected || !accepted || isSubmitting || blocked || passkeyBlocked || (needsStroke && !stroke) || materialBlocked}
+          onClick={() => {
+            if (!selected) return;
+            // La llave y la contraseña se entregan una sola vez y se borran del estado del diálogo.
+            const multilateral = needsMaterial ? { ...material } : undefined;
+            if (needsMaterial) setMaterial(EMPTY_MATERIAL);
             onConfirm({
               method: selected,
               autograph: stroke ?? undefined,
               consentAccepted: accepted,
               passkeyAssertionId: assertionId ?? undefined,
-            })
-          }
+              multilateral,
+            });
+          }}
         >
           {isSubmitting ? "Firmando…" : "Confirmar y firmar"}
         </Button>

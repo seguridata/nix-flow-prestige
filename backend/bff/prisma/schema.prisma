@@ -90,6 +90,8 @@ enum SignatureMethod {
   BIOMETRICA
   ACCEPT
   PASSKEY
+  /// Firma con certificado propio del firmante contra el servicio multilateral de SeguriData. Todo o nada por solicitud.
+  MULTILATERAL
 }
 
 /// Sprint 4 — política de identidad exigida antes de aceptar `complete`.
@@ -135,6 +137,8 @@ model SignatureRequest {
   requirePasskey  Boolean           @default(false)
   /// Sprint 4 — ver enum KycPolicy.
   kycPolicy       KycPolicy         @default(NONE)
+  /// Firma multilateral — id del proceso en el servicio remoto (uno por solicitud, se crea con el primer firmante).
+  multilateralProcessId String?
   createdAt       DateTime          @default(now())
 
   document         Document            @relation(fields: [documentId], references: [id])
@@ -148,6 +152,36 @@ model SignatureRequest {
   @@index([status])
   @@index([tenantId])
   @@index([tenantId, createdAt])
+}
+
+/// Firma multilateral — libro durable de lo que el servicio remoto YA tiene registrado. Se escribe FUERA de la
+/// transacción de firma: si esa transacción hace rollback (tiempo agotado, fallo posterior), el reintento sabe que
+/// la firma ya existe en el servicio y no la registra dos veces ni pierde el proceso remoto.
+model MultilateralSignature {
+  id                 String   @id @default(uuid())
+  signatureRequestId String
+  /// Tenant de la solicitud (ADR-004): toda consulta lo fija.
+  tenantId           String
+  /// Actor que firmó (el `signerId` del comando de firma).
+  signerId           String
+  processId          String
+  /// `BEGUN` = se pidió el hash al servicio y falta la firma del navegador; `REGISTERED` = el servicio ya tiene la firma.
+  state              String   @default("REGISTERED")
+  /// BEGUN: hash (hex) que dictó el servicio y certificado público (DER en base64) para el que se pidió.
+  hash               String?
+  certificateDer     String?
+  begunAt            DateTime?
+  /// REGISTERED: SHA-256 (hex) del PKCS#7: el `signatureHash` de la evidencia.
+  signatureHash      String?
+  /// REGISTERED: PKCS#7 enviado al servicio, en base64. Es público: no contiene llave ni contraseña.
+  pkcs7              String?
+  /// Serial, sujeto, emisor y vigencia del certificado (público).
+  certificate        Json
+  createdAt          DateTime @default(now())
+
+  @@unique([signatureRequestId, signerId])
+  @@index([processId])
+  @@index([tenantId])
 }
 
 enum SignerStatus {
@@ -179,6 +213,10 @@ model Signer {
   /// Fase B — firma asíncrona: referencia del proveedor + cuándo se inició.
   pendingRef          String?
   pendingSince        DateTime?
+  /// ADR-009 — regla Y/O de métodos (lista de pasos; en cada paso basta uno). null = cualquiera de la solicitud.
+  methodRule          Json?
+  /// ADR-009 — métodos ya cumplidos; el firmante pasa a FIRMADO cuando cubren todos los pasos.
+  completedMethods    SignatureMethod[] @default([])
 
   signatureRequest SignatureRequest @relation(fields: [signatureRequestId], references: [id])
 

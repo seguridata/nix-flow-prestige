@@ -1,0 +1,22 @@
+# Excepciones del escaneo de imágenes (Trivy). Cada una lleva su motivo y se revisa al actualizar la dependencia.
+
+# @opentelemetry/propagator-jaeger 1.27.0 llega por @opentelemetry/sdk-trace-node 1.27.0 (dependencia de @temporalio/worker).
+# La corrección solo existe en la 2.x, incompatible con el resto de paquetes OpenTelemetry 1.x que fija Temporal. El BFF no
+# configura el propagador Jaeger (solo se activa con OTEL_PROPAGATORS=jaeger) y no procesa cabeceras uber-trace-id.
+# Retirar cuando @temporalio/worker suba a OpenTelemetry 2.x.
+CVE-2026-59892
+
+# aws-smithy-json 0.62.3 está en el Cargo.lock de @temporalio/core-bridge 1.27.0 (código fuente del SDK; el binario ya
+# viene compilado) y 1.27.0 es la última versión publicada. El worker no llama a AWS ni parsea JSON de AWS.
+# Retirar cuando Temporal publique un core-bridge con aws-smithy-json >= 0.62.7.
+CVE-2026-18140
+
+# Keycloak 26.8.2 (última 26.8.x) incluye guava 33.6.0-jre; la corrección es la 33.7.2. El problema afecta la
+# deserialización de Guava, que Keycloak no expone a entradas externas. Retirar al subir Keycloak a una versión con guava >= 33.7.2.
+CVE-2026-102554
+
+# sqlite-libs de la imagen base UBI 9.9 de Keycloak (FTS5, changesets de sesión, .recover del CLI): Keycloak usa PostgreSQL
+# y no carga SQLite. La corrección (3.34.1-12.el9_9) aún no está en la imagen base publicada. Retirar al subir la imagen base.
+CVE-2026-119373
+CVE-2026-119379
+CVE-2026-119586

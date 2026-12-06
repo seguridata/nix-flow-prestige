@@ -1,4 +1,19 @@
+import { BadRequestException } from '@nestjs/common';
 import type { SignatureMethod } from '@prisma/client';
+
+/**
+ * MULTILATERAL es todo o nada: el PDF final lo entrega el servicio remoto con las firmas
+ * de todos, así que no se puede mezclar con métodos que reescriben o encadenan el PDF.
+ * Se exige en el servidor para que valga también por API, webhooks y SDK.
+ */
+export function assertMultilateralExclusive(methods: readonly SignatureMethod[]): void {
+  if (methods.includes('MULTILATERAL') && methods.some((m) => m !== 'MULTILATERAL')) {
+    throw new BadRequestException({
+      error: 'MULTILATERAL_EXCLUSIVE',
+      message: 'La firma multilateral no se puede combinar con otros métodos de firma en la misma solicitud',
+    });
+  }
+}
 
 /**
  * Métodos que reescriben el PDF con pdf-lib para estamparlo (ver
@@ -14,16 +29,19 @@ export const VISUAL_AFTER_DIGITAL_ORDER = 'VISUAL_AFTER_DIGITAL_ORDER';
 
 interface RequestLike {
   methods: SignatureMethod[];
-  signers: { status: string; usedMethod?: SignatureMethod | null }[];
+  signers: { status: string; usedMethod?: SignatureMethod | null; completedMethods?: SignatureMethod[] | null }[];
 }
 
 /**
  * ¿El PDF presentado ya lleva firma PAdES? Se deriva de los Signers ya
  * FIRMADO con `usedMethod = DIGITAL` (única fuente de firmas PAdES) para no
- * cargar el PDF desde storage en cada consulta.
+ * cargar el PDF desde storage en cada consulta. Con reglas de varios pasos (ADR-009) un firmante aún PENDIENTE
+ * pudo haber firmado ya con DIGITAL: cuenta su `completedMethods`.
  */
 export function requestHasPadesSignature(request: Pick<RequestLike, 'signers'>): boolean {
-  return request.signers.some((s) => s.status === 'FIRMADO' && s.usedMethod === 'DIGITAL');
+  return request.signers.some(
+    (s) => (s.status === 'FIRMADO' && s.usedMethod === 'DIGITAL') || (s.completedMethods ?? []).includes('DIGITAL'),
+  );
 }
 
 /** Métodos que el siguiente firmante puede usar HOY sobre el estado actual del PDF. */

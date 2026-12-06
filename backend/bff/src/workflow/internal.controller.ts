@@ -93,24 +93,26 @@ export class WorkflowInternalController {
   @Post('seed-tasks')
   seed(@Body() body: SeedTasksDto) {
     // El id real del workflow sale de WorkflowRun (los ya en curso conservan el suyo).
-    return this.workflow.seedTasksFromWorker(body as ContratoWorkflowInput, body.processKey ?? CONTRATO_DOS_PARTES);
+    return this.workflow.asTenant(body.signatureRequestId, body.tenantId, () =>
+      this.workflow.seedTasksFromWorker(body as ContratoWorkflowInput, body.processKey ?? CONTRATO_DOS_PARTES),
+    );
   }
 
   @Public()
   @Post('expire')
   expire(@Body() body: SignatureRequestIdDto) {
-    return this.workflow.expire(body.signatureRequestId, body.tenantId);
+    return this.workflow.asTenant(body.signatureRequestId, body.tenantId, () => this.workflow.expire(body.signatureRequestId, body.tenantId));
   }
 
   @Public()
   @Post('seal-evidence')
   seal(@Body() body: SignatureRequestIdDto) {
-    return this.workflow.seal(body.signatureRequestId, body.tenantId);
+    return this.workflow.asTenant(body.signatureRequestId, body.tenantId, () => this.workflow.seal(body.signatureRequestId, body.tenantId));
   }
 
   @Public()
   @Post('nudge')
   nudge(@Body() body: NudgeCommandDto) {
-    return this.workflow.nudge(body);
+    return this.workflow.asTenant(body.signatureRequestId, body.tenantId, () => this.workflow.nudge(body));
   }
 }

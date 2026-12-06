@@ -34,6 +34,6 @@ Con `start-dev` no hay caché de temas: los cambios en CSS y plantillas se ven a
 
 ## Al subir de versión de Keycloak
 
-`template.ftl` y `login.ftl` son copias de `keycloak.v2` 26.0.x. Al actualizar Keycloak, compáralas con las nuevas y reaplica las diferencias (el panel `<aside class="prestige-brand">`, la ausencia del bloque de modo oscuro, el subtítulo y `.prestige-note`).
+`template.ftl` y `login.ftl` son copias de `keycloak.v2` 26.8.2 (rebasadas el 6 dic 2026). Al actualizar Keycloak, compáralas con las nuevas y reaplica las diferencias (el panel `<aside class="prestige-brand">`, la ausencia del bloque de modo oscuro, el subtítulo y `.prestige-note`).
 
 Las demás pantallas (recuperar contraseña, OTP, etc.) heredan el estilo por CSS pero no tienen el panel de marca propio de cada una más allá del de `template.ftl`.

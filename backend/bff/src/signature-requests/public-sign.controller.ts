@@ -24,8 +24,9 @@ import { OneTimeLinkService } from '../notifications/one-time-link.service';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
 import { allowedMethodsForRequest } from './allowed-methods';
+import { allowedMethodsForSigner, effectiveRule, pendingSteps } from './method-rule';
 import { SignatureRequestsService } from './signature-requests.service';
-import { ConsentAcceptDto, PasskeyFinishDto, PublicRejectDto, SignActionDto } from './dto';
+import { ConsentAcceptDto, MultilateralBeginDto, PasskeyFinishDto, PublicRejectDto, SignActionDto, multilateralFrom } from './dto';
 
 const MAX_STROKE_BYTES = 2 * 1024 * 1024;
 
@@ -99,8 +100,10 @@ export class PublicSignController {
       documentId: request?.documentId ?? null,
       documentTitle: request?.document?.filename ?? null,
       methods: request?.methods ?? [],
-      /** Métodos usables hoy según el estado del PDF (sin los visuales si ya hay firma digital). */
-      allowedMethodsNow: request ? allowedMethodsForRequest(request) : [],
+      /** Métodos usables hoy: los de la regla del firmante (ADR-009) que permite el estado del PDF. */
+      allowedMethodsNow: request ? (signer ? allowedMethodsForSigner(request, signer) : allowedMethodsForRequest(request)) : [],
+      /** ADR-009 — pasos de su regla que aún le faltan (cada paso: basta uno de sus métodos). */
+      pendingSteps: request && signer ? pendingSteps(effectiveRule(signer.methodRule, request.methods), signer.completedMethods ?? []) : [],
       order: request?.order ?? null,
       status: request?.status ?? null,
       myStatus: signer?.status ?? null,
@@ -186,18 +189,23 @@ export class PublicSignController {
           consentAccepted: body.consentAccepted,
           biometricSessionId: body.biometricSessionId,
           passkeyAssertionId: body.passkeyAssertionId,
+          multilateral: multilateralFrom(body),
           ip,
           userAgent,
         },
         file?.buffer,
       ),
     );
-    await this.links.consume(token);
+    // ADR-009 — un paso intermedio de la regla (el método usado ya no figura en lo que falta) deja el enlace vivo
+    // para el siguiente paso. Una firma asíncrona en curso (el método sigue pendiente) lo consume como antes.
+    const partialStep = result.pendingSteps.length > 0 && !result.pendingSteps.some((step) => step.includes(body.method));
+    if (!partialStep) await this.links.consume(token);
     // Sólo el estado del propio firmante: nunca el PDF firmado ni datos de otros.
     return {
       status: result.status,
       signedAt: result.signedAt,
       requestStatus: result.requestStatus,
+      pendingSteps: result.pendingSteps,
     };
   }
 
@@ -207,6 +215,35 @@ export class PublicSignController {
    * firmante sale del enlace y el tenant de la solicitud ligada. Tras rechazar
    * se consume el enlace. `reject` responde 409 si ya firmó.
    */
+  /**
+   * MULTILATERAL, paso 1: el firmante del enlace manda su certificado PÚBLICO y recibe el hash que debe firmar en
+   * su navegador. No consume el enlace (se consume al firmar) y cuenta como intento si falla. La llave nunca llega aquí.
+   */
+  @Public()
+  @Post(':token/multilateral/begin')
+  async multilateralBegin(
+    @Param('token') token: string,
+    @Body() body: MultilateralBeginDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    const link = await this.links.resolve(token);
+    if (link.purpose !== 'sign' || !link.signatureRequestId) {
+      throw new BadRequestException('El enlace no sirve para firmar');
+    }
+    const signatureRequestId = link.signatureRequestId;
+    return this.guarded(token, () =>
+      this.signatureRequests.beginMultilateralFromPublicLink(signatureRequestId, {
+        signerId: link.signerId,
+        certificate: body.certificate,
+        passkeyAssertionId: body.passkeyAssertionId,
+        consentAccepted: body.consentAccepted,
+        ip,
+        userAgent,
+      }),
+    );
+  }
+
   @Public()
   @Post(':token/reject')
   async reject(@Param('token') token: string, @Body() body: PublicRejectDto) {

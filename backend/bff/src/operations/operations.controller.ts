@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from '../auth/jwt-auth.guard';
 import { Public } from '../auth/public.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { PrismaService } from '../prisma/prisma.service';
+import { runAsSystem } from '../prisma/tenant-guard';
 import { RedisService } from '../redis/redis.service';
 import { SigningRouter } from '../signing/signing.router';
 import { StorageService } from '../storage/storage.service';
@@ -90,7 +91,8 @@ export class OperationsController {
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
-        this.prisma.$queryRaw`SELECT 1`,
+        // No toca tablas de tenant: como sistema para no disparar el aviso de SQL crudo sin tenant de RLS.
+        runAsSystem('chequeo de salud', () => this.prisma.$queryRaw`SELECT 1`),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('timeout')), HEALTH_TIMEOUT_MS);
         }),

@@ -3,6 +3,7 @@ import { Interval } from '@nestjs/schedule';
 import { withTickLock } from '../common/advisory-lock';
 import { RedisService } from '../redis/redis.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { runWithTenant } from '../prisma/rls';
 import { SigningRouter } from '../signing/signing.router';
 import { StorageService } from '../storage/storage.service';
 import type { EncMeta } from '../storage/object-crypto';
@@ -76,12 +77,14 @@ export class SignatureReconcileService {
 
       if (r.status === 'pending') continue;
 
-      await this.signatureRequests.finalizePending(req.id, signer.signerId, {
-        status: r.status,
-        signatureHash: r.signatureHash,
-        signedPdf: r.signedPdf,
-        reason: r.reason,
-      }, req.tenantId);
+      await runWithTenant(req.tenantId, () =>
+        this.signatureRequests.finalizePending(req.id, signer.signerId, {
+          status: r.status as 'completed' | 'failed', // el caso 'pending' ya salió arriba
+          signatureHash: r.signatureHash,
+          signedPdf: r.signedPdf,
+          reason: r.reason,
+        }, req.tenantId),
+      );
       if (r.status === 'completed') completed += 1;
       else failed += 1;
     }

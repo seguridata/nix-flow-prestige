@@ -703,6 +703,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/signature-requests/{id}/multilateral/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Firma multilateral, paso 1: el navegador manda su certificado PÚBLICO y recibe el hash que debe
+         *     firmar en local, o `{ registered: true }` si su firma ya está registrada. */
+        post: operations["SignatureRequestsController_multilateralBegin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/links/{token}/multilateral/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Igual que la ruta interna, desde el portal externo; no consume el enlace. */
+        post: operations["PublicSignController_multilateralBegin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/signature-requests/{id}/actions/sign": {
         parameters: {
             query?: never;
@@ -2306,6 +2341,8 @@ export interface components {
             email?: string;
             /** @enum {string} */
             role?: "FIRMANTE" | "REVISOR";
+            /** @description ADR-009 — pasos Y; en cada paso basta un método. */
+            methods?: ("DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL")[][];
         };
         CreateSignatureRequestDto: {
             documentId: string;
@@ -2314,11 +2351,13 @@ export interface components {
              * @description Requerido salvo que `templateId` traiga sus propios `allowedMethods`.
              * @enum {string}
              */
-            methods?: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY";
+            methods?: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
             /** @enum {string} */
             order?: "SECUENCIAL" | "PARALELO";
             slaHours?: number;
             signers: components["schemas"]["SignerInputDto"][];
+            /** @description ADR-009 — la misma regla para los firmantes sin regla propia. */
+            signerRule?: ("DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL")[][];
             requirePasskey?: boolean;
             /** @enum {string} */
             kycPolicy?: "NONE" | "ONCE" | "EVERY_SIGN";
@@ -2330,15 +2369,24 @@ export interface components {
             /** @enum {string} */
             kycPolicy?: "NONE" | "ONCE" | "EVERY_SIGN";
             /** @enum {string} */
-            allowedMethods: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY";
+            allowedMethods: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
             requirePasskey?: boolean;
             slaHours?: number;
         };
         ConsentAcceptDto: Record<string, never>;
         SignActionDto: {
             /** @enum {string} */
-            method: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY";
+            method: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
             biometricSessionId?: string;
+            passkeyAssertionId?: string;
+            consentAccepted?: boolean;
+            /** @description MULTILATERAL — el PKCS#7 que firmó el NAVEGADOR sobre el hash de `multilateral/begin`, en base64.
+             *     La llave y la contraseña nunca llegan al BFF. Puede omitirse solo si la firma ya está registrada. */
+            multilateralPkcs7?: string;
+        };
+        /** @description Cuerpo de `multilateral/begin`: solo el certificado PÚBLICO del firmante (PEM en base64). */
+        MultilateralBeginDto: {
+            certificate: string;
             passkeyAssertionId?: string;
             consentAccepted?: boolean;
         };
@@ -3601,6 +3649,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    SignatureRequestsController_multilateralBegin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MultilateralBeginDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": { hash: string } | { registered: true };
+                };
+            };
+        };
+    };
+    PublicSignController_multilateralBegin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MultilateralBeginDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": { hash: string } | { registered: true };
+                };
             };
         };
     };

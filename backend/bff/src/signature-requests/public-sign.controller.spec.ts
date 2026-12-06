@@ -14,6 +14,7 @@ describe('PublicSignController.sign - respuesta publica', () => {
         status: 'FIRMADO',
         signedAt,
         requestStatus: 'COMPLETADA',
+        pendingSteps: [],
         // Cualquier campo extra (PDF, otros firmantes) NO debe filtrarse al exterior.
         signedPdf: Buffer.from('%PDF'),
         signers: [{ signerId: 'otro' }],
@@ -23,8 +24,29 @@ describe('PublicSignController.sign - respuesta publica', () => {
 
     const out = await ctrl.sign('tok', { method: 'ACCEPT', consentAccepted: true } as never, '1.2.3.4', 'ua', undefined);
 
-    expect(out).toEqual({ status: 'FIRMADO', signedAt, requestStatus: 'COMPLETADA' });
+    expect(out).toEqual({ status: 'FIRMADO', signedAt, requestStatus: 'COMPLETADA', pendingSteps: [] });
     expect(links.consume).toHaveBeenCalledWith('tok');
+  });
+
+  it('ADR-009: un paso intermedio de la regla no consume el enlace; una firma asíncrona en curso sí', async () => {
+    const make = (pendingSteps: string[][]) => {
+      const links = {
+        resolve: vi.fn(async () => ({ purpose: 'sign', signatureRequestId: 'sr-1', signerId: 'ana' })),
+        consume: vi.fn(async () => undefined),
+      };
+      const signatureRequests = {
+        signFromPublicLink: vi.fn(async () => ({ status: 'PENDIENTE', signedAt: null, requestStatus: 'EN_FIRMA', pendingSteps })),
+      };
+      return { links, ctrl: new PublicSignController(links as never, signatureRequests as never, {} as never, {} as never) };
+    };
+    const partial = make([['ACCEPT']]);
+    const out = await partial.ctrl.sign('tok', { method: 'AUTOGRAFA', consentAccepted: true } as never, '1.2.3.4', 'ua', undefined);
+    expect(out.pendingSteps).toEqual([['ACCEPT']]);
+    expect(partial.links.consume).not.toHaveBeenCalled();
+
+    const asyncPending = make([['BIOMETRICA']]);
+    await asyncPending.ctrl.sign('tok', { method: 'BIOMETRICA', consentAccepted: true } as never, '1.2.3.4', 'ua', undefined);
+    expect(asyncPending.links.consume).toHaveBeenCalledWith('tok');
   });
 });
 

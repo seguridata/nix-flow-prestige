@@ -18,6 +18,9 @@ x-bff-env: &bff-env
   NODE_ENV: production
   PORT: "3000"
   DATABASE_URL: ${DATABASE_URL:?}
+  # RLS (ver backend/bff/prisma/rls/README.md): la app usa el rol restringido en DATABASE_URL; las migraciones, el rol dueño.
+  MIGRATE_DATABASE_URL: ${MIGRATE_DATABASE_URL:-}
+  RLS_ENABLED: ${RLS_ENABLED:-false}
   KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:?}
   # Alta de usuarios desde onboarding (opcional: sin estas variables el alta solo reserva el usuario).
   # La cuenta de servicio se crea con provision-onboarding-admin.sh; la contraseña inicial es temporal.
@@ -50,6 +53,13 @@ x-bff-env: &bff-env
   SMTP_PORT: ${SMTP_PORT:-587}
   SMTP_USER: ${SMTP_USER:-}
   SMTP_PASS: ${SMTP_PASS:-}
+  # Firma MULTILATERAL (servicio SeguriSign, backend/bff/src/signing/multilateral): sin las tres primeras el
+  # método responde 503 MULTILATERAL_NOT_CONFIGURED. Las credenciales solo viven en prestige.env.
+  MULTILATERAL_BASE_URL: ${MULTILATERAL_BASE_URL:-}
+  MULTILATERAL_USER: ${MULTILATERAL_USER:-}
+  MULTILATERAL_PASSWORD: ${MULTILATERAL_PASSWORD:-}
+  MULTILATERAL_STATUS_BASE_URL: ${MULTILATERAL_STATUS_BASE_URL:-}
+  MULTILATERAL_TIMEOUT_MS: ${MULTILATERAL_TIMEOUT_MS:-15000}
   STEP_UP_ENFORCE: "false"
   BIOMETRIC_ENGINE: noop
   # IA (xAI/Grok, backend/bff/src/ai/grok.provider.ts): sin XAI_API_KEY las funciones de IA no responden.
@@ -125,7 +135,7 @@ services:
     networks: [internal]
 
   keycloak:
-    image: prestige-keycloak:26.0
+    image: prestige-keycloak:26.8
     container_name: prestige-keycloak
     restart: unless-stopped
     command: ["start", "--optimized", "--import-realm"]

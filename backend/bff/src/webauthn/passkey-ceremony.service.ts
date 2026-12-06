@@ -197,6 +197,31 @@ export class PasskeyCeremonyService {
    * condiciones en el `where` es la comprobación Y el gasto: dos peticiones
    * concurrentes con el mismo `assertionId` no pueden ver ambas `count === 1`.
    */
+  /**
+   * Comprueba, SIN gastarla, que la aserción sigue siendo utilizable (verificada, vigente y de este firmante, solicitud
+   * y tenant). Lo usa `begin` de la firma multilateral para no tocar el servicio remoto sin passkey; el gasto real
+   * ocurre en `consume` al firmar.
+   */
+  async assertUsable(params: { assertionId: string; tenantId: string; signatureRequestId: string; signerId: string }): Promise<void> {
+    const count = await this.prisma.passkeyAssertion.count({
+      where: {
+        id: params.assertionId,
+        tenantId: params.tenantId,
+        signatureRequestId: params.signatureRequestId,
+        signerId: params.signerId,
+        verifiedAt: { not: null },
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+    });
+    if (count !== 1) {
+      throw new ConflictException({
+        error: 'PASSKEY_ASSERTION_INVALID',
+        message: 'La verificación de passkey no existe, ya se usó, o no corresponde a esta firma',
+      });
+    }
+  }
+
   async consume(params: {
     assertionId: string;
     tenantId: string;

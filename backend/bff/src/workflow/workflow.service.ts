@@ -1,3 +1,4 @@
+import { runWithTenant } from '../prisma/rls';
 import { runAsSystem } from '../prisma/tenant-guard';
 import { temporalConnectionConfig } from '../temporal/connection-config';
 import {
@@ -399,6 +400,11 @@ export class WorkflowService {
   }
 
   /** tenantId es NOT NULL: sin tenant explícito se deriva de la solicitud o se aborta (nunca se escribe vacío). */
+  /** Corre `fn` en el tenant de la solicitud (el worker de Temporal llama sin sesión): RLS lo necesita para las filas hijas. */
+  async asTenant<T>(signatureRequestId: string, tenantId: string | undefined, fn: () => Promise<T>): Promise<T> {
+    return runWithTenant(await this.resolveTenant(signatureRequestId, tenantId), fn);
+  }
+
   private async resolveTenant(signatureRequestId: string, tenantId?: string): Promise<string> {
     const tenant = tenantId ?? (await this.tenantOfRequest(signatureRequestId));
     if (!tenant) throw new NotFoundException('Solicitud de firma no encontrada');

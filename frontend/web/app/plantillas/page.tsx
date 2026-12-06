@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, CheckCircle2, FileStack, Fingerprint, KeyRound, PenTool, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, FileStack, Fingerprint, KeyRound, PenTool, ShieldCheck, Users } from "lucide-react";
+import { MultilateralWarningDialog } from "@/components/signature/multilateral-warning-dialog";
+import { useMethodToggle } from "@/libs/use-method-toggle";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/layout/app-shell";
@@ -30,6 +32,7 @@ const METHOD_ICONS = {
   BIOMETRICA: Fingerprint,
   ACCEPT: CheckCircle2,
   PASSKEY: KeyRound,
+  MULTILATERAL: Users,
 } as const;
 
 const KYC_LABEL: Record<KycPolicy, string> = {
@@ -67,9 +70,8 @@ export default function PlantillasPage() {
     },
   });
 
-  function toggleMethod(method: SignatureMethod) {
-    setMethods((prev) => (prev.includes(method) ? prev.filter((item) => item !== method) : [...prev, method]));
-  }
+  // MULTILATERAL es todo o nada: al elegirla se avisa y, si se acepta, queda sola.
+  const { toggle: toggleMethod, warning: multilateralWarning } = useMethodToggle(methods, setMethods);
 
   function onCreate() {
     if (name.trim().length < 1) {
@@ -166,6 +168,7 @@ export default function PlantillasPage() {
                 );
               })}
             </div>
+            <MultilateralWarningDialog {...multilateralWarning} />
           </fieldset>
           <div className="flex items-center justify-between gap-3">
             <p id="tpl-seq" className="text-sm">

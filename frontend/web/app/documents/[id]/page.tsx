@@ -13,6 +13,8 @@ import { PresenceIndicator } from "@/components/documents/presence-indicator";
 import { CaseAttachments } from "@/components/documents/case-attachments";
 import { CommentThread } from "@/components/documents/comment-thread";
 import { SignMethodDialog } from "@/components/signature/sign-method-dialog";
+import type { MultilateralMaterial } from "@/libs/multilateral-material";
+import { useOneShot } from "@/libs/use-one-shot";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -22,7 +24,10 @@ import { buildDelegatePayload } from "@/services/payloads";
 import { signerBlockedBy } from "@/libs/signing-turn";
 import { useDocumentRealtime } from "@/hooks/use-document-realtime";
 import { fetchDocument, documentContentUrl } from "@/services/documents-service";
+import { runMultilateralSign } from "@/libs/multilateral-flow";
+import { describeRule, remainingAfterSign } from "@/libs/method-rule";
 import {
+  beginMultilateral,
   cancelRequest,
   delegateRequest,
   fetchConsentText,
@@ -105,6 +110,7 @@ export default function DocumentDetailPage({
     },
   });
 
+  const multilateralMaterial = useOneShot<MultilateralMaterial>();
   const signMutation = useMutation({
     mutationFn: (payload: {
       method: SignatureMethod;
@@ -113,18 +119,33 @@ export default function DocumentDetailPage({
       passkeyAssertionId?: string;
     }) => {
       if (!request) throw new Error("No hay solicitud de firma para este documento");
-      return signRequest(
-        request.id,
-        {
-          method: payload.method,
-          consentAccepted: payload.consentAccepted,
-          passkeyAssertionId: payload.passkeyAssertionId,
-        },
-        payload.autograph,
-      );
+      const requestId = request.id;
+      const signWith = (multilateralPkcs7?: string) =>
+        signRequest(
+          requestId,
+          {
+            method: payload.method,
+            consentAccepted: payload.consentAccepted,
+            passkeyAssertionId: payload.passkeyAssertionId,
+            multilateralPkcs7,
+          },
+          payload.autograph,
+        );
+      // La llave y la contraseña no viajan como `variables` de la mutación (React Query las retendría) ni al BFF:
+      // se firma el hash aquí, en el navegador, y solo viaja el PKCS#7.
+      const material = multilateralMaterial.take();
+      if (payload.method === "MULTILATERAL" && material) {
+        return runMultilateralSign({ material, begin: (cert) => beginMultilateral(requestId, cert, payload.passkeyAssertionId, payload.consentAccepted), sign: signWith });
+      }
+      return signWith();
     },
-    onSuccess: () => {
-      toast.success("Documento firmado. El trazo queda dentro del recuadro verde.");
+    onSuccess: (result) => {
+      const remaining = remainingAfterSign(result);
+      toast.success(
+        remaining.length
+          ? `Paso registrado. Te falta: ${describeRule(remaining)}.`
+          : "Documento firmado. El trazo queda dentro del recuadro verde.",
+      );
       setMethodDialogOpen(false);
       queryClient.invalidateQueries({ queryKey: ["signature-requests", "document", documentId] });
       queryClient.invalidateQueries({ queryKey: ["document-content", documentId] });
@@ -134,6 +155,8 @@ export default function DocumentDetailPage({
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : "No se pudo firmar el documento.");
     },
+    // Haya salido bien o mal, no queda material de firma sin consumir.
+    onSettled: () => void multilateralMaterial.take(),
   });
 
   const auditQuery = useQuery({
@@ -377,12 +400,16 @@ export default function DocumentDetailPage({
           open={methodDialogOpen}
           onOpenChange={setMethodDialogOpen}
           allowedMethods={request.methods}
+          allowedMethodsNow={me?.allowedMethodsNow ?? request.allowedMethodsNow}
           consentText={consentQuery.data}
           requirePasskey={request.requirePasskey}
           onVerifyPasskey={() => verifyInternalPasskey(request.id)}
           biometricReady={capsQuery.data?.find((c) => c.method === "BIOMETRICA")?.configured}
           isSubmitting={signMutation.isPending}
-          onConfirm={(payload) => signMutation.mutate(payload)}
+          onConfirm={({ multilateral, ...payload }) => {
+            if (multilateral) multilateralMaterial.put(multilateral);
+            signMutation.mutate(payload);
+          }}
         />
       ) : null}
     </AppShell>

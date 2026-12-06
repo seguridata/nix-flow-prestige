@@ -36,6 +36,13 @@ export interface SignCommand {
   biometricSessionId?: string;
   /** Verificación WebAuthn ya resuelta en `/passkey/finish`, pendiente de consumir. */
   passkeyAssertionId?: string;
+  /**
+   * MULTILATERAL: el PKCS#7 que firmó el NAVEGADOR sobre el hash que pidió `begin`. Es público; el BFF nunca recibe la
+   * llave ni la contraseña. Puede faltar si la firma ya está registrada en el servicio (retoma tras un rollback local).
+   */
+  multilateral?: { pkcs7?: Buffer };
+  /** MULTILATERAL: este firmante es el último pendiente, así que tras firmar se finaliza el proceso. */
+  isLastSigner?: boolean;
 }
 
 export interface SignResult {
@@ -51,6 +58,8 @@ export interface SignResult {
   pending?: boolean;
   /** Referencia opaca de la operación pendiente para reconciliar más tarde. */
   pendingRef?: string;
+  /** MULTILATERAL: proceso remoto de la solicitud, para guardarlo en ella. */
+  multilateralProcessId?: string;
   detail?: string;
 }
 

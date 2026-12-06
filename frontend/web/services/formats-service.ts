@@ -33,7 +33,7 @@ export interface SignatureBox {
   h: number;
 }
 
-export type MethodName = "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY";
+export type MethodName = "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
 
 export interface FormatSummary {
   id: string;

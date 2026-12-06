@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { SignatureMethod } from '@prisma/client';
-import { allowedMethodsForRequest, creationWarnings, requestHasPadesSignature } from './allowed-methods';
+import {
+  allowedMethodsForRequest,
+  assertMultilateralExclusive,
+  creationWarnings,
+  requestHasPadesSignature,
+} from './allowed-methods';
 
 const ALL: SignatureMethod[] = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY'];
 const signed = (usedMethod: SignatureMethod) => ({ status: 'FIRMADO', usedMethod });
@@ -46,5 +51,25 @@ describe('creationWarnings', () => {
     expect(creationWarnings('PARALELO', ['DIGITAL', 'AUTOGRAFA'])).toEqual([]);
     expect(creationWarnings('SECUENCIAL', ['AUTOGRAFA', 'ACCEPT'])).toEqual([]);
     expect(creationWarnings('SECUENCIAL', ['DIGITAL', 'ACCEPT'])).toEqual([]);
+  });
+});
+
+describe('assertMultilateralExclusive', () => {
+  it('MULTILATERAL solo es válido', () => {
+    expect(() => assertMultilateralExclusive(['MULTILATERAL'])).not.toThrow();
+  });
+
+  it('sin MULTILATERAL no restringe nada', () => {
+    expect(() => assertMultilateralExclusive(ALL)).not.toThrow();
+    expect(() => assertMultilateralExclusive([])).not.toThrow();
+  });
+
+  it('MULTILATERAL con otro método lanza 400 con MULTILATERAL_EXCLUSIVE', () => {
+    expect(() => assertMultilateralExclusive(['MULTILATERAL', 'AUTOGRAFA'])).toThrowError(
+      expect.objectContaining({ status: 400, response: expect.objectContaining({ error: 'MULTILATERAL_EXCLUSIVE' }) }),
+    );
+    expect(() => assertMultilateralExclusive(['ACCEPT', 'MULTILATERAL'])).toThrowError(
+      expect.objectContaining({ status: 400 }),
+    );
   });
 });

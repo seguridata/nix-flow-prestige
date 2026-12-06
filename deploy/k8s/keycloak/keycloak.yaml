@@ -60,7 +60,7 @@ spec:
       securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: keycloak
-          image: prestige-keycloak:26.0   # construida con deploy/keycloak/Dockerfile; fijar por digest
+          image: prestige-keycloak:26.8   # construida con deploy/keycloak/Dockerfile; fijar por digest
           args: ["start", "--optimized", "--import-realm"]
           ports: [{ name: http, containerPort: 8080 }, { name: mgmt, containerPort: 9000 }]
           envFrom:

@@ -18,6 +18,14 @@
       "value": ""
     },
     {
+      "key": "multilateralCertificateB64",
+      "value": ""
+    },
+    {
+      "key": "multilateralPkcs7B64",
+      "value": ""
+    },
+    {
       "key": "caseId",
       "value": ""
     },
@@ -237,6 +245,50 @@
             }
           },
           "raw": "{\n  \"method\": \"DIGITAL\",\n  \"consentAccepted\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "4b · Multilateral, paso 1: pedir el hash (solo el certificado PÚBLICO en base64)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": "{{baseUrl}}/signature-requests/{{requestId}}/multilateral/begin",
+        "body": {
+          "mode": "raw",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          },
+          "raw": "{\n  \"certificate\": \"{{multilateralCertificateB64}}\",\n  \"consentAccepted\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "4c · Multilateral, paso 2: firmar con el PKCS#7 que firmó el navegador (la llave nunca viaja)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": "{{baseUrl}}/signature-requests/{{requestId}}/actions/sign",
+        "body": {
+          "mode": "raw",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          },
+          "raw": "{\n  \"method\": \"MULTILATERAL\",\n  \"consentAccepted\": true,\n  \"multilateralPkcs7\": \"{{multilateralPkcs7B64}}\"\n}"
         }
       }
     },

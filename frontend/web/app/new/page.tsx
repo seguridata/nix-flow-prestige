@@ -6,7 +6,9 @@ import { useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import { Check, CheckCircle2, CircleDashed, FileText, Fingerprint, KeyRound, PenTool, Plus, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Check, CheckCircle2, CircleDashed, FileText, Fingerprint, KeyRound, PenTool, Plus, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
+import { MultilateralWarningDialog } from "@/components/signature/multilateral-warning-dialog";
+import { useMethodToggle } from "@/libs/use-method-toggle";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/layout/app-shell";
@@ -18,6 +20,8 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { RoutePanel, SentenceChip, SentenceRow, type RouteStop } from "@/components/flow/sentence";
 import { SignerAutocomplete } from "@/components/new/signer-autocomplete";
+import { MethodRuleEditor } from "@/components/new/method-rule-editor";
+import { cleanRule, describeRule, ruleProblem, sequentialConflict, type MethodRule } from "@/libs/method-rule";
 import { cn } from "@/libs/utils";
 import { createCase } from "@/services/cases-service";
 import { createDocument } from "@/services/documents-service";
@@ -52,6 +56,7 @@ const METHOD_ICONS = {
   BIOMETRICA: Fingerprint,
   ACCEPT: CheckCircle2,
   PASSKEY: KeyRound,
+  MULTILATERAL: Users,
 } as const;
 
 const STEPS = ["Documento", "Firmantes", "Opciones", "Revisar"] as const;
@@ -78,6 +83,10 @@ function NewSignatureRequest() {
   const [templateName, setTemplateName] = useState("");
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // ADR-009 — reglas Y/O por firmante: la misma para todos o una por participante (por id de fila).
+  const [sameRule, setSameRule] = useState(true);
+  const [sharedRule, setSharedRule] = useState<MethodRule | null>(null);
+  const [signerRules, setSignerRules] = useState<Record<string, MethodRule | null>>({});
 
   const templatesQuery = useQuery({ queryKey: ["envelope-templates"], queryFn: fetchEnvelopeTemplates });
   const templates = templatesQuery.data ?? [];
@@ -103,11 +112,8 @@ function NewSignatureRequest() {
     form.setValue(`signers.${index}.email`, c.email ?? "", { shouldValidate: true, shouldDirty: true });
   };
 
-  function toggleMethod(method: SignatureMethod) {
-    setMethods((prev) =>
-      prev.includes(method) ? prev.filter((m) => m !== method) : [...prev, method],
-    );
-  }
+  // MULTILATERAL es todo o nada: al elegirla se avisa y, si se acepta, queda sola.
+  const { toggle: toggleMethod, warning: multilateralWarning } = useMethodToggle(methods, setMethods);
 
   // Desde Plantillas, «Usar» llega con ?plantilla=<id>: se aplica una sola vez cuando carga la lista.
   useEffect(() => {
@@ -186,6 +192,22 @@ function NewSignatureRequest() {
       return;
     }
 
+    const rulesFor = values.signers.map((_, i) =>
+      cleanRule(sameRule ? sharedRule : (signerRules[fields[i]?.id ?? ""] ?? null), methods),
+    );
+    const problem = rulesFor.map(ruleProblem).find(Boolean);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    const conflict = values.sequential ? sequentialConflict(rulesFor) : null;
+    if (conflict !== null) {
+      toast.error(
+        `${values.signers[conflict]?.name || "Un participante"} debe firmar con autógrafa después de una firma digital obligatoria; la autógrafa la invalidaría. Cambia el orden o la regla.`,
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const kase = await createCase({ title: values.title });
@@ -198,11 +220,13 @@ function NewSignatureRequest() {
         slaHours,
         requirePasskey,
         kycPolicy,
-        signers: values.signers.map((s) => ({
+        ...(sameRule && rulesFor[0] ? { signerRule: rulesFor[0] } : {}),
+        signers: values.signers.map((s, i) => ({
           signerId: s.email,
           name: s.name,
           email: s.email,
           role: s.role,
+          ...(!sameRule && rulesFor[i] ? { methods: rulesFor[i] } : {}),
         })),
       });
 
@@ -242,6 +266,16 @@ function NewSignatureRequest() {
       done: methods.length > 0,
       value: methods.length > 0 ? ENVELOPE_METHOD_OPTIONS.filter((o) => methods.includes(o.value)).map((o) => o.label).join(", ") : "Ninguno",
       detail: methods.length === 0 ? "Autoriza al menos uno" : undefined,
+    },
+    {
+      label: "Cómo firma cada quien",
+      step: 2,
+      done: true,
+      value: sameRule
+        ? `Todos: ${describeRule(cleanRule(sharedRule, methods))}`
+        : fields
+            .map((f, i) => `${watchedSigners?.[i]?.name?.trim() || `Participante ${i + 1}`}: ${describeRule(cleanRule(signerRules[f.id] ?? null, methods))}`)
+            .join(" · "),
     },
     {
       label: "Identidad y plazo",
@@ -499,7 +533,46 @@ function NewSignatureRequest() {
                     );
                   })}
                 </div>
+                <MultilateralWarningDialog {...multilateralWarning} />
               </fieldset>
+
+              {methods.length > 1 ? (
+                <fieldset className="space-y-3 rounded-lg border border-border bg-background p-4">
+                  <legend className="px-1 text-sm font-medium">Cómo firma cada quien</legend>
+                  <p className="text-sm text-muted-foreground">
+                    Por omisión cada firmante elige uno de los métodos autorizados. Con pasos específicos puedes exigir varios
+                    (Y) o dar opciones dentro de un paso (O). La autógrafa siempre se hace antes que la firma digital.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant={sameRule ? "default" : "outline"} aria-pressed={sameRule} onClick={() => setSameRule(true)}>
+                      La misma regla para todos
+                    </Button>
+                    <Button type="button" size="sm" variant={sameRule ? "outline" : "default"} aria-pressed={!sameRule} onClick={() => setSameRule(false)}>
+                      Una regla por firmante
+                    </Button>
+                  </div>
+                  {sameRule ? (
+                    <MethodRuleEditor label="todos los firmantes" authorized={methods} value={sharedRule} onChange={setSharedRule} />
+                  ) : (
+                    <ul className="space-y-4">
+                      {fields.map((f, i) => {
+                        const who = watchedSigners?.[i]?.name?.trim() || watchedSigners?.[i]?.email?.trim() || `Participante ${i + 1}`;
+                        return (
+                          <li key={f.id} className="space-y-1">
+                            <p className="text-sm font-medium">{who}</p>
+                            <MethodRuleEditor
+                              label={who}
+                              authorized={methods}
+                              value={signerRules[f.id] ?? null}
+                              onChange={(rule) => setSignerRules((prev) => ({ ...prev, [f.id]: rule }))}
+                            />
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </fieldset>
+              ) : null}
 
               <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-background p-4">
                 <div>
