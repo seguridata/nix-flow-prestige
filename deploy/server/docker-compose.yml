@@ -53,6 +53,13 @@ x-bff-env: &bff-env
   SMTP_PORT: ${SMTP_PORT:-587}
   SMTP_USER: ${SMTP_USER:-}
   SMTP_PASS: ${SMTP_PASS:-}
+  # Firma MULTILATERAL (servicio SeguriSign, backend/bff/src/signing/multilateral): sin las tres primeras el
+  # método responde 503 MULTILATERAL_NOT_CONFIGURED. Las credenciales solo viven en prestige.env.
+  MULTILATERAL_BASE_URL: ${MULTILATERAL_BASE_URL:-}
+  MULTILATERAL_USER: ${MULTILATERAL_USER:-}
+  MULTILATERAL_PASSWORD: ${MULTILATERAL_PASSWORD:-}
+  MULTILATERAL_STATUS_BASE_URL: ${MULTILATERAL_STATUS_BASE_URL:-}
+  MULTILATERAL_TIMEOUT_MS: ${MULTILATERAL_TIMEOUT_MS:-15000}
   STEP_UP_ENFORCE: "false"
   BIOMETRIC_ENGINE: noop
   # IA (xAI/Grok, backend/bff/src/ai/grok.provider.ts): sin XAI_API_KEY las funciones de IA no responden.
