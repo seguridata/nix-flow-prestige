@@ -24,6 +24,7 @@ import { OneTimeLinkService } from '../notifications/one-time-link.service';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
 import { allowedMethodsForRequest } from './allowed-methods';
+import { allowedMethodsForSigner, effectiveRule, pendingSteps } from './method-rule';
 import { SignatureRequestsService } from './signature-requests.service';
 import { ConsentAcceptDto, MultilateralBeginDto, PasskeyFinishDto, PublicRejectDto, SignActionDto, multilateralFrom } from './dto';
 
@@ -99,8 +100,10 @@ export class PublicSignController {
       documentId: request?.documentId ?? null,
       documentTitle: request?.document?.filename ?? null,
       methods: request?.methods ?? [],
-      /** Métodos usables hoy según el estado del PDF (sin los visuales si ya hay firma digital). */
-      allowedMethodsNow: request ? allowedMethodsForRequest(request) : [],
+      /** Métodos usables hoy: los de la regla del firmante (ADR-009) que permite el estado del PDF. */
+      allowedMethodsNow: request ? (signer ? allowedMethodsForSigner(request, signer) : allowedMethodsForRequest(request)) : [],
+      /** ADR-009 — pasos de su regla que aún le faltan (cada paso: basta uno de sus métodos). */
+      pendingSteps: request && signer ? pendingSteps(effectiveRule(signer.methodRule, request.methods), signer.completedMethods ?? []) : [],
       order: request?.order ?? null,
       status: request?.status ?? null,
       myStatus: signer?.status ?? null,

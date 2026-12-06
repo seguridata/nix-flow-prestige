@@ -2341,6 +2341,8 @@ export interface components {
             email?: string;
             /** @enum {string} */
             role?: "FIRMANTE" | "REVISOR";
+            /** @description ADR-009 — pasos Y; en cada paso basta un método. */
+            methods?: ("DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL")[][];
         };
         CreateSignatureRequestDto: {
             documentId: string;
@@ -2354,6 +2356,8 @@ export interface components {
             order?: "SECUENCIAL" | "PARALELO";
             slaHours?: number;
             signers: components["schemas"]["SignerInputDto"][];
+            /** @description ADR-009 — la misma regla para los firmantes sin regla propia. */
+            signerRule?: ("DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL")[][];
             requirePasskey?: boolean;
             /** @enum {string} */
             kycPolicy?: "NONE" | "ONCE" | "EVERY_SIGN";

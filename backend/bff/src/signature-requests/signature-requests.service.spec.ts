@@ -53,6 +53,8 @@ interface FakeSignerRow {
   delegatedToName: string | null;
   pendingRef: string | null;
   pendingSince: Date | null;
+  methodRule?: SignatureMethod[][] | null;
+  completedMethods?: SignatureMethod[];
 }
 
 interface FakeDoc {
@@ -443,6 +445,47 @@ describe('SignatureRequestsService.sign — idempotencia', () => {
   });
 });
 
+describe('SignatureRequestsService.sign — reglas Y/O por firmante (ADR-009)', () => {
+  const rule = { methodRule: [['ACCEPT'], ['DIGITAL']] as SignatureMethod[][] };
+  const request = () => baseRequest({ order: 'SECUENCIAL', methods: ['ACCEPT', 'DIGITAL'] });
+
+  it('un paso intermedio deja al firmante PENDIENTE, no avanza el turno ni dispara el flujo', async () => {
+    const { service, signers, workflow, collab } = makeService({
+      requests: [request()],
+      signers: [signerRow({ signerId: 'primero', sortOrder: 0, ...rule }), signerRow({ signerId: 'segundo', sortOrder: 1 })],
+    });
+    const result = await service.signFromPublicLink(REQUEST_ID, { signerId: 'primero', method: 'ACCEPT', consentAccepted: true });
+    expect(result).toMatchObject({ status: 'PENDIENTE', requestStatus: 'EN_FIRMA', pendingSteps: [['DIGITAL']] });
+    expect(signers.get('signer-primero')).toMatchObject({ status: 'PENDIENTE', completedMethods: ['ACCEPT'] });
+    expect(workflow.signalSigned).not.toHaveBeenCalled();
+    expect(collab.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'SIGNATURE_STEP_APPLIED' }));
+    // El segundo sigue bloqueado por el orden secuencial.
+    await expect(service.signFromPublicLink(REQUEST_ID, { signerId: 'segundo', ...SIGN })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('al completar el último paso queda FIRMADO con todos los métodos cumplidos', async () => {
+    const { service, signers, workflow } = makeService({
+      requests: [request()],
+      signers: [signerRow({ signerId: 'primero', sortOrder: 0, ...rule }), signerRow({ signerId: 'segundo', sortOrder: 1 })],
+    });
+    await service.signFromPublicLink(REQUEST_ID, { signerId: 'primero', method: 'ACCEPT', consentAccepted: true });
+    const done = await service.signFromPublicLink(REQUEST_ID, { signerId: 'primero', ...SIGN });
+    expect(done).toMatchObject({ status: 'FIRMADO', pendingSteps: [] });
+    expect(signers.get('signer-primero')?.completedMethods).toEqual(['ACCEPT', 'DIGITAL']);
+    expect(workflow.signalSigned).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechaza un método fuera de la regla del firmante', async () => {
+    const { service } = makeService({
+      requests: [request()],
+      signers: [signerRow({ signerId: 'primero', sortOrder: 0, methodRule: [['DIGITAL']] })],
+    });
+    await expect(
+      service.signFromPublicLink(REQUEST_ID, { signerId: 'primero', method: 'ACCEPT', consentAccepted: true }),
+    ).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ error: 'METHOD_NOT_IN_RULE' }) });
+  });
+});
+
 describe('SignatureRequestsService.sign — respuesta mínima y efectos post-commit', () => {
   it('devuelve sólo {status, signedAt, requestStatus}: ni signedPdf ni datos de otros firmantes', async () => {
     const { service } = makeService(
@@ -450,7 +493,7 @@ describe('SignatureRequestsService.sign — respuesta mínima y efectos post-com
       { signedPdf: Buffer.from('%PDF-1.4 firmado') },
     );
     const result = await service.signFromPublicLink(REQUEST_ID, { signerId: 'primero', ...SIGN });
-    expect(Object.keys(result).sort()).toEqual(['requestStatus', 'signedAt', 'status']);
+    expect(Object.keys(result).sort()).toEqual(['pendingSteps', 'requestStatus', 'signedAt', 'status']);
     expect(result.status).toBe('FIRMADO');
     expect(result.signedAt).toBeInstanceOf(Date);
     expect(JSON.stringify(result)).not.toContain('segundo');

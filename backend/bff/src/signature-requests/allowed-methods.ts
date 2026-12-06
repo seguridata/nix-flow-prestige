@@ -29,16 +29,19 @@ export const VISUAL_AFTER_DIGITAL_ORDER = 'VISUAL_AFTER_DIGITAL_ORDER';
 
 interface RequestLike {
   methods: SignatureMethod[];
-  signers: { status: string; usedMethod?: SignatureMethod | null }[];
+  signers: { status: string; usedMethod?: SignatureMethod | null; completedMethods?: SignatureMethod[] | null }[];
 }
 
 /**
  * ¿El PDF presentado ya lleva firma PAdES? Se deriva de los Signers ya
  * FIRMADO con `usedMethod = DIGITAL` (única fuente de firmas PAdES) para no
- * cargar el PDF desde storage en cada consulta.
+ * cargar el PDF desde storage en cada consulta. Con reglas de varios pasos (ADR-009) un firmante aún PENDIENTE
+ * pudo haber firmado ya con DIGITAL: cuenta su `completedMethods`.
  */
 export function requestHasPadesSignature(request: Pick<RequestLike, 'signers'>): boolean {
-  return request.signers.some((s) => s.status === 'FIRMADO' && s.usedMethod === 'DIGITAL');
+  return request.signers.some(
+    (s) => (s.status === 'FIRMADO' && s.usedMethod === 'DIGITAL') || (s.completedMethods ?? []).includes('DIGITAL'),
+  );
 }
 
 /** Métodos que el siguiente firmante puede usar HOY sobre el estado actual del PDF. */

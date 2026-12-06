@@ -2915,6 +2915,31 @@ components:
               name: { type: string }
               email: { type: string }
               role: { type: string, enum: [FIRMANTE, REVISOR] }
+              methods:
+                description: |
+                  ADR-009. Regla Y/O del firmante: lista de pasos que debe cumplir TODOS; en cada paso basta uno de
+                  sus métodos. `[["DIGITAL"],["ACCEPT","AUTOGRAFA"]]` = DIGITAL y (ACCEPT o AUTÓGRAFA). Sin regla,
+                  cualquiera de los métodos de la solicitud. Errores: 400 INVALID_METHOD_RULE, 400 RULE_UNSATISFIABLE
+                  (autógrafa obligatoria después de una firma digital obligatoria en SECUENCIAL), 400
+                  MULTILATERAL_EXCLUSIVE (Fase 1: MULTILATERAL solo sola).
+                type: array
+                minItems: 1
+                maxItems: 6
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 6
+                  items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
+        signerRule:
+          description: ADR-009. Atajo — la misma regla Y/O para todos los firmantes que no traen `methods` propia.
+          type: array
+          minItems: 1
+          maxItems: 6
+          items:
+            type: array
+            minItems: 1
+            maxItems: 6
+            items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
 
     SignAction:
       type: object

@@ -15,6 +15,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateBy,
   ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
@@ -25,6 +26,26 @@ const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY', 'MUL
 const ORDERS = ['SECUENCIAL', 'PARALELO'] as const;
 const ROLES = ['FIRMANTE', 'REVISOR'] as const;
 const KYC_POLICIES = ['NONE', 'ONCE', 'EVERY_SIGN'] as const;
+
+/** Regla Y/O (ADR-009): 1-6 pasos, cada uno con 1-6 métodos conocidos. El resto lo valida el servicio. */
+const IsMethodRule = () =>
+  ValidateBy({
+    name: 'isMethodRule',
+    validator: {
+      validate: (value: unknown) =>
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= 6 &&
+        value.every(
+          (step) =>
+            Array.isArray(step) &&
+            step.length >= 1 &&
+            step.length <= 6 &&
+            step.every((m) => (METHODS as readonly unknown[]).includes(m)),
+        ),
+      defaultMessage: () => 'La regla de métodos debe ser una lista de pasos, cada uno con métodos válidos',
+    },
+  });
 
 const toBool = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value === 'true' || value === '1' : Boolean(value);
@@ -41,6 +62,10 @@ class SignerInputDto {
 
   @IsOptional() @IsIn(ROLES)
   role?: (typeof ROLES)[number];
+
+  /** ADR-009 — pasos Y; en cada paso basta un método. Sin regla: cualquiera de los métodos de la solicitud. */
+  @IsOptional() @IsMethodRule()
+  methods?: (typeof METHODS)[number][][];
 }
 
 export class CreateSignatureRequestDto {
@@ -62,6 +87,10 @@ export class CreateSignatureRequestDto {
 
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => SignerInputDto)
   signers!: SignerInputDto[];
+
+  /** ADR-009 — atajo: la misma regla para todos los firmantes que no traen la suya. */
+  @IsOptional() @IsMethodRule()
+  signerRule?: (typeof METHODS)[number][][];
 
   @IsOptional() @Transform(toBool) @IsBoolean()
   requirePasskey?: boolean;

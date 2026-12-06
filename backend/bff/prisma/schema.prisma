@@ -213,6 +213,10 @@ model Signer {
   /// Fase B — firma asíncrona: referencia del proveedor + cuándo se inició.
   pendingRef          String?
   pendingSince        DateTime?
+  /// ADR-009 — regla Y/O de métodos (lista de pasos; en cada paso basta uno). null = cualquiera de la solicitud.
+  methodRule          Json?
+  /// ADR-009 — métodos ya cumplidos; el firmante pasa a FIRMADO cuando cubren todos los pasos.
+  completedMethods    SignatureMethod[] @default([])
 
   signatureRequest SignatureRequest @relation(fields: [signatureRequestId], references: [id])
 

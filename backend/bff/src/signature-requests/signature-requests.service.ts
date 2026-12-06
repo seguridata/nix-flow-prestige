@@ -38,6 +38,14 @@ import { TenantIdResolver } from '../prisma/tenant-id-resolver';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
 import { allowedMethodsForRequest, assertMultilateralExclusive, creationWarnings } from './allowed-methods';
+import {
+  allowedMethodsForSigner,
+  assertRulesSatisfiable,
+  assertSignerCanUse,
+  effectiveRule,
+  pendingSteps,
+  validateRule,
+} from './method-rule';
 import { STABLE_ORDER, finishPage, mapPage, pageArgs, prismaPage, type PageQueryDto } from '../common/pagination';
 
 export type { SignatureMethod, SigningOrder, SignerRole, KycPolicy };
@@ -72,6 +80,25 @@ export interface SignOutcome {
   status: SignerStatus;
   signedAt: Date | null;
   requestStatus: RequestStatus;
+  /** ADR-009 — pasos de la regla que aún le faltan al firmante (vacío si ya cumplió). */
+  pendingSteps: SignatureMethod[][];
+}
+
+/**
+ * ADR-009 — a cada firmante le agrega `pendingSteps` (lo que le falta de su regla) y `allowedMethodsNow` (lo que
+ * puede usar hoy, según su regla y el estado del PDF).
+ */
+function withSignerRules<
+  R extends { methods: SignatureMethod[]; signers: { status: string; usedMethod?: SignatureMethod | null; methodRule?: unknown; completedMethods?: SignatureMethod[] | null }[] },
+>(request: R) {
+  return {
+    ...request,
+    signers: request.signers.map((s) => ({
+      ...s,
+      pendingSteps: pendingSteps(effectiveRule(s.methodRule, request.methods), s.completedMethods ?? []),
+      allowedMethodsNow: allowedMethodsForSigner(request, s),
+    })),
+  };
 }
 
 interface ActorSigner {
@@ -138,10 +165,10 @@ export class SignatureRequestsService {
    * nombre/correo que falten. Los que no coinciden quedan como firmantes
    * externos (solo correo + enlace de un solo uso), como antes.
    */
-  private async resolveSigners(
+  private async resolveSigners<T extends { signerId: string; name?: string; email?: string; role?: SignerRole }>(
     tenantId: string,
-    signers: { signerId: string; name?: string; email?: string; role?: SignerRole }[],
-  ) {
+    signers: T[],
+  ): Promise<T[]> {
     // `tenantId` (del JWT) puede venir como slug o como id; `TenantMembership.tenantId`
     // guarda el uuid: se traduce y se filtra por la columna (lo que exige la guarda).
     const tenantUuid = await this.tenantIds.toId(tenantId);
@@ -312,7 +339,9 @@ export class SignatureRequestsService {
     requestedByName?: string;
     tenantId: string;
     slaHours?: number;
-    signers: { signerId: string; name?: string; email?: string; role?: SignerRole }[];
+    signers: { signerId: string; name?: string; email?: string; role?: SignerRole; methods?: SignatureMethod[][] }[];
+    /** ADR-009 — regla para los firmantes que no traen la suya («todos con …»). */
+    signerRule?: SignatureMethod[][];
     requirePasskey?: boolean;
     kycPolicy?: KycPolicy;
   }, source?: { documentTemplateId: string }) {
@@ -329,7 +358,15 @@ export class SignatureRequestsService {
       if (!template) throw new NotFoundException(`Plantilla ${body.templateId} no encontrada`);
     }
 
-    const methods = body.methods?.length ? body.methods : (template?.allowedMethods ?? []);
+    // Sin lista explícita ni de plantilla, los métodos de la solicitud son la unión de las reglas por firmante.
+    const ruleMethods = [...new Set(body.signers.flatMap((s) => (s.methods ?? body.signerRule ?? []).flat()))];
+    const methods = body.methods?.length
+      ? body.methods
+      : template?.allowedMethods?.length
+        ? template.allowedMethods
+        : body.signers.every((s) => s.methods ?? body.signerRule)
+          ? ruleMethods
+          : [];
     if (!methods.length) {
       throw new BadRequestException('Debes autorizar al menos un método de firma');
     }
@@ -379,6 +416,15 @@ export class SignatureRequestsService {
     // si coincide un miembro registrado, se usa su `userId` canónico para que
     // la solicitud caiga en su bandeja (que filtra por username, no por correo).
     const signers = await this.resolveSigners(doc.tenantId, body.signers);
+    // ADR-009 — reglas Y/O por firmante: se validan contra los métodos de la solicitud y contra el orden.
+    const rules = signers.map((s) => {
+      const raw = s.methods ?? body.signerRule;
+      return raw ? validateRule(raw, methods, s.name ?? s.signerId) : null;
+    });
+    assertRulesSatisfiable(
+      enforced.order,
+      signers.map((s, i) => ({ who: s.name ?? s.signerId, rule: rules[i] ?? effectiveRule(null, methods) })),
+    );
     // FREEZE obligatorio: el canónico se congela (con verificación de hash
     // contra storage) antes de abrir la solicitud. Idempotente si ya lo estaba.
     await this.documents.freeze(doc.id, doc.tenantId, body.requestedBy ?? 'system', body.requestedByName);
@@ -403,6 +449,7 @@ export class SignatureRequestsService {
             email: s.email,
             role: s.role ?? 'FIRMANTE',
             sortOrder: index,
+            ...(rules[index] ? { methodRule: rules[index] as unknown as Prisma.InputJsonValue } : {}),
           })),
         },
       },
@@ -483,7 +530,7 @@ export class SignatureRequestsService {
   ) {
     const args = pageArgs(page);
     const rows = await this.findRequests({ signerId, status, documentId, requestedBy, tenantId }, prismaPage(args));
-    return mapPage(finishPage(rows, args), (r) => ({ ...r, allowedMethodsNow: allowedMethodsForRequest(r) }));
+    return mapPage(finishPage(rows, args), (r) => ({ ...withSignerRules(r), allowedMethodsNow: allowedMethodsForRequest(r) }));
   }
 
   /** Igual que `list` pero siempre array (tope 200); lo usa la bandeja (inbox). */
@@ -548,7 +595,7 @@ export class SignatureRequestsService {
   /** Estado de la solicitud + `allowedMethodsNow` (métodos usables hoy según el estado del PDF). */
   async getStatus(id: string, tenantId: string) {
     const found = await this.getOrThrow(id, tenantId);
-    return { ...found, allowedMethodsNow: allowedMethodsForRequest(found) };
+    return { ...withSignerRules(found), allowedMethodsNow: allowedMethodsForRequest(found) };
   }
 
   /** Ejecuta un efecto post-commit sin que su fallo tumbe la respuesta; devuelve si tuvo éxito. */
@@ -576,7 +623,11 @@ export class SignatureRequestsService {
   }
 
   private outcome(
-    request: { status: RequestStatus; signers: { id: string; status: SignerStatus; signedAt: Date | null }[] },
+    request: {
+      status: RequestStatus;
+      methods: SignatureMethod[];
+      signers: { id: string; status: SignerStatus; signedAt: Date | null; methodRule?: unknown; completedMethods?: SignatureMethod[] | null }[];
+    },
     signerRowId: string,
   ): SignOutcome {
     const row = request.signers.find((s) => s.id === signerRowId);
@@ -584,6 +635,10 @@ export class SignatureRequestsService {
       status: row?.status ?? 'PENDIENTE',
       signedAt: row?.signedAt ?? null,
       requestStatus: request.status,
+      pendingSteps:
+        row && row.status !== 'FIRMADO' && row.status !== 'RECHAZADO'
+          ? pendingSteps(effectiveRule(row.methodRule, request.methods), row.completedMethods ?? [])
+          : [],
     };
   }
 
@@ -896,6 +951,16 @@ export class SignatureRequestsService {
           signed: import('../signing/signer-adapter').SignResult;
         }
       | {
+          /** ADR-009 — se cumplió un paso de la regla; al firmante le faltan otros. */
+          kind: 'partial';
+          request: Request;
+          signerRowId: string;
+          signed: import('../signing/signer-adapter').SignResult;
+          strokeObjectKey?: string;
+          onBehalfOf?: string;
+          remaining: SignatureMethod[][];
+        }
+      | {
           kind: 'signed';
           request: Request;
           signerRowId: string;
@@ -954,6 +1019,8 @@ export class SignatureRequestsService {
           allowedMethods: allowedNow,
         });
       }
+      // ADR-009 — el método debe cubrir un paso pendiente de la regla de este firmante (y AUTÓGRAFA antes de DIGITAL).
+      assertSignerCanUse(request, signer, body.method);
 
       // FREEZE obligatorio: sólo se firma sobre un canónico congelado.
       if (!request.document.locked) {
@@ -1126,6 +1193,22 @@ export class SignatureRequestsService {
         });
       }
 
+      // ADR-009 — avance de la regla: si faltan pasos, el firmante vuelve a PENDIENTE con el método anotado.
+      const completed = [...new Set([...(signer.completedMethods ?? []), body.method])];
+      const remaining = pendingSteps(effectiveRule(signer.methodRule, request.methods), completed);
+      if (remaining.length) {
+        await tx.signer.update({
+          where: { id: signer.id },
+          data: { status: 'PENDIENTE', usedMethod: body.method, completedMethods: completed, pendingRef: null, pendingSince: null },
+        });
+        const partial = await tx.signatureRequest.update({
+          where: { id, tenantId },
+          data: { status: 'EN_FIRMA', ...processData },
+          include: INCLUDE_SIGNERS,
+        });
+        return { kind: 'partial', request: partial, signerRowId: signer.id, signed, strokeObjectKey, onBehalfOf, remaining };
+      }
+
       // Firma concluida: EN_PROCESO → FIRMADO (limpia el pendiente si lo había).
       await tx.signer.update({
         where: { id: signer.id },
@@ -1133,6 +1216,7 @@ export class SignatureRequestsService {
           status: 'FIRMADO',
           signedAt: new Date(),
           usedMethod: body.method,
+          completedMethods: completed,
           pendingRef: null,
           pendingSince: null,
         },
@@ -1173,6 +1257,37 @@ export class SignatureRequestsService {
           request.tenantId,
         );
       }
+      return this.outcome(request, result.signerRowId);
+    }
+
+    // ADR-009 — paso intermedio: queda en la cadena de auditoría; el turno, el sello por evento y el flujo esperan
+    // a que el firmante complete su regla.
+    if (result.kind === 'partial') {
+      const step = result.signed;
+      const stepSigner = request.signers.find((s) => s.id === result.signerRowId);
+      await this.collab.audit({
+        signatureRequestId: request.id,
+        documentId: request.documentId,
+        actorId: body.signerId,
+        actorName: stepSigner?.name ?? undefined,
+        action: 'SIGNATURE_STEP_APPLIED',
+        payload: {
+          method: body.method,
+          onBehalfOf: result.onBehalfOf,
+          algorithm: step.algorithm,
+          provider: step.provider,
+          signatureHash: step.signatureHash,
+          certificate: step.certificate,
+          strokeObjectKey: result.strokeObjectKey,
+          remainingSteps: result.remaining,
+        },
+      });
+      this.realtime.notifyDocumentEvent(request.documentId, {
+        type: 'SIGNATURE_APPLIED',
+        actorId: body.signerId,
+        actorName: stepSigner?.name ?? undefined,
+        at: new Date().toISOString(),
+      });
       return this.outcome(request, result.signerRowId);
     }
 
