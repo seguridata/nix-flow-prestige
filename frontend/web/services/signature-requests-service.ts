@@ -13,7 +13,16 @@ export interface CreateSignatureRequestBody {
   order: SigningOrder;
   slaHours?: number;
   // requestedBy / tenant salen del token en el BFF.
-  signers: { signerId: string; name?: string; email?: string; role?: "FIRMANTE" | "REVISOR" }[];
+  signers: {
+    signerId: string;
+    name?: string;
+    email?: string;
+    role?: "FIRMANTE" | "REVISOR";
+    /** ADR-009 — pasos Y; en cada paso basta un método. */
+    methods?: SignatureMethod[][];
+  }[];
+  /** ADR-009 — la misma regla para todos los firmantes sin regla propia. */
+  signerRule?: SignatureMethod[][];
   requirePasskey?: boolean;
   kycPolicy?: KycPolicy;
 }

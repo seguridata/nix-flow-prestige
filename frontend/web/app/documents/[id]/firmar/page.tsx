@@ -23,6 +23,7 @@ import { splitMethods } from "@/libs/allowed-methods";
 import { DocumentViewer } from "@/components/documents/document-viewer";
 import { fetchDocument } from "@/services/documents-service";
 import { runMultilateralSign } from "@/libs/multilateral-flow";
+import { describeRule, remainingAfterSign } from "@/libs/method-rule";
 import {
   beginMultilateral,
   fetchConsentText,
@@ -79,7 +80,8 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
   }, [requestsData, signerId]);
 
   const { methods, unavailable } = useMemo(() => {
-    const split = splitMethods(mine?.request.methods ?? [], mine?.request.allowedMethodsNow);
+    // ADR-009 — lo que este firmante puede usar hoy (su regla + estado del PDF); si el BFF no lo manda, el de la solicitud.
+    const split = splitMethods(mine?.request.methods ?? [], mine?.signer.allowedMethodsNow ?? mine?.request.allowedMethodsNow);
     const configured = new Set((capsData ?? []).filter((c) => c.configured).map((c) => c.method));
     return {
       methods: split.usable.filter((m) => configured.size === 0 || configured.has(m)),
@@ -111,11 +113,18 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
           { method, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined, multilateralPkcs7 },
           method === "AUTOGRAFA" ? stroke ?? undefined : undefined,
         );
-      if (multilateral) {
-        // La llave se queda en el navegador: aquí se firma el hash y solo viaja el PKCS#7.
-        await runMultilateralSign({ material: multilateral, begin: (cert) => beginMultilateral(requestId, cert, assertionId ?? undefined, consent), sign: signWith });
-      } else {
-        await signWith();
+      const result = multilateral
+        ? // La llave se queda en el navegador: aquí se firma el hash y solo viaja el PKCS#7.
+          await runMultilateralSign({ material: multilateral, begin: (cert) => beginMultilateral(requestId, cert, assertionId ?? undefined, consent), sign: signWith })
+        : await signWith();
+      const remaining = remainingAfterSign(result);
+      if (remaining.length) {
+        // ADR-009 — paso cumplido; falta(n) otro(s) de la regla: se queda en la pantalla con el siguiente método.
+        setMethod(null);
+        setStroke(null);
+        toast.success(`Paso registrado. Te falta: ${describeRule(remaining)}.`);
+        await requests.refetch();
+        return;
       }
       setStep("listo");
       toast.success("Firma aplicada.");

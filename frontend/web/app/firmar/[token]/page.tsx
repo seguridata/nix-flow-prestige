@@ -23,6 +23,8 @@ import {
 } from "@/components/signature/signing-parts";
 import { splitMethods } from "@/libs/allowed-methods";
 import { runMultilateralSign } from "@/libs/multilateral-flow";
+import { describeRule, remainingAfterSign } from "@/libs/method-rule";
+import type { SignatureMethod } from "@/libs/types";
 import {
   acceptPublicConsent,
   beginPasskey,
@@ -115,7 +117,16 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       }
       return signWith();
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
+      const remaining = remainingAfterSign(result);
+      if (remaining.length) {
+        // ADR-009 — paso cumplido; quedan otros de la regla: se recarga el enlace con lo que falta.
+        setMethod(null);
+        setStroke(null);
+        toast.success(`Paso registrado. Te falta: ${describeRule(remaining as SignatureMethod[][])}.`);
+        void link.refetch();
+        return;
+      }
       setDone(true);
       toast.success("Firma aplicada.");
     },

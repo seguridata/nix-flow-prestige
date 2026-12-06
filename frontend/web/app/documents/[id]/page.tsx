@@ -25,6 +25,7 @@ import { signerBlockedBy } from "@/libs/signing-turn";
 import { useDocumentRealtime } from "@/hooks/use-document-realtime";
 import { fetchDocument, documentContentUrl } from "@/services/documents-service";
 import { runMultilateralSign } from "@/libs/multilateral-flow";
+import { describeRule, remainingAfterSign } from "@/libs/method-rule";
 import {
   beginMultilateral,
   cancelRequest,
@@ -138,8 +139,13 @@ export default function DocumentDetailPage({
       }
       return signWith();
     },
-    onSuccess: () => {
-      toast.success("Documento firmado. El trazo queda dentro del recuadro verde.");
+    onSuccess: (result) => {
+      const remaining = remainingAfterSign(result);
+      toast.success(
+        remaining.length
+          ? `Paso registrado. Te falta: ${describeRule(remaining)}.`
+          : "Documento firmado. El trazo queda dentro del recuadro verde.",
+      );
       setMethodDialogOpen(false);
       queryClient.invalidateQueries({ queryKey: ["signature-requests", "document", documentId] });
       queryClient.invalidateQueries({ queryKey: ["document-content", documentId] });
@@ -394,6 +400,7 @@ export default function DocumentDetailPage({
           open={methodDialogOpen}
           onOpenChange={setMethodDialogOpen}
           allowedMethods={request.methods}
+          allowedMethodsNow={me?.allowedMethodsNow ?? request.allowedMethodsNow}
           consentText={consentQuery.data}
           requirePasskey={request.requirePasskey}
           onVerifyPasskey={() => verifyInternalPasskey(request.id)}

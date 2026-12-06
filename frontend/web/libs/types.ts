@@ -49,6 +49,11 @@ export interface Signer {
   usedMethod?: SignatureMethod;
   delegatedTo?: string | null;
   delegatedToName?: string | null;
+  /** ADR-009 — regla Y/O (null = cualquiera de la solicitud), avance y lo que puede usar hoy. */
+  methodRule?: SignatureMethod[][] | null;
+  completedMethods?: SignatureMethod[];
+  pendingSteps?: SignatureMethod[][];
+  allowedMethodsNow?: SignatureMethod[];
 }
 
 export interface SignatureRequest {

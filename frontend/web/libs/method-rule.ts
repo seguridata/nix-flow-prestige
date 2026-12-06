@@ -1,0 +1,65 @@
+import type { SignatureMethod } from "@/libs/types";
+
+/**
+ * Regla Y/O de un firmante (ADR-009): pasos que debe cumplir TODOS; en cada paso basta uno de sus métodos.
+ * `[["DIGITAL"],["ACCEPT","AUTOGRAFA"]]` = Digital y (Acepto o Autógrafa). `null` = cualquiera de los autorizados.
+ */
+export type MethodRule = SignatureMethod[][];
+
+export const METHOD_LABELS: Record<SignatureMethod, string> = {
+  DIGITAL: "Digital",
+  AUTOGRAFA: "Autógrafa",
+  BIOMETRICA: "Biométrica",
+  ACCEPT: "Acepto",
+  PASSKEY: "Passkey",
+  MULTILATERAL: "Multilateral",
+};
+
+/** Texto legible: «Digital y (Acepto o Autógrafa)». */
+export function describeRule(rule: MethodRule | null | undefined): string {
+  if (!rule?.length) return "Cualquiera de los métodos autorizados";
+  return rule
+    .map((step) => {
+      const names = step.map((m) => METHOD_LABELS[m] ?? m);
+      const text = names.join(" o ");
+      return step.length > 1 && rule.length > 1 ? `(${text})` : text;
+    })
+    .join(" y ");
+}
+
+/** Quita pasos vacíos y métodos que ya no están autorizados. Devuelve null si no queda nada. */
+export function cleanRule(rule: MethodRule | null | undefined, authorized: readonly SignatureMethod[]): MethodRule | null {
+  if (!rule) return null;
+  const clean = rule.map((step) => step.filter((m) => authorized.includes(m))).filter((step) => step.length > 0);
+  return clean.length ? clean : null;
+}
+
+/**
+ * Error de una regla antes de mandarla (el BFF valida lo mismo). Fase 1: Multilateral solo sola; un método no se
+ * repite entre pasos; la biometría no va en reglas de varios pasos.
+ */
+export function ruleProblem(rule: MethodRule | null): string | null {
+  if (!rule) return null;
+  const all = rule.flat();
+  if (new Set(all).size !== all.length) return "Un método no puede estar en dos pasos.";
+  if (all.includes("MULTILATERAL") && all.length > 1) return "La firma multilateral no se combina con otros métodos.";
+  if (rule.length > 1 && all.includes("BIOMETRICA")) return "La biométrica no puede ser parte de una regla de varios pasos.";
+  return null;
+}
+
+/** En orden secuencial: ¿alguien debe firmar con autógrafa después de alguien que debe firmar digital? */
+export function sequentialConflict(rules: (MethodRule | null)[]): number | null {
+  let digitalBefore = false;
+  for (const [index, rule] of rules.entries()) {
+    if (!rule) continue;
+    if (digitalBefore && rule.some((step) => step.every((m) => m === "AUTOGRAFA"))) return index;
+    if (rule.some((step) => step.length === 1 && step[0] === "DIGITAL")) digitalBefore = true;
+  }
+  return null;
+}
+
+/** Pasos que faltan según la respuesta de firmar (el BFF manda `pendingSteps`; vacío o ausente = terminó). */
+export function remainingAfterSign(result: unknown): MethodRule {
+  const steps = (result as { pendingSteps?: unknown } | null)?.pendingSteps;
+  return Array.isArray(steps) ? (steps as MethodRule) : [];
+}

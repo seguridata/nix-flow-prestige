@@ -12,8 +12,10 @@ export interface PublicLinkContext {
   documentId: string | null;
   documentTitle: string | null;
   methods: string[];
-  /** Métodos usables hoy según el estado del PDF; puede no venir. */
+  /** Métodos usables hoy según la regla del firmante y el estado del PDF; puede no venir. */
   allowedMethodsNow?: string[];
+  /** ADR-009 — pasos de la regla que aún le faltan (cada paso: basta uno de sus métodos). */
+  pendingSteps?: string[][];
   order: string | null;
   status: string | null;
   myStatus: string | null;
