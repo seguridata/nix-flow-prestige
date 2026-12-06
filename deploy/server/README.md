@@ -19,7 +19,7 @@ Estimación de memoria de este compose: ~1.6 GB (BFF 0.5, Keycloak 0.6, worker 0
 |---|---|
 | `docker-compose.yml` | Los seis servicios, contenedores `prestige-*`. El BFF y Keycloak se unen a la red externa `proxy_net` (cambiable con `PROXY_NETWORK`). |
 | `.env.server.example` | Plantilla de variables con leyenda (qué se genera, qué aporta el usuario, qué es opcional). El archivo real (`prestige.env`) vive solo en el servidor y está en `.gitignore`. |
-| `Caddyfile.prestige` | Bloques a agregar al Caddy compartido (dominios por confirmar): `api-prestige` → BFF y `prestige-auth` → Keycloak. La consola de administración de Keycloak no se publica. |
+| `Caddyfile.prestige` | Bloques a agregar al Caddy compartido: `prestige-api.seguridata.com` → BFF y `prestige-auth.seguridata.com` → Keycloak. La consola de administración de Keycloak no se publica. |
 | `create-multiple-dbs.sh` | Se copia de `backend/infra/`; crea las bases `keycloak`, `temporal` y `temporal_visibility`. |
 
 ## Pasos (en este orden)
@@ -28,8 +28,8 @@ Estimación de memoria de este compose: ~1.6 GB (BFF 0.5, Keycloak 0.6, worker 0
 1. **Imágenes** (se construyen fuera del servidor, porque compilar Next y Nest en 3.8 GB es el pico más peligroso) y se suben sin registro:
    ```bash
    docker build -f backend/bff/Dockerfile -t prestige-bff:prod .
-   docker build -f deploy/keycloak/Dockerfile -t prestige-keycloak:26.0 .
-   docker save prestige-bff:prod prestige-keycloak:26.0 | gzip | ssh servidor 'gunzip | docker load'
+   docker build -f deploy/keycloak/Dockerfile -t prestige-keycloak:26.8 .
+   docker save prestige-bff:prod prestige-keycloak:26.8 | gzip | ssh servidor 'gunzip | docker load'
    ```
 2. **`prestige.env` en el servidor**, a partir de `.env.server.example`, con `chmod 600`. Los secretos se generan allí y no pasan por el repo: `POSTGRES_PASSWORD` con `openssl rand -hex 24`, `KC_BOOTSTRAP_ADMIN_PASSWORD` con `openssl rand -base64 24`, y `STORAGE_MASTER_KEY`, `WORKER_SHARED_SECRET` y `PKI_PASSPHRASE` con `openssl rand -base64 32`. Verifica que `DATABASE_URL` apunte a la base correcta de Supabase (paso 5 aplica migraciones sobre ella).
 3. **Realm de Keycloak**: genéralo con el dominio final de la web y cópialo junto al compose:
@@ -51,7 +51,9 @@ Estimación de memoria de este compose: ~1.6 GB (BFF 0.5, Keycloak 0.6, worker 0
 6. **Caddy**: agregar los bloques de `Caddyfile.prestige` al Caddyfile del Caddy compartido y recargar (`caddy reload`). Los dominios deben apuntar al servidor.
 7. **Alta de usuarios desde onboarding**: el BFF crea la cuenta de quien se da de alta (usuario = inicial del nombre + primer apellido; si ya existe, inicial del segundo nombre + primer apellido, o inicial del nombre + segundo apellido). Necesita una cuenta de servicio con permisos mínimos de usuarios; se crea una vez con `ONBOARDING_DEFAULT_PASSWORD='<temporal>' ./provision-onboarding-admin.sh`, que escribe `KEYCLOAK_ADMIN_CLIENT_ID` y `KEYCLOAK_ADMIN_CLIENT_SECRET` en `prestige.env`; luego `docker compose --env-file prestige.env up -d bff worker`. La contraseña inicial es temporal (Keycloak obliga a cambiarla en el primer ingreso) y vive solo en `prestige.env`. Sin esas variables el alta solo reserva el usuario.
 8. **Usuarios de Keycloak** (consola no publicada): crearlos con `docker exec prestige-keycloak /opt/keycloak/bin/kcadm.sh`, con el atributo `tenant`, sus roles y una contraseña temporal que obligue a cambiarla.
-9. **Web**: variables en Vercel (`KEYCLOAK_ISSUER`, `OIDC_*`, `BFF_URL`, `NEXT_PUBLIC_API_URL`, `SESSION_SECRET`, `REDIS_URL`) y despliegue desde `main`. Quitar la protección de Vercel del proyecto: el portal de firma externa tiene que ser público.
+9. **RLS** (opcional, ver `backend/bff/prisma/rls/README.md`): crea el rol `prestige_app` con `backend/bff/prisma/rls/app-role.sql`, pon en `prestige.env` `DATABASE_URL` con ese rol (en el pooler, usuario `prestige_app.<ref>`), `MIGRATE_DATABASE_URL` con el rol dueño y `RLS_ENABLED=true`, y recrea `bff` y `worker`. Con `NODE_ENV=production` el BFF no arranca si el rol de la app es dueño o tiene `BYPASSRLS`. **Rollback**: `DATABASE_URL` igual a `MIGRATE_DATABASE_URL`, `RLS_ENABLED=false` y recrear `bff` y `worker`.
+10. **Firma MULTILATERAL** (opcional): quien despliega escribe `MULTILATERAL_BASE_URL`, `MULTILATERAL_USER` y `MULTILATERAL_PASSWORD` en `prestige.env` y recrea `bff`. Sin ellas el método responde 503 `MULTILATERAL_NOT_CONFIGURED`.
+11. **Web**: variables en Vercel (`KEYCLOAK_ISSUER`, `OIDC_*`, `BFF_URL`, `NEXT_PUBLIC_API_URL`, `SESSION_SECRET`, `REDIS_URL`) y despliegue desde `main`. Quitar la protección de Vercel del proyecto: el portal de firma externa tiene que ser público.
 
 ### Proxy compartido (copia de referencia)
 
@@ -65,8 +67,8 @@ Estimación de memoria de este compose: ~1.6 GB (BFF 0.5, Keycloak 0.6, worker 0
 
 ## Verificación
 
-- `https://api-prestige.<dominio>/operations/health/ready` responde 200.
-- `https://prestige-auth.<dominio>/realms/prestige/.well-known/openid-configuration` responde 200 y `/admin/` responde 404 (en `Caddyfile.prestige`; en el servidor real se permite `/admin` y `/realms/master` solo desde la IP del dueño con `not remote_ip`).
+- `https://prestige-api.seguridata.com/operations/health/ready` responde 200.
+- `https://prestige-auth.seguridata.com/realms/prestige/.well-known/openid-configuration` responde 200 y `/admin/` responde 404 (en `Caddyfile.prestige`; en el servidor real se permite `/admin` y `/realms/master` solo desde la IP del dueño con `not remote_ip`).
 - Inicio de sesión desde la web y una consulta autenticada al BFF.
 
 ## Límites conocidos

@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, assertTenantKey } from '../storage/storage.service';
 import type { EncMeta } from '../storage/object-crypto';
 import { DocumentsService } from '../documents/documents.service';
+import { assertMultilateralExclusive } from '../signature-requests/allowed-methods';
 import { SignatureRequestsService } from '../signature-requests/signature-requests.service';
 import { SignatureFieldsService } from '../signature-fields/signature-fields.service';
 import { FoldersService } from '../folders/folders.service';
@@ -325,6 +326,7 @@ export class DocumentTemplatesService {
 
   async setPublished(id: string, published: boolean, actor: TemplateActor) {
     const current = await this.visible(id, actor);
+    if (published) assertMultilateralExclusive(current.methods as SignatureMethod[]);
     if (published && current.methods.length) {
       // Publicar un formato con métodos que la política no permite lo dejaría fallando al llenarlo: se avisa aquí.
       const policy = await this.signaturePolicy.resolve(actor.tenantId);
@@ -502,6 +504,8 @@ export class DocumentTemplatesService {
    * «simples» que la política permita (ver `defaultSignatureMethods`); con métodos no permitidos → 400 accionable.
    */
   private async withMethods(meta: TemplateMeta, tenantId: string, validate: boolean): Promise<TemplateMeta> {
+    // MULTILATERAL es todo o nada: se exige también al guardar borradores (la política no se consulta).
+    assertMultilateralExclusive(meta.methods as SignatureMethod[]);
     if (!validate) return meta;
     const policy = await this.signaturePolicy.resolve(tenantId);
     if (!meta.methods.length) return { ...meta, methods: defaultSignatureMethods(policy) };

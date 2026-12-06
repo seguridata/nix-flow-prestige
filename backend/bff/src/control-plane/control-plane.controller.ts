@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { RlsSystemForPlatformAdmin } from '../prisma/rls-tenant.interceptor';
 import { ApiTags } from '@nestjs/swagger';
 import {
   Allow,
@@ -61,6 +62,7 @@ class CatalogDto {
  */
 @ApiTags('control-plane')
 @Roles('admin')
+@RlsSystemForPlatformAdmin('Plano de control: operador de plataforma sobre otros tenants')
 @Controller('admin')
 export class ControlPlaneController {
   constructor(

@@ -2,6 +2,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBase64,
   IsBoolean,
   IsEmail,
   IsIn,
@@ -20,7 +21,7 @@ import { Transform, Type } from 'class-transformer';
 import { PageQueryDto } from '../common/pagination';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 
-const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY'] as const;
+const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY', 'MULTILATERAL'] as const;
 const ORDERS = ['SECUENCIAL', 'PARALELO'] as const;
 const ROLES = ['FIRMANTE', 'REVISOR'] as const;
 const KYC_POLICIES = ['NONE', 'ONCE', 'EVERY_SIGN'] as const;
@@ -82,6 +83,43 @@ export class SignActionDto {
 
   @IsOptional() @Transform(toBool) @IsBoolean()
   consentAccepted?: boolean;
+
+  /**
+   * MULTILATERAL — el PKCS#7 que firmó el NAVEGADOR sobre el hash que dio `.../multilateral/begin`, en base64.
+   * La llave y la contraseña nunca llegan al BFF. Puede faltar si la firma ya está registrada (reintento).
+   */
+  @IsOptional() @IsString() @MaxLength(22_000) @IsBase64()
+  multilateralPkcs7?: string;
+}
+
+/** Cuerpo de `POST .../multilateral/begin`: solo el certificado PÚBLICO del firmante (PEM en base64). */
+export class MultilateralBeginDto {
+  @IsString() @MaxLength(22_000) @IsBase64()
+  certificate!: string;
+
+  /** Obligatorio si la solicitud exige passkey: se comprueba sin gastarla (se gasta al firmar). */
+  @IsOptional() @IsString() @MaxLength(200)
+  passkeyAssertionId?: string;
+
+  /** Acepta el consentimiento versionado; sin él debe existir una aceptación previa (no se pide el hash sin consentimiento). */
+  @IsOptional() @Transform(toBool) @IsBoolean()
+  consentAccepted?: boolean;
+}
+
+/** PKCS#7 de MULTILATERAL tal como lo espera el servicio; `undefined` si no viene. */
+export function multilateralFrom(body: Pick<SignActionDto, 'multilateralPkcs7'>): { pkcs7: string } | undefined {
+  return body.multilateralPkcs7 ? { pkcs7: body.multilateralPkcs7 } : undefined;
+}
+
+/** Carga de firma para el servicio: campos explícitos, nunca el cuerpo completo. */
+export function toSignPayload(body: SignActionDto) {
+  return {
+    method: body.method,
+    biometricSessionId: body.biometricSessionId,
+    passkeyAssertionId: body.passkeyAssertionId,
+    consentAccepted: body.consentAccepted,
+    multilateral: multilateralFrom(body),
+  };
 }
 
 export class PasskeyFinishDto {

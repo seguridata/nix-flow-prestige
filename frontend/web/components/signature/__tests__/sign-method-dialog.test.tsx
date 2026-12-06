@@ -91,3 +91,100 @@ describe("SignMethodDialog", () => {
     expect(screen.queryByText(/ya tiene firma digital/)).not.toBeInTheDocument();
   });
 });
+
+describe("SignMethodDialog — MULTILATERAL", () => {
+  const CERT = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n";
+  const KEY = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nS0VZ\n-----END ENCRYPTED PRIVATE KEY-----\n";
+  const PLAIN_KEY = "-----BEGIN PRIVATE KEY-----\nS0VZ\n-----END PRIVATE KEY-----\n";
+
+  function renderMultilateral(onConfirm = vi.fn()) {
+    const props = {
+      onOpenChange: vi.fn(),
+      allowedMethods: ["MULTILATERAL"] as SignatureMethod[],
+      consentText: { version: "1.1", text: "Acepto firmar." },
+      biometricReady: true,
+      onConfirm,
+    };
+    const view = render(<SignMethodDialog open {...props} />);
+    return { ...view, props, onConfirm, reopen: (open: boolean) => view.rerender(<SignMethodDialog open={open} {...props} />) };
+  }
+
+  const load = (label: RegExp, text: string, name: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { files: [new File([text], name)] } });
+
+  it("al elegir Multilateral muestra certificado, llave y contraseña", () => {
+    renderMultilateral();
+    expect(screen.getByLabelText(/Certificado/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Llave privada/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Contraseña/)).toBeInTheDocument();
+  });
+
+  it("Confirmar sigue deshabilitado hasta tener certificado, llave, contraseña y consentimiento", async () => {
+    renderMultilateral();
+    const confirm = screen.getByRole("button", { name: "Confirmar y firmar" });
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(confirm).toBeDisabled();
+
+    load(/Certificado/, CERT, "c.pem");
+    await screen.findByText("c.pem");
+    expect(confirm).toBeDisabled();
+
+    load(/Llave privada/, KEY, "k.pem");
+    await screen.findByText("k.pem");
+    expect(confirm).toBeDisabled(); // llave cifrada sin contraseña
+
+    fireEvent.change(screen.getByLabelText(/Contraseña/), { target: { value: "clave" } });
+    expect(confirm).toBeEnabled();
+  });
+
+  it("una llave sin cifrar no exige contraseña", async () => {
+    renderMultilateral();
+    fireEvent.click(screen.getByRole("checkbox"));
+    load(/Certificado/, CERT, "c.pem");
+    await screen.findByText("c.pem");
+    load(/Llave privada/, PLAIN_KEY, "k.pem");
+    await screen.findByText("k.pem");
+    expect(screen.getByRole("button", { name: "Confirmar y firmar" })).toBeEnabled();
+  });
+
+  it("entrega el material al confirmar y lo limpia del diálogo", async () => {
+    const { onConfirm } = renderMultilateral();
+    fireEvent.click(screen.getByRole("checkbox"));
+    load(/Certificado/, CERT, "c.pem");
+    await screen.findByText("c.pem");
+    load(/Llave privada/, KEY, "k.pem");
+    await screen.findByText("k.pem");
+    fireEvent.change(screen.getByLabelText(/Contraseña/), { target: { value: "clave" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar y firmar" }));
+
+    expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "MULTILATERAL",
+        consentAccepted: true,
+        multilateral: { certificatePem: CERT, privateKeyPem: KEY, password: "clave" },
+      }),
+    );
+    expect(screen.getByLabelText(/Contraseña/)).toHaveValue("");
+    expect(screen.queryByText("c.pem")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirmar y firmar" })).toBeDisabled();
+  });
+
+  it("limpia el material al cerrar y volver a abrir el diálogo", async () => {
+    const { reopen } = renderMultilateral();
+    load(/Certificado/, CERT, "c.pem");
+    await screen.findByText("c.pem");
+    fireEvent.change(screen.getByLabelText(/Contraseña/), { target: { value: "clave" } });
+
+    reopen(false);
+    reopen(true);
+
+    expect(screen.getByLabelText(/Contraseña/)).toHaveValue("");
+    expect(screen.queryByText("c.pem")).not.toBeInTheDocument();
+  });
+
+  it("los demás métodos no muestran los campos ni mandan material", () => {
+    renderDialog({ allowedMethods: ["DIGITAL"] });
+    expect(screen.queryByLabelText(/Llave privada/)).not.toBeInTheDocument();
+  });
+});

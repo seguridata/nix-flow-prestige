@@ -66,6 +66,14 @@ describe('SignatureRequestsService.resolveSigners', () => {
     expect(s.name).toBe('María González'); // completa el nombre que faltaba
   });
 
+  it('rechaza a la misma persona dos veces aunque llegue por usuario y por correo (antes: P2002)', async () => {
+    const resolve = makeService(MEMBERS);
+    await expect(
+      resolve('seguridata', [{ signerId: 'maria' }, { signerId: 'x', email: 'MARIA@seguridata.mx' }]),
+    ).rejects.toMatchObject({ status: 400, response: expect.objectContaining({ error: 'DUPLICATE_SIGNER' }) });
+    await expect(resolve('seguridata', [{ signerId: 'ext@x.com' }, { signerId: 'EXT@x.com' }])).rejects.toMatchObject({ status: 400 });
+  });
+
   it('deja intacto al firmante externo que no está en el directorio', async () => {
     const resolve = makeService(MEMBERS);
     const input: Signer = { signerId: 'ext@example.com', name: 'Externa', email: 'ext@example.com' };

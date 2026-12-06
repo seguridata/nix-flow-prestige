@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantIdResolver } from '../prisma/tenant-id-resolver';
 
-export type SignatureMethodName = 'DIGITAL' | 'AUTOGRAFA' | 'BIOMETRICA' | 'ACCEPT' | 'PASSKEY';
+export type SignatureMethodName = 'DIGITAL' | 'AUTOGRAFA' | 'BIOMETRICA' | 'ACCEPT' | 'PASSKEY' | 'MULTILATERAL';
 
 export interface SignaturePolicy {
   /** Versión de la política (del `Policy` del tenant, o 0 = por defecto). */
@@ -25,7 +25,7 @@ export interface SignaturePolicy {
 export const DEFAULT_SIGNATURE_POLICY: SignaturePolicy = {
   version: 0,
   source: 'default',
-  allowedMethods: ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY'],
+  allowedMethods: ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY', 'MULTILATERAL'],
   defaultSlaHours: 72,
   defaultOrder: 'SECUENCIAL',
   requireTimestamp: true,

@@ -262,3 +262,19 @@ describe('instantiate', () => {
     expect(w.storage.getObject).not.toHaveBeenCalled();
   });
 });
+
+describe('MULTILATERAL todo o nada en formatos', () => {
+  it('createForm con MULTILATERAL mezclado lanza 400 aunque la política lo permita todo', async () => {
+    const w = setup([...ALL, 'MULTILATERAL']);
+    const err = await w.svc.createForm(body({ methods: ['MULTILATERAL', 'ACCEPT'] }), admin).catch((e) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect(err.getResponse()).toMatchObject({ error: 'MULTILATERAL_EXCLUSIVE' });
+    nothingCreated(w);
+  });
+
+  it('createForm con solo MULTILATERAL se guarda', async () => {
+    const w = setup([...ALL, 'MULTILATERAL']);
+    const out: any = await w.svc.createForm(body({ methods: ['MULTILATERAL'] }), admin);
+    expect(out.methods).toEqual(['MULTILATERAL']);
+  });
+});

@@ -2,6 +2,7 @@ import { apiClient, newIdempotencyKey } from "./api-client";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { buildSignPayload } from "./payloads";
 import type { EnvelopeTemplate, KycPolicy } from "@/libs/envelope-template";
+import type { BeginResult } from "@/libs/multilateral-flow";
 import type { SignatureRequest, SignatureMethod, SigningOrder } from "@/libs/types";
 
 export interface CreateSignatureRequestBody {
@@ -51,6 +52,8 @@ export function signRequest(
     consentAccepted?: boolean;
     biometricSessionId?: string;
     passkeyAssertionId?: string;
+    /** MULTILATERAL: el PKCS#7 que firmó el navegador (base64). Nunca viaja junto a un trazo. */
+    multilateralPkcs7?: string;
   },
   autograph?: Blob,
 ) {
@@ -67,6 +70,24 @@ export function signRequest(
     return apiClient.post<SignatureRequest>(path, form, opts);
   }
   return apiClient.post<SignatureRequest>(path, body, opts);
+}
+
+/**
+ * Firma multilateral, paso 1: manda SOLO el certificado público (PEM en base64) y recibe el hash que el navegador
+ * debe firmar, o `registered` si el servicio ya tiene la firma de este firmante. La llave nunca viaja.
+ */
+export function beginMultilateral(
+  requestId: string,
+  certificateB64: string,
+  passkeyAssertionId?: string,
+  consentAccepted?: boolean,
+) {
+  // El BFF exige el consentimiento antes de pedir el hash: se manda el que ya marcó el firmante.
+  return apiClient.post<BeginResult>(`/signature-requests/${encodeURIComponent(requestId)}/multilateral/begin`, {
+    certificate: certificateB64,
+    ...(passkeyAssertionId ? { passkeyAssertionId } : {}),
+    ...(consentAccepted ? { consentAccepted: true } : {}),
+  });
 }
 
 export function fetchConsentText() {

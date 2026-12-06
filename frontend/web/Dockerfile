@@ -22,8 +22,12 @@ COPY frontend/web/ ./
 RUN bunx next build
 
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends tini ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+# `upgrade` trae los parches de seguridad de Debian posteriores a la imagen base; npm/npx/corepack se quitan porque el
+# runtime solo ejecuta `node` (y sus dependencias empaquetadas arrastraban CVE sin usarse nunca).
+RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends tini ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 ENV NODE_ENV=production PORT=3001 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 # Con outputFileTracingRoot en la raíz del monorepo, standalone conserva la ruta frontend/web.
