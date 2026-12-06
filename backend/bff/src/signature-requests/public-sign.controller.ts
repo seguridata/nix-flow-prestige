@@ -196,12 +196,16 @@ export class PublicSignController {
         file?.buffer,
       ),
     );
-    await this.links.consume(token);
+    // ADR-009 — un paso intermedio de la regla (el método usado ya no figura en lo que falta) deja el enlace vivo
+    // para el siguiente paso. Una firma asíncrona en curso (el método sigue pendiente) lo consume como antes.
+    const partialStep = result.pendingSteps.length > 0 && !result.pendingSteps.some((step) => step.includes(body.method));
+    if (!partialStep) await this.links.consume(token);
     // Sólo el estado del propio firmante: nunca el PDF firmado ni datos de otros.
     return {
       status: result.status,
       signedAt: result.signedAt,
       requestStatus: result.requestStatus,
+      pendingSteps: result.pendingSteps,
     };
   }
 

@@ -89,7 +89,7 @@ describe('controladores — reenvían solo el PKCS#7 y piden el hash', () => {
       recordFailure: vi.fn(async () => undefined),
     };
     const signatureRequests = {
-      signFromPublicLink: vi.fn(async () => ({ status: 'FIRMADO', signedAt: null, requestStatus: 'EN_FIRMA' })),
+      signFromPublicLink: vi.fn(async () => ({ status: 'FIRMADO', signedAt: null, requestStatus: 'EN_FIRMA', pendingSteps: [] })),
       beginMultilateralFromPublicLink: vi.fn(beginImpl),
     };
     return { links, signatureRequests, ctrl: new PublicSignController(links as never, signatureRequests as never, {} as never, {} as never) };
