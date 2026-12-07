@@ -55,7 +55,7 @@ x-bff-env: &bff-env
   SMTP_PASS: ${SMTP_PASS:-}
   SMTP_SECURE: ${SMTP_SECURE:-false}
   # Verificaciones y métodos de firma (backend/bff/src/ceremony). Todo es opcional: lo que falte deja ese
-  # método no disponible con un error claro (503 o 409), nunca simulado. Detalle en docs/metodos-de-firma.md.
+  # método no disponible con un error claro (503 o 409), nunca simulado. Detalle en MasterPlan/METODOS-DE-FIRMA.md.
   TOTP_ISSUER: ${TOTP_ISSUER:-Prestige}
   ONE_TIME_CERT_MINUTES: ${ONE_TIME_CERT_MINUTES:-10}
   ONE_TIME_CERT_CA_DIR: ${ONE_TIME_CERT_CA_DIR:-}

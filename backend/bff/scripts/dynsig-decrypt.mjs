@@ -3,7 +3,7 @@
  * Descifra una firma manuscrita dinámica (sobre `prestige-dynsig/v1`) con la llave PRIVADA de custodia.
  *
  * Se corre FUERA DE LÍNEA, en el equipo donde SeguriData guarda la llave privada (nunca en el servidor de
- * Prestige). Ver docs/firma-dinamica.md.
+ * Prestige). Ver MasterPlan/FIRMA-DINAMICA.md.
  *
  *   1) Sacar el adjunto del PDF firmado:   pdfdetach -list documento.pdf
  *                                          pdfdetach -save 1 -o firma.dynsig.json documento.pdf

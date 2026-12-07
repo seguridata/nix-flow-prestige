@@ -5,7 +5,7 @@ import { BadRequestException } from '@nestjs/common';
 /**
  * Firma manuscrita dinámica: además del PNG, el navegador manda el trazo con su dinámica (posición, tiempo y
  * presión de cada punto, por trazo). Formato propio y documentado `prestige-dynsig/v1` (canales X, Y, T, P; ver
- * `docs/firma-dinamica.md`). NO es el binario ISO/IEC 19794-7: esa norma es de pago y sin su texto no se codifica.
+ * `MasterPlan/FIRMA-DINAMICA.md`). NO es el binario ISO/IEC 19794-7: esa norma es de pago y sin su texto no se codifica.
  *
  * Los datos biométricos se CIFRAN para una llave de custodia (RSA-OAEP-256 envolviendo AES-256-GCM) cuya llave
  * privada guarda SeguriData fuera de línea para un peritaje; Prestige solo tiene la pública. El sobre cifrado se
