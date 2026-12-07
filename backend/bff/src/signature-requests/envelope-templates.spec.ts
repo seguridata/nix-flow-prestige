@@ -66,17 +66,21 @@ function makeService(templates: Record<string, Record<string, unknown>>) {
     undefined as never,
     documents as never,
     { toId: async (t: string) => t } as never,
+    { consume: vi.fn(), assertUsable: vi.fn() } as never,
+    { assertCaptured: vi.fn() } as never,
+    { record: vi.fn() } as never,
   );
   return { svc, created, documents };
 }
 
 describe('SignatureRequestsService.create — plantillas', () => {
-  it('usa allowedMethods/order/kycPolicy/requirePasskey de la plantilla cuando el cuerpo no los trae', async () => {
+  it('usa allowedMethods/order/otpChannel/requireIdScan/requirePasskey de la plantilla cuando el cuerpo no los trae', async () => {
     const { svc, created } = makeService({
       't1': {
         tenantId: 'seguridata',
         order: 'PARALELO',
-        kycPolicy: 'ONCE',
+        otpChannel: 'EMAIL',
+        requireIdScan: true,
         allowedMethods: ['ACCEPT', 'PASSKEY'],
         requirePasskey: true,
         slaHours: 48,
@@ -91,7 +95,8 @@ describe('SignatureRequestsService.create — plantillas', () => {
     expect(created[0]).toMatchObject({
       methods: ['ACCEPT', 'PASSKEY'],
       order: 'PARALELO',
-      kycPolicy: 'ONCE',
+      otpChannel: 'EMAIL',
+      requireIdScan: true,
       requirePasskey: true,
       slaHours: 48,
     });
@@ -102,7 +107,8 @@ describe('SignatureRequestsService.create — plantillas', () => {
       't1': {
         tenantId: 'seguridata',
         order: 'PARALELO',
-        kycPolicy: 'ONCE',
+        otpChannel: 'EMAIL',
+        requireIdScan: true,
         allowedMethods: ['ACCEPT'],
         requirePasskey: true,
         slaHours: 48,

@@ -86,7 +86,7 @@ const rows = [
 
 async function setup(opts: { tables?: any[]; rows?: any[]; templateFlow?: Flow } = {}) {
   const pdf = Buffer.from(await (async () => { const d = await PDFDocument.create(); d.addPage([612, 792]); return d.save(); })());
-  const tpl = { id: 't1', tenantId: 'acme', name: 'Adq', published: true, objectKey: 'templates/acme/x.pdf', enc: {}, pageCount: 1, fields: [], signatureBoxes: [], flow: opts.templateFlow ?? flow, methods: ['ACCEPT'], kycPolicy: 'NONE', requirePasskey: false, flowKey: null, flowVersion: null, description: null, category: null };
+  const tpl = { id: 't1', tenantId: 'acme', name: 'Adq', published: true, objectKey: 'templates/acme/x.pdf', enc: {}, pageCount: 1, fields: [], signatureBoxes: [], flow: opts.templateFlow ?? flow, methods: ['ACCEPT'], otpChannel: 'NONE', requireIdScan: false, requirePasskey: false, flowKey: null, flowVersion: null, description: null, category: null };
   const db = makeLookupDb({ tables: opts.tables ?? [tableA, tableB], rows: opts.rows ?? rows });
   const prisma = {
     ...db,
