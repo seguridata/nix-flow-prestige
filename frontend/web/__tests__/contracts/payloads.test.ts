@@ -6,6 +6,7 @@ import {
   buildOnboardingActionPayload,
   buildOnboardingCreatePayload,
   buildOnboardingEnablePayload,
+  buildOnboardingUpdatePayload,
   buildPublicRejectPayload,
   buildSignPayload,
 } from "@/services/payloads";
@@ -20,6 +21,8 @@ const COMMENT_KEYS = ["body"];
 const DELEGATE_KEYS = ["toSignerId", "toName"];
 // backend/bff/src/onboarding/dto.ts (CreateOnboardingDto)
 const ONBOARDING_CREATE_KEYS = ["kind", "fullName", "givenNames", "lastName", "secondLastName", "email", "curp", "rfc", "biometricConsent"];
+// backend/bff/src/onboarding/dto.ts (UpdateOnboardingDto)
+const ONBOARDING_UPDATE_KEYS = ["kind", "fullName", "email", "curp", "rfc"];
 // backend/bff/src/onboarding/dto.ts (OnboardingActionDto) — verify-ine y reject
 const ONBOARDING_ACTION_KEYS = ["notes", "approve"];
 // backend/bff/src/onboarding/dto.ts (EnableOnboardingDto)
@@ -76,6 +79,14 @@ describe("contratos de payload hacia el BFF", () => {
     expect(onlyAllowed(p, ONBOARDING_CREATE_KEYS)).toEqual([]);
     expect(p).toMatchObject({ givenNames: "Maya Pamela", lastName: "Perez" });
     expect(p).not.toHaveProperty("secondLastName");
+  });
+
+  it("onboarding editar: solo lo que cambió, normalizado; CURP vacía viaja como \"\" para borrarla", () => {
+    const before = { kind: "EMPLEADO", fullName: "Ana Ruiz", email: "ana@x.mx", curp: "RUAA800101MDFZZN09", rfc: null };
+    expect(buildOnboardingUpdatePayload(before, { ...before, fullName: " Ana   Ruiz ", email: "ANA@x.mx" })).toEqual({});
+    const p = buildOnboardingUpdatePayload(before, { ...before, kind: "PROVEEDOR", curp: "", rfc: "ruaa800101xx1" });
+    expect(onlyAllowed(p, ONBOARDING_UPDATE_KEYS)).toEqual([]);
+    expect(p).toEqual({ kind: "PROVEEDOR", curp: "", rfc: "RUAA800101XX1" });
   });
 
   it("onboarding verify-ine / reject: sin actorId/actorName", () => {

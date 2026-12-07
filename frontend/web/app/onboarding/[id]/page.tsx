@@ -2,13 +2,15 @@
 
 import { use, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Camera, Check, CircleDashed, FileImage, UserCheck, X } from "lucide-react";
+import { Ban, Camera, Check, CircleDashed, FileImage, Pencil, Trash2, UserCheck, X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/documents/status-badge";
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { StepRail } from "@/components/onboarding/step-rail";
+import { DeleteOnboardingDialog, EditOnboardingDialog, canDeleteOnboarding } from "@/components/onboarding/edit-onboarding-dialog";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -52,6 +54,9 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
   const [overrideMessage, setOverrideMessage] = useState<string | null>(null);
   const [overrideNotes, setOverrideNotes] = useState("");
   const [consentChecked, setConsentChecked] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const router = useRouter();
 
   const notice = useQuery({
     queryKey: ["biometric-consent"],
@@ -243,7 +248,21 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
               {row.rfc ? ` · RFC ${row.rfc}` : ""}
             </>
           }
-          actions={<StatusBadge status={row.status} />}
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge status={row.status} />
+              {!closed ? (
+                <Button variant="outline" onClick={() => setEditing(true)}>
+                  <Pencil /> Editar datos
+                </Button>
+              ) : null}
+              {canDeleteOnboarding(row) ? (
+                <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting(true)}>
+                  <Trash2 /> Eliminar
+                </Button>
+              ) : null}
+            </div>
+          }
           className="mb-6"
         />
 
@@ -449,6 +468,8 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
         </Panel>
       </div>
 
+      {editing ? <EditOnboardingDialog key={row.updatedAt ?? row.id} row={row} open onOpenChange={setEditing} /> : null}
+      <DeleteOnboardingDialog row={row} open={deleting} onOpenChange={setDeleting} onDeleted={() => router.push("/onboarding")} />
       <ConfirmDialog
         open={confirmEnable}
         onOpenChange={setConfirmEnable}
