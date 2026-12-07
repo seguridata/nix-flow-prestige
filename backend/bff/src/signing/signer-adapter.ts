@@ -43,6 +43,25 @@ export interface SignCommand {
   multilateral?: { pkcs7?: Buffer };
   /** MULTILATERAL: este firmante es el último pendiente, así que tras firmar se finaliza el proceso. */
   isLastSigner?: boolean;
+  /** Por dónde actúa el firmante: sesión interna (Keycloak) o enlace público de un solo uso. */
+  channel?: 'session' | 'link';
+  /** SSH: contenido completo del `.sig` que produjo `ssh-keygen -Y sign`. */
+  sshSignature?: string;
+  /** VIDEOFIRMA: reto de frase ya grabado, transcrito y verificado. */
+  videoChallengeId?: string;
+  /** AUTÓGRAFA: trazo dinámico (`prestige-dynsig/v1`, JSON) capturado junto al PNG. */
+  dynamicSignature?: string;
+  /** Verificaciones de identidad ya gastadas en ESTE paso (p. ej. `OTP:EMAIL`, `PASSKEY`). */
+  verifiedBy?: string[];
+}
+
+/** Prueba de ceremonia que el orquestador guarda en la transacción de la firma y entra al manifiesto. */
+export interface SignProof {
+  kind: 'SSH_SIGNATURE' | 'DYNAMIC_SIGNATURE' | 'ONE_TIME_CERTIFICATE' | 'VIDEO_SIGNATURE';
+  data: Record<string, unknown>;
+  objectKey?: string;
+  enc?: unknown;
+  sha256?: string;
 }
 
 export interface SignResult {
@@ -61,6 +80,8 @@ export interface SignResult {
   /** MULTILATERAL: proceso remoto de la solicitud, para guardarlo en ella. */
   multilateralProcessId?: string;
   detail?: string;
+  /** Pruebas de ceremonia para el manifiesto (SSH, trazo dinámico, certificado de un solo uso, videofirma). */
+  proofs?: SignProof[];
 }
 
 /** Resultado de reconciliar una firma que quedó `pending`. */

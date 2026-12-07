@@ -105,18 +105,29 @@ export interface IssuedLeaf {
 /** Emite un certificado de firma (no repudio) para un firmante. */
 export function issueLeaf(
   ca: CaChain,
-  params: { signerId: string; commonName: string; email?: string; validityDays?: number },
+  params: {
+    signerId: string;
+    commonName: string;
+    email?: string;
+    validityDays?: number;
+    /** Validez exacta en ms (certificado de un solo uso); si viene, gana sobre `validityDays`. */
+    validityMs?: number;
+    organizationalUnit?: string;
+  },
 ): IssuedLeaf {
   const keys = forge.pki.rsa.generateKeyPair(2048);
   const cert = forge.pki.createCertificate();
   cert.publicKey = keys.publicKey;
   cert.serialNumber = serial();
-  cert.validity.notBefore = new Date(Date.now() - 3600_000);
-  cert.validity.notAfter = new Date(Date.now() + (params.validityDays ?? 3 * 365) * 24 * 3600 * 1000);
+  // Un certificado de un solo uso tolera solo 1 min de desfase de reloj hacia atrás; los de larga vida, 1 h.
+  cert.validity.notBefore = new Date(Date.now() - (params.validityMs ? 60_000 : 3600_000));
+  cert.validity.notAfter = new Date(
+    Date.now() + (params.validityMs ?? (params.validityDays ?? 3 * 365) * 24 * 3600 * 1000),
+  );
   cert.setSubject([
     { name: 'commonName', value: params.commonName },
     { name: 'organizationName', value: 'SeguriData' },
-    { name: 'organizationalUnitName', value: 'Prestige Firmantes' },
+    { name: 'organizationalUnitName', value: params.organizationalUnit ?? 'Prestige Firmantes' },
     { name: 'countryName', value: 'MX' },
     ...(params.email ? [{ name: 'emailAddress', value: params.email }] : []),
   ]);
@@ -143,4 +154,17 @@ export function buildP12(leaf: IssuedLeaf, ca: CaChain, passphrase: string): Buf
     friendlyName: 'Prestige Signer',
   });
   return Buffer.from(forge.asn1.toDer(asn1).getBytes(), 'binary');
+}
+
+/** Resumen público de un certificado (lo que va a la evidencia). */
+export function describeCert(cert: forge.pki.Certificate) {
+  const name = (o: forge.pki.Certificate['subject']) =>
+    o.attributes.map((a) => `${a.shortName ?? a.name}=${a.value}`).join(', ');
+  return {
+    serialNumber: cert.serialNumber,
+    subject: name(cert.subject),
+    issuer: name(cert.issuer),
+    notBefore: cert.validity.notBefore.toISOString(),
+    notAfter: cert.validity.notAfter.toISOString(),
+  };
 }

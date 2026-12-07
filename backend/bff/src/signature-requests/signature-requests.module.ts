@@ -10,11 +10,13 @@ import { SignatureRequestsController } from './signature-requests.controller';
 import { PublicSignController } from './public-sign.controller';
 import { SignatureRequestsService } from './signature-requests.service';
 import { SignatureReconcileService } from './signature-reconcile.service';
+import { SignatureCeremonyService } from './signature-ceremony.service';
+import { CeremonyModule } from '../ceremony/ceremony.module';
 
 @Module({
-  imports: [RealtimeModule, EvidenceModule, WorkflowModule, SigningModule, NotificationsModule, WebauthnModule, DocumentsModule],
+  imports: [RealtimeModule, EvidenceModule, WorkflowModule, SigningModule, NotificationsModule, WebauthnModule, DocumentsModule, CeremonyModule],
   controllers: [SignatureRequestsController, PublicSignController],
-  providers: [SignatureRequestsService, SignatureReconcileService],
+  providers: [SignatureRequestsService, SignatureReconcileService, SignatureCeremonyService],
   exports: [SignatureRequestsService],
 })
 export class SignatureRequestsModule {}

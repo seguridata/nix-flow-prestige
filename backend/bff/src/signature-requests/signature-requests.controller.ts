@@ -9,9 +9,11 @@ import {
   Post,
   Query,
   UploadedFile,
+  UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
@@ -19,6 +21,9 @@ import { StepUp } from '../auth/step-up.decorator';
 import type { AuthenticatedUser } from '../auth/jwt-auth.guard';
 import { SignatureRequestsService } from './signature-requests.service';
 import { SignatureReconcileService } from './signature-reconcile.service';
+import { SignatureCeremonyService } from './signature-ceremony.service';
+import { ID_IMAGE_MAX_BYTES } from '../ceremony/id-capture.service';
+import { VIDEO_MAX_BYTES } from '../ceremony/video/video-sign.service';
 import {
   ConsentAcceptDto,
   CreateSignatureRequestDto,
@@ -26,8 +31,10 @@ import {
   EnvelopeTemplateDto,
   ListSignatureRequestsQueryDto,
   MultilateralBeginDto,
+  OtpVerifyDto,
   RejectDto,
   SignActionDto,
+  VideoUploadDto,
   toSignPayload,
 } from './dto';
 
@@ -38,6 +45,7 @@ export class SignatureRequestsController {
   constructor(
     private readonly signatureRequests: SignatureRequestsService,
     private readonly reconcile: SignatureReconcileService,
+    private readonly ceremony: SignatureCeremonyService,
   ) {}
 
   /** Fase B — fuerza una pasada de reconciliación de firmas asíncronas (sin espera mínima). */
@@ -184,12 +192,65 @@ export class SignatureRequestsController {
         signerId: user.actorId,
         certificate: body.certificate,
         passkeyAssertionId: body.passkeyAssertionId,
+        otpVerificationId: body.otpVerificationId,
         consentAccepted: body.consentAccepted,
         ip,
         userAgent,
       },
       user.tenantId,
     );
+  }
+
+  /** Qué pide la ceremonia antes de firmar (código, INE, mensaje SSH, videofirma) para el firmante de la sesión. */
+  @Get(':id/ceremony')
+  ceremonyStatus(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.ceremony.status(id, user.tenantId, user.actorId);
+  }
+
+  /** Candado OTP por correo: envía el código de 6 dígitos al correo del firmante. */
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @Post(':id/otp/send')
+  otpSend(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.ceremony.sendOtp(id, user.tenantId, user.actorId);
+  }
+
+  /** Verifica el código (correo o app autenticadora) y devuelve `otpVerificationId` para firmar. */
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':id/otp/verify')
+  otpVerify(@Param('id') id: string, @Body() body: OtpVerifyDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.ceremony.verifyOtp(id, user.tenantId, user.actorId, body);
+  }
+
+  /** Escaneo de la INE (multipart: `front` y `back`). Se guarda cifrado como evidencia SIN validar. */
+  @Post(':id/id-capture')
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'front', maxCount: 1 }, { name: 'back', maxCount: 1 }], { limits: { fileSize: ID_IMAGE_MAX_BYTES } }),
+  )
+  idCapture(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFiles() files: { front?: Express.Multer.File[]; back?: Express.Multer.File[] },
+  ) {
+    return this.ceremony.captureId(id, user.tenantId, user.actorId, { front: files?.front?.[0]?.buffer, back: files?.back?.[0]?.buffer });
+  }
+
+  /** Videofirma: frase aleatoria a leer en cámara. */
+  @Post(':id/video/begin')
+  videoBegin(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.ceremony.videoBegin(id, user.tenantId, user.actorId);
+  }
+
+  /** Videofirma: sube la grabación (campo `file`, WebM o MP4); se transcribe y se compara con la frase. */
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @Post(':id/video/upload')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: VIDEO_MAX_BYTES } }))
+  videoUpload(
+    @Param('id') id: string,
+    @Body() body: VideoUploadDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.ceremony.videoUpload(id, user.tenantId, user.actorId, body.challengeId, file?.buffer);
   }
 
   @Post(':id/actions/reject')

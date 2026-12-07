@@ -14,6 +14,10 @@ import { KEY_CUSTODIAN } from './pki/key-custodian';
 import { Pkcs11KeyCustodian } from './pki/pkcs11-key-custodian';
 import { SoftwareKeyCustodian } from './pki/software-key-custodian';
 import { WebauthnModule } from '../webauthn/webauthn.module';
+import { CeremonyModule } from '../ceremony/ceremony.module';
+import { SshSignerAdapter } from './ssh.adapter';
+import { OneTimeCertSignerAdapter } from './one-time-cert.adapter';
+import { VideoSignerAdapter } from './video.adapter';
 
 const keyCustodianProvider = {
   provide: KEY_CUSTODIAN,
@@ -24,7 +28,7 @@ const keyCustodianProvider = {
 };
 
 @Module({
-  imports: [WebauthnModule],
+  imports: [WebauthnModule, CeremonyModule],
   providers: [
     keyCustodianProvider,
     SoftwareKeyCustodian,
@@ -37,6 +41,9 @@ const keyCustodianProvider = {
     MultilateralClient,
     MultilateralLedger,
     MultilateralSignerAdapter,
+    SshSignerAdapter,
+    OneTimeCertSignerAdapter,
+    VideoSignerAdapter,
     SigningRouter,
     PdfStampService,
     SignaturePolicyService,

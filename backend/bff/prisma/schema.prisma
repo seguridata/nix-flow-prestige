@@ -92,16 +92,20 @@ enum SignatureMethod {
   PASSKEY
   /// Firma con certificado propio del firmante contra el servicio multilateral de SeguriData. Todo o nada por solicitud.
   MULTILATERAL
+  /// Firma con la llave SSH del firmante (formato SSHSIG de OpenSSH, `ssh-keygen -Y sign`) sobre el hash congelado.
+  SSH
+  /// PAdES con un certificado emitido por la CA propia para ESTA firma (validez de minutos; la llave se destruye).
+  CERTIFICADO_UNICO
+  /// Videofirma fase 1: el firmante lee en cámara una frase aleatoria; se graba, se transcribe y se sella.
+  VIDEOFIRMA
 }
 
-/// Sprint 4 — política de identidad exigida antes de aceptar `complete`.
-/// NONE: sin chequeo. ONCE: basta un alta HABILITADO reciente (90 días) del
-/// firmante. EVERY_SIGN: el alta HABILITADO debe ser posterior a la
-/// creación de ESTA solicitud (obliga a repetir la verificación).
-enum KycPolicy {
+/// Candado de un código de un solo uso antes de cada paso de firma (ADR-009: verificación, no firma).
+/// EMAIL: código de 6 dígitos al correo del firmante. TOTP: código de su app autenticadora (solo usuarios internos).
+enum OtpChannel {
   NONE
-  ONCE
-  EVERY_SIGN
+  EMAIL
+  TOTP
 }
 
 enum SigningOrder {
@@ -135,8 +139,12 @@ model SignatureRequest {
   /// Sprint 3 — si es true, `sign()` exige una PasskeyAssertion verificada y
   /// sin consumir para este firmante antes de aceptar cualquier método.
   requirePasskey  Boolean           @default(false)
-  /// Sprint 4 — ver enum KycPolicy.
-  kycPolicy       KycPolicy         @default(NONE)
+  /// Candado OTP antes de cada paso de firma (ver enum OtpChannel).
+  otpChannel      OtpChannel        @default(NONE)
+  /// Exige capturar la INE (frente y reverso) antes de firmar. Se guarda cifrada como evidencia SIN validar.
+  requireIdScan   Boolean           @default(false)
+  /// Código público del verificador (QR del PDF). Aleatorio, no revela el id interno.
+  verificationCode String?          @unique
   /// Firma multilateral — id del proceso en el servicio remoto (uno por solicitud, se crea con el primer firmante).
   multilateralProcessId String?
   createdAt       DateTime          @default(now())
@@ -283,6 +291,9 @@ model EvidenceManifest {
   /// M10 — política de firma vigente al crear la solicitud (queda dentro del
   /// manifiesto firmado, así el verificador sabe qué reglas se aplicaron).
   signaturePolicy      Json?
+  /// Pruebas de ceremonia (passkey ligada al documento, OTP, INE sin validar, SSH, trazo dinámico, certificado de un
+  /// solo uso, videofirma). Va DENTRO del cuerpo firmado; null en manifiestos anteriores (no cambia su hash).
+  ceremonies           Json?
   validationConclusion String
   validationReasons    Json
   createdAt            DateTime @default(now())
@@ -543,6 +554,13 @@ model PasskeyAssertion {
   /// mandó al navegador — no se recalcula al verificar, se compara contra esto.
   challengeHash      String
   credentialId       Bytes?
+  /// Passkey ligada al documento: hash del PDF congelado con el que se armó el challenge y la aserción cruda
+  /// (authenticatorData, clientDataJSON, firma). Con la llave pública de la credencial, cualquiera puede comprobar
+  /// sin el BFF que la passkey firmó sha256(documentHash|signatureRequestId|nonce).
+  documentHash       String?
+  authenticatorData  Bytes?
+  clientDataJSON     Bytes?
+  signature          Bytes?
   createdAt          DateTime  @default(now())
   expiresAt          DateTime
   verifiedAt         DateTime?
@@ -573,7 +591,8 @@ model EnvelopeTemplate {
   tenantId       String
   name           String
   order          SigningOrder      @default(SECUENCIAL)
-  kycPolicy      KycPolicy         @default(NONE)
+  otpChannel     OtpChannel        @default(NONE)
+  requireIdScan  Boolean           @default(false)
   allowedMethods SignatureMethod[]
   requirePasskey Boolean           @default(false)
   slaHours       Int               @default(72)
@@ -841,7 +860,8 @@ model DocumentTemplate {
   flowKey       String?
   flowVersion   Int?
   methods       SignatureMethod[]
-  kycPolicy     KycPolicy @default(NONE)
+  otpChannel    OtpChannel @default(NONE)
+  requireIdScan Boolean @default(false)
   requirePasskey Boolean @default(false)
   /// ADR-008 — 'PDF' (el administrador sube el PDF) o 'FORM' (el sistema genera la hoja base desde las variables).
   kind          String   @default("PDF")
@@ -893,4 +913,118 @@ model LookupRow {
   table LookupTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, tableId, active, position])
+}
+
+/// Código OTP de un paso de firma. El código nunca se guarda en claro (EMAIL: sha256 con pimienta del id).
+/// Nace al enviarse/pedirse, se verifica (`verifiedAt`) y se gasta en `sign()` (`consumedAt`), como la passkey.
+model SignerOtpChallenge {
+  id                 String     @id @default(uuid())
+  tenantId           String
+  signatureRequestId String
+  signerId           String
+  channel            OtpChannel
+  /// EMAIL: sha256(id|código). TOTP: null (el código lo genera la app).
+  codeHash           String?
+  /// Correo al que se envió (enmascarado al mostrarse).
+  sentTo             String?
+  attempts           Int        @default(0)
+  expiresAt          DateTime
+  verifiedAt         DateTime?
+  consumedAt         DateTime?
+  createdAt          DateTime   @default(now())
+
+  @@index([tenantId, signatureRequestId, signerId])
+}
+
+/// TOTP (RFC 6238) de un usuario interno. El secreto va cifrado con la llave maestra y el tenant como AAD.
+model TotpEnrollment {
+  id           String    @id @default(uuid())
+  tenantId     String
+  userId       String
+  secretCipher String
+  secretEnc    Json
+  confirmedAt  DateTime?
+  /// Último paso de 30 s aceptado: un código ya usado no vuelve a servir.
+  lastUsedStep BigInt?
+  createdAt    DateTime  @default(now())
+
+  @@unique([tenantId, userId])
+}
+
+/// Llave pública SSH registrada por un usuario interno para firmar con el método SSH.
+model SshPublicKey {
+  id          String   @id @default(uuid())
+  tenantId    String
+  userId      String
+  label       String
+  algorithm   String
+  /// Línea OpenSSH completa sin comentario (`ssh-ed25519 AAAA…`).
+  publicKey   String
+  /// SHA256:… como lo imprime `ssh-keygen -lf`.
+  fingerprint String
+  createdAt   DateTime @default(now())
+
+  @@unique([tenantId, fingerprint])
+  @@index([tenantId, userId])
+}
+
+/// Escaneo de la INE del firmante (frente y reverso). Se guarda cifrado; NO se valida (validated=false).
+model SignerIdCapture {
+  id                 String   @id @default(uuid())
+  tenantId           String
+  signatureRequestId String
+  signerId           String
+  frontObjectKey     String
+  frontEnc           Json
+  frontSha256        String
+  frontMime          String
+  backObjectKey      String
+  backEnc            Json
+  backSha256         String
+  backMime           String
+  validated          Boolean  @default(false)
+  capturedAt         DateTime @default(now())
+
+  @@unique([signatureRequestId, signerId])
+  @@index([tenantId])
+}
+
+/// Videofirma: frase aleatoria que el firmante debe leer. Un reto por intento; se gasta al firmar.
+model VideoSignChallenge {
+  id                 String    @id @default(uuid())
+  tenantId           String
+  signatureRequestId String
+  signerId           String
+  phrase             String
+  expiresAt          DateTime
+  /// Resultado del video subido (hash, transcripción, coincidencia) antes de firmar.
+  videoObjectKey     String?
+  videoEnc           Json?
+  videoSha256        String?
+  videoMime          String?
+  transcript         String?
+  matchScore         Float?
+  verifiedAt         DateTime?
+  consumedAt         DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([tenantId, signatureRequestId, signerId])
+}
+
+/// Prueba de ceremonia que entra al manifiesto de evidencia: passkey ligada al documento, firma SSH, trazo dinámico,
+/// videofirma, OTP, certificado de un solo uso. `data` es público dentro del expediente; los bytes sensibles (video,
+/// trazo cifrado) viven en storage y aquí solo su hash.
+model SignatureCeremonyProof {
+  id                 String   @id @default(uuid())
+  tenantId           String
+  signatureRequestId String
+  signerId           String
+  kind               String
+  data               Json
+  objectKey          String?
+  enc                Json?
+  sha256             String?
+  createdAt          DateTime @default(now())
+
+  @@index([tenantId, signatureRequestId])
 }

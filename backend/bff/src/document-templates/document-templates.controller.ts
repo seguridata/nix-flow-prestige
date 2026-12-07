@@ -47,7 +47,8 @@ export class UpdateTemplateDto {
   @IsOptional() @IsArray() @Type(() => Object) signatureBoxes?: unknown[];
   @IsOptional() @IsObject() flow?: Record<string, unknown>;
   @IsOptional() @IsArray() methods?: string[];
-  @IsOptional() @IsString() kycPolicy?: string;
+  @IsOptional() @IsString() otpChannel?: string;
+  @IsOptional() @IsBoolean() requireIdScan?: boolean;
   @IsOptional() @IsBoolean() requirePasskey?: boolean;
   @IsOptional() @IsString() @MaxLength(120) flowKey?: string;
   @IsOptional() @IsInt() flowVersion?: number;
@@ -65,7 +66,8 @@ export class CreateFormDto {
   @IsOptional() @IsString() @MaxLength(60) category?: string;
   @IsOptional() @IsObject() flow?: Record<string, unknown>;
   @IsOptional() @IsArray() methods?: string[];
-  @IsOptional() @IsString() kycPolicy?: string;
+  @IsOptional() @IsString() otpChannel?: string;
+  @IsOptional() @IsBoolean() requireIdScan?: boolean;
   @IsOptional() @IsBoolean() requirePasskey?: boolean;
   @IsOptional() @IsString() @MaxLength(120) flowKey?: string;
   @IsOptional() @IsInt() flowVersion?: number;
