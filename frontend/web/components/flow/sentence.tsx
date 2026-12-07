@@ -8,7 +8,7 @@ import { cn } from "@/libs/utils";
 
 /**
  * Una regla escrita como oración: «Cuando alguien envíe la solicitud, [Quien solicita ▾] [firma ▾]».
- * Cada recuadro gris con subrayado oscuro es editable (abre un popover con el control). Las oraciones se leen
+ * Cada valor con línea fina debajo es editable (abre un popover con el control). Las oraciones se leen
  * de corrido, así que cualquier persona entiende el proceso sin saber qué es un flujo o una condición.
  */
 export function SentenceRow({
@@ -36,8 +36,16 @@ export function SentenceRow({
   );
 }
 
-const chipClass =
-  "mx-0.5 inline-flex min-h-7 items-center gap-1 rounded-md border border-border border-b-2 border-b-foreground bg-background px-2.5 py-0 align-baseline text-[13px] font-semibold text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
+// Opción A «línea editorial»: sin caja; una línea fina dice «esto se cambia». Al pasar el cursor una segunda línea
+// carbón se dibuja de izquierda a derecha y, abierto, queda en verde de marca. El foco con teclado lleva anillo verde.
+const chipClass = cn(
+  "group relative mx-1 inline-flex min-h-7 items-center gap-1.5 px-px pt-1 pb-1.5 align-baseline text-sm font-medium tracking-[-0.005em] text-foreground outline-none",
+  "after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-[#c4c4c4]",
+  "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:z-[1] before:h-[1.5px] before:origin-left before:scale-x-0 before:bg-foreground before:transition-[transform,background-color] before:duration-[450ms] before:ease-[cubic-bezier(0.16,1,0.3,1)]",
+  "hover:before:scale-x-100 data-[state=open]:before:h-0.5 data-[state=open]:before:scale-x-100 data-[state=open]:before:bg-primary",
+  "focus-visible:rounded-[3px] focus-visible:shadow-[0_0_0_2px_var(--background),0_0_0_4px_rgb(132_189_0/0.7)]",
+  "motion-reduce:before:transition-none",
+);
 
 /** Recuadro editable. Sin `children` o con `readOnly` es solo texto con el mismo aspecto, sin caret. */
 export function SentenceChip({
@@ -61,7 +69,7 @@ export function SentenceChip({
   const [open, setOpen] = React.useState(false);
   if (readOnly || !children) {
     return (
-      <span className="mx-0.5 inline-flex min-h-7 items-center rounded-md bg-background/70 px-2.5 py-0 align-baseline text-[13px] font-semibold">
+      <span className="mx-1 inline-flex min-h-7 items-center px-px align-baseline text-sm font-medium text-foreground">
         {label}
       </span>
     );
@@ -70,7 +78,7 @@ export function SentenceChip({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={chipClass} aria-label={ariaLabel ?? `${title}: ${typeof label === "string" ? label : "cambiar"}`}>
         {label}
-        <ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+        <ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-data-[state=open]:rotate-180 motion-reduce:transition-none" />
       </PopoverTrigger>
       <PopoverContent
         align="start"
