@@ -21,6 +21,13 @@ describe('allowedMethodsForRequest', () => {
     expect(allowedMethodsForRequest(r)).toEqual(['DIGITAL', 'BIOMETRICA', 'ACCEPT', 'PASSKEY']);
   });
 
+  it('el certificado de un solo uso también es PAdES: tras él tampoco se estampa autógrafa', () => {
+    const r = { methods: ['CERTIFICADO_UNICO', 'AUTOGRAFA', 'SSH', 'VIDEOFIRMA'] as SignatureMethod[], signers: [signed('CERTIFICADO_UNICO'), { status: 'PENDIENTE' }] };
+    expect(requestHasPadesSignature(r)).toBe(true);
+    expect(allowedMethodsForRequest(r)).toEqual(['CERTIFICADO_UNICO', 'SSH', 'VIDEOFIRMA']);
+    expect(creationWarnings('SECUENCIAL', ['CERTIFICADO_UNICO', 'AUTOGRAFA'])).toEqual(['VISUAL_AFTER_DIGITAL_ORDER']);
+  });
+
   it('secuencial: firmante 2 sólo ve DIGITAL/ACCEPT/PASSKEY tras la DIGITAL del 1', () => {
     const r = { methods: ['DIGITAL', 'AUTOGRAFA', 'ACCEPT', 'PASSKEY'] as SignatureMethod[], signers: [signed('DIGITAL'), { status: 'PENDIENTE' }] };
     expect(allowedMethodsForRequest(r)).toEqual(['DIGITAL', 'ACCEPT', 'PASSKEY']);

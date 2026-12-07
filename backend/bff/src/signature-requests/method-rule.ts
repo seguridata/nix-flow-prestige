@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { SignatureMethod } from '@prisma/client';
-import { VISUAL_STAMP_METHODS, allowedMethodsForRequest } from './allowed-methods';
+import { PADES_METHODS, VISUAL_STAMP_METHODS, allowedMethodsForRequest } from './allowed-methods';
 
 /**
  * Regla de métodos de un firmante (ADR-009): lista de PASOS que deben cumplirse todos (Y); en cada paso basta
@@ -51,7 +51,7 @@ export function validateRule(rule: MethodRule, requestMethods: readonly Signatur
 }
 
 const isVisualOnly = (step: readonly SignatureMethod[]) => step.every((m) => VISUAL_STAMP_METHODS.includes(m));
-const requiresDigital = (rule: MethodRule) => rule.some((step) => step.length === 1 && step[0] === 'DIGITAL');
+const requiresDigital = (rule: MethodRule) => rule.some((step) => step.length > 0 && step.every((m) => PADES_METHODS.includes(m)));
 
 /**
  * En SECUENCIAL, un firmante que exige un paso solo visual (AUTÓGRAFA) después de alguien que exige DIGITAL nunca
@@ -98,7 +98,7 @@ export function allowedMethodsForSigner(request: RequestLike, signer: SignerLike
   const pending = pendingSteps(rule, signer.completedMethods ?? []);
   const byPdf = allowedMethodsForRequest(request);
   const visualPending = pending.some(isVisualOnly);
-  return [...new Set(pending.flat())].filter((m) => byPdf.includes(m) && !(visualPending && m === 'DIGITAL'));
+  return [...new Set(pending.flat())].filter((m) => byPdf.includes(m) && !(visualPending && PADES_METHODS.includes(m)));
 }
 
 /** Lanza el 409 adecuado si el firmante no puede usar `method` ahora. */
@@ -112,7 +112,7 @@ export function assertSignerCanUse(request: RequestLike, signer: SignerLike, met
       allowedMethods: allowedMethodsForSigner(request, signer),
     });
   }
-  if (method === 'DIGITAL' && pending.some(isVisualOnly)) {
+  if (PADES_METHODS.includes(method) && pending.some(isVisualOnly)) {
     throw new ConflictException({
       error: 'VISUAL_STEP_FIRST',
       message: 'Primero firma con autógrafa: estamparla después invalidaría tu firma digital',
