@@ -344,6 +344,12 @@ export function SshStep({
   );
 }
 
+/**
+ * Tope de la grabación. Leer la frase toma ~10 s; 30 s a ~470 kbps son ~1.8 MB, por debajo del límite de 4.5 MB
+ * del cuerpo de una función de Vercel por la que pasa la subida.
+ */
+export const VIDEO_MAX_SECONDS = 30;
+
 function pickMime(): string {
   if (typeof MediaRecorder === "undefined") return "";
   for (const t of ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"]) {
@@ -372,9 +378,12 @@ export function VideoStep({
   const videoEl = useRef<HTMLVideoElement>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
+  const ticker = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(VIDEO_MAX_SECONDS);
 
   useEffect(
     () => () => {
+      if (ticker.current) clearInterval(ticker.current);
       stream.current?.getTracks().forEach((t) => t.stop());
     },
     [],
@@ -403,9 +412,11 @@ export function VideoStep({
         await videoEl.current.play().catch(() => undefined);
       }
       const chunks: Blob[] = [];
-      const rec = new MediaRecorder(media, { mimeType: mime, videoBitsPerSecond: 600_000 });
+      const rec = new MediaRecorder(media, { mimeType: mime, videoBitsPerSecond: 400_000, audioBitsPerSecond: 64_000 });
       rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       rec.onstop = async () => {
+        if (ticker.current) clearInterval(ticker.current);
+        ticker.current = null;
         media.getTracks().forEach((t) => t.stop());
         if (videoEl.current) videoEl.current.srcObject = null;
         setRecording(false);
@@ -423,6 +434,13 @@ export function VideoStep({
       recorder.current = rec;
       rec.start(1000);
       setRecording(true);
+      const startedAt = Date.now();
+      setSecondsLeft(VIDEO_MAX_SECONDS);
+      ticker.current = setInterval(() => {
+        const left = VIDEO_MAX_SECONDS - Math.floor((Date.now() - startedAt) / 1000);
+        setSecondsLeft(Math.max(0, left));
+        if (left <= 0 && rec.state === "recording") rec.stop();
+      }, 250);
     } catch (e) {
       stream.current?.getTracks().forEach((t) => t.stop());
       setError(
@@ -461,7 +479,7 @@ export function VideoStep({
       ) : null}
       {recording ? (
         <Button type="button" size="lg" className="w-full" onClick={() => recorder.current?.stop()}>
-          <Square /> Terminar grabación
+          <Square /> Terminar grabación ({secondsLeft} s)
         </Button>
       ) : (
         <Button type="button" size="lg" variant={verifiedId ? "outline" : "secondary"} className="w-full" disabled={busy} onClick={start}>
