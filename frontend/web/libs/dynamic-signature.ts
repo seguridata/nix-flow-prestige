@@ -1,7 +1,7 @@
 import type { PointGroup } from "signature_pad";
 
 /**
- * Firma manuscrita dinámica (`prestige-dynsig/v1`, ver docs/firma-dinamica.md): por cada trazo, los puntos
+ * Firma manuscrita dinámica (`prestige-dynsig/v1`, ver MasterPlan/FIRMA-DINAMICA.md): por cada trazo, los puntos
  * `[x, y, t, p]` — x/y en px CSS del lienzo, t en ms desde el primer punto de la firma y p (presión) en 0..1.
  * El BFF lo cifra para la llave de custodia de SeguriData y lo incrusta en el PDF; aquí solo se arma.
  */
