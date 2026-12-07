@@ -18,7 +18,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { RoutePanel, SentenceChip, SentenceRow, type RouteStop } from "@/components/flow/sentence";
+import { RoutePanel, SentenceChip, SentenceRow, SortableSentenceList, type RouteStop } from "@/components/flow/sentence";
 import { SignerAutocomplete } from "@/components/new/signer-autocomplete";
 import { MethodRuleEditor } from "@/components/new/method-rule-editor";
 import { cleanRule, describeRule, ruleProblem, sequentialConflict, type MethodRule } from "@/libs/method-rule";
@@ -100,7 +100,7 @@ function NewSignatureRequest() {
     },
   });
 
-  const { fields, append, remove } = useFieldArray({ control: form.control, name: "signers" });
+  const { fields, append, remove, move } = useFieldArray({ control: form.control, name: "signers" });
 
   // Directorio del tenant para autocompletar firmantes. Degrada en silencio:
   // si falla, los inputs siguen siendo texto libre.
@@ -376,7 +376,9 @@ function NewSignatureRequest() {
                 <h2 id="paso-firmantes" className="text-xl font-semibold">
                   ¿Quién debe firmar o revisar este documento?
                 </h2>
-                <p className="mt-1 text-sm text-muted-foreground">Lee el orden como una frase y toca cualquier recuadro para cambiarlo.</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Lee el orden como una frase y toca cualquier recuadro para cambiarlo. Arrastra el número para cambiar el orden.
+                </p>
               </div>
 
               <p className="rounded-2xl border border-border bg-muted/60 p-4 text-base leading-[2.25] sm:p-5 sm:text-lg">
@@ -397,7 +399,7 @@ function NewSignatureRequest() {
                 .
               </p>
 
-              <ol className="flex flex-col gap-3">
+              <SortableSentenceList ids={fields.map((f) => f.id)} onReorder={move} itemLabel="Participante">
                 {fields.map((field, index) => {
                   const signer = watchedSigners?.[index];
                   const role = signer?.role ?? "FIRMANTE";
@@ -417,6 +419,8 @@ function NewSignatureRequest() {
                   return (
                     <SentenceRow
                       key={field.id}
+                      sortableId={field.id}
+                      dragLabel="al participante"
                       n={index + 1}
                       actions={
                         <Button
@@ -470,7 +474,7 @@ function NewSignatureRequest() {
                     </SentenceRow>
                   );
                 })}
-              </ol>
+              </SortableSentenceList>
               {form.formState.errors.signers?.message ? (
                 <p role="alert" className="text-sm text-destructive">
                   {form.formState.errors.signers.message}
