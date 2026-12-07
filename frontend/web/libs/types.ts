@@ -22,7 +22,19 @@ export interface DocumentRecord {
   locked: boolean;
 }
 
-export type SignatureMethod = "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
+export type SignatureMethod =
+  | "DIGITAL"
+  | "AUTOGRAFA"
+  | "BIOMETRICA"
+  | "ACCEPT"
+  | "PASSKEY"
+  | "MULTILATERAL"
+  | "SSH"
+  | "CERTIFICADO_UNICO"
+  | "VIDEOFIRMA";
+
+/** Candado OTP de cada firma: código al correo o de la app autenticadora. */
+export type OtpChannel = "NONE" | "EMAIL" | "TOTP";
 export type SigningOrder = "SECUENCIAL" | "PARALELO";
 export type SignerStatus = "PENDIENTE" | "FIRMADO" | "RECHAZADO";
 export type SignatureRequestStatus =
@@ -67,6 +79,10 @@ export interface SignatureRequest {
   status: SignatureRequestStatus;
   /** El sobre exige verificación con passkey antes de firmar. */
   requirePasskey?: boolean;
+  /** Código antes de cada firma (correo o app autenticadora). */
+  otpChannel?: OtpChannel;
+  /** Pide escanear la INE como evidencia (sin validar). */
+  requireIdScan?: boolean;
   requestedBy?: string;
   requestedByName?: string;
   createdAt: string;

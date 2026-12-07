@@ -1,9 +1,9 @@
 import { apiClient, newIdempotencyKey } from "./api-client";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import { buildSignPayload } from "./payloads";
-import type { EnvelopeTemplate, KycPolicy } from "@/libs/envelope-template";
+import { buildSignForm, buildSignPayload, type SignPayloadInput } from "./payloads";
+import type { EnvelopeTemplate } from "@/libs/envelope-template";
 import type { BeginResult } from "@/libs/multilateral-flow";
-import type { SignatureRequest, SignatureMethod, SigningOrder } from "@/libs/types";
+import type { OtpChannel, SignatureRequest, SignatureMethod, SigningOrder } from "@/libs/types";
 
 export interface CreateSignatureRequestBody {
   documentId: string;
@@ -24,13 +24,17 @@ export interface CreateSignatureRequestBody {
   /** ADR-009 — la misma regla para todos los firmantes sin regla propia. */
   signerRule?: SignatureMethod[][];
   requirePasskey?: boolean;
-  kycPolicy?: KycPolicy;
+  /** Código antes de cada firma (correo o app autenticadora). */
+  otpChannel?: OtpChannel;
+  /** Escaneo de INE como evidencia (sin validar). */
+  requireIdScan?: boolean;
 }
 
 export interface CreateEnvelopeTemplateBody {
   name: string;
   order?: SigningOrder;
-  kycPolicy?: KycPolicy;
+  otpChannel?: OtpChannel;
+  requireIdScan?: boolean;
   allowedMethods: SignatureMethod[];
   requirePasskey?: boolean;
   slaHours?: number;
@@ -56,29 +60,14 @@ export function fetchSignatureRequestsForDocument(documentId: string) {
 
 export function signRequest(
   requestId: string,
-  body: {
-    method: SignatureMethod;
-    consentAccepted?: boolean;
-    biometricSessionId?: string;
-    passkeyAssertionId?: string;
-    /** MULTILATERAL: el PKCS#7 que firmó el navegador (base64). Nunca viaja junto a un trazo. */
-    multilateralPkcs7?: string;
-  },
+  body: SignPayloadInput & { method: SignatureMethod },
   autograph?: Blob,
+  dynamicSignature?: string | null,
 ) {
-  body = buildSignPayload(body) as typeof body;
   const path = `/signature-requests/${requestId}/actions/sign`;
   const opts = { idempotencyKey: newIdempotencyKey() };
-  if (autograph) {
-    const form = new FormData();
-    form.append("file", autograph, "trazo.png");
-    form.append("method", body.method);
-    if (body.consentAccepted !== undefined) form.append("consentAccepted", String(body.consentAccepted));
-    if (body.biometricSessionId) form.append("biometricSessionId", body.biometricSessionId);
-    if (body.passkeyAssertionId) form.append("passkeyAssertionId", body.passkeyAssertionId);
-    return apiClient.post<SignatureRequest>(path, form, opts);
-  }
-  return apiClient.post<SignatureRequest>(path, body, opts);
+  if (autograph) return apiClient.post<SignatureRequest>(path, buildSignForm(body, autograph, dynamicSignature), opts);
+  return apiClient.post<SignatureRequest>(path, buildSignPayload(body), opts);
 }
 
 /**
@@ -90,11 +79,13 @@ export function beginMultilateral(
   certificateB64: string,
   passkeyAssertionId?: string,
   consentAccepted?: boolean,
+  otpVerificationId?: string,
 ) {
   // El BFF exige el consentimiento antes de pedir el hash: se manda el que ya marcó el firmante.
   return apiClient.post<BeginResult>(`/signature-requests/${encodeURIComponent(requestId)}/multilateral/begin`, {
     certificate: certificateB64,
     ...(passkeyAssertionId ? { passkeyAssertionId } : {}),
+    ...(otpVerificationId ? { otpVerificationId } : {}),
     ...(consentAccepted ? { consentAccepted: true } : {}),
   });
 }

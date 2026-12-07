@@ -4,10 +4,11 @@ import { Check, Fingerprint } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/libs/utils";
+import type { SignatureMethod } from "@/libs/types";
 
 /* Piezas compartidas por el portal del firmante y la firma interna: mismos pasos, mismo vocabulario. */
 
-export type SigningMethod = "DIGITAL" | "AUTOGRAFA" | "ACCEPT" | "PASSKEY" | "BIOMETRICA" | "MULTILATERAL";
+export type SigningMethod = SignatureMethod;
 
 export const SIGNING_METHOD_TEXT: Record<SigningMethod, { label: string; hint: string }> = {
   ACCEPT: { label: "Acepto", hint: "Confirmas con un toque, sobre el documento original congelado." },
@@ -16,6 +17,12 @@ export const SIGNING_METHOD_TEXT: Record<SigningMethod, { label: string; hint: s
   DIGITAL: { label: "Firma digital", hint: "Certificado emitido por la CA interna de SeguriData." },
   BIOMETRICA: { label: "Biométrica", hint: "Prueba de vida contra el motor de SeguriData." },
   MULTILATERAL: { label: "Firma multilateral", hint: "Firmas con tu propio certificado y llave (PEM)." },
+  CERTIFICADO_UNICO: {
+    label: "Certificado de un solo uso",
+    hint: "Tras validarte, se emite un certificado solo para esta firma y se descarta la llave.",
+  },
+  SSH: { label: "Llave SSH", hint: "Firmas el documento con tu llave SSH (ssh-keygen)." },
+  VIDEOFIRMA: { label: "Videofirma", hint: "Lees en cámara una frase; se graba, se transcribe y se sella." },
 };
 
 const UNAVAILABLE_SUBJECT: Record<SigningMethod, string> = {
@@ -25,6 +32,9 @@ const UNAVAILABLE_SUBJECT: Record<SigningMethod, string> = {
   BIOMETRICA: "la firma biométrica",
   DIGITAL: "la firma digital",
   MULTILATERAL: "la firma multilateral",
+  CERTIFICADO_UNICO: "el certificado de un solo uso",
+  SSH: "la firma SSH",
+  VIDEOFIRMA: "la videofirma",
 };
 
 /** Por qué un método que el sobre permite ya no se puede usar (se explica, no se contradice con una etiqueta). */

@@ -10,6 +10,7 @@ import {
   Plug2,
   Send,
   Server,
+  ShieldCheck,
   Table2,
   UserPlus,
   Workflow,
@@ -47,6 +48,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/inbox", label: "Por firmar", hint: "Documentos que esperan tu firma o revisión", icon: Inbox },
       { href: "/sent", label: "Enviados", hint: "Seguimiento de lo que enviaste", icon: Send },
       { href: "/tasks", label: "Tareas", hint: "Tareas de los procesos asignadas a ti", icon: ListChecks },
+      { href: "/mi-seguridad" as Route, label: "Mi seguridad", hint: "App autenticadora y llaves SSH", icon: ShieldCheck },
     ],
   },
   {

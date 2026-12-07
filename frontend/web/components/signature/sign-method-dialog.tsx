@@ -1,7 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CheckCircle2, Fingerprint, KeyRound, PenTool, ShieldCheck, Users } from "lucide-react";
+import Link from "next/link";
+import type { Route } from "next";
+import { BadgeCheck, CheckCircle2, Fingerprint, KeyRound, PenTool, ShieldCheck, Terminal, Users, Video } from "lucide-react";
 
 import {
   Dialog,
@@ -52,7 +54,25 @@ const METHOD_INFO: Record<
     description: "Firmas con tu propio certificado y llave (PEM). Todos los firmantes de la solicitud firman así.",
     icon: Users,
   },
+  CERTIFICADO_UNICO: {
+    label: "Certificado de un solo uso",
+    description: "Tras validarte, se emite un certificado solo para esta firma y la llave se descarta.",
+    icon: BadgeCheck,
+  },
+  SSH: {
+    label: "Llave SSH",
+    description: "Firmas el documento con tu llave SSH registrada (ssh-keygen).",
+    icon: Terminal,
+  },
+  VIDEOFIRMA: {
+    label: "Videofirma",
+    description: "Lees en cámara una frase aleatoria; se graba, se transcribe y se sella.",
+    icon: Video,
+  },
 };
+
+/** Métodos que necesitan pasos de pantalla completa (terminal, cámara, validación previa). */
+const FULLSCREEN_METHODS: readonly SignatureMethod[] = ["SSH", "VIDEOFIRMA", "CERTIFICADO_UNICO"];
 
 interface SignMethodDialogProps {
   open: boolean;
@@ -75,6 +95,10 @@ interface SignMethodDialogProps {
     multilateral?: MultilateralMaterial;
   }) => void;
   isSubmitting?: boolean;
+  /** La solicitud pide código o INE: esos pasos viven en la pantalla de firma. */
+  needsCeremony?: boolean;
+  /** Pantalla de firma completa de este documento. */
+  ceremonyHref?: string;
 }
 
 export function SignMethodDialog({
@@ -88,6 +112,8 @@ export function SignMethodDialog({
   onVerifyPasskey,
   onConfirm,
   isSubmitting,
+  needsCeremony = false,
+  ceremonyHref,
 }: SignMethodDialogProps) {
   const { methods: allowedMethods, hiddenSome } = useMemo(
     () => resolveAllowedMethods(allowedMethodsProp, allowedMethodsNow),
@@ -119,7 +145,8 @@ export function SignMethodDialog({
     }
   }
 
-  const blocked = selected === "BIOMETRICA" && !biometricReady;
+  const fullscreen = needsCeremony || (selected !== null && FULLSCREEN_METHODS.includes(selected));
+  const blocked = (selected === "BIOMETRICA" && !biometricReady) || fullscreen;
   const needsStroke = selected === "AUTOGRAFA";
   const needsPasskey = requirePasskey || selected === "PASSKEY";
   const passkeyBlocked = needsPasskey && !assertionId;
@@ -230,7 +257,22 @@ export function SignMethodDialog({
           </div>
         ) : null}
 
-        {blocked ? (
+        {fullscreen ? (
+          <div className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+            <p>
+              {needsCeremony
+                ? "Esta firma pide verificar tu identidad (código o INE) antes de firmar."
+                : `${selected ? METHOD_INFO[selected].label : "Este método"} se firma en la pantalla de firma completa.`}
+            </p>
+            {ceremonyHref ? (
+              <Button asChild className="mt-2 h-12 w-full">
+                <Link href={ceremonyHref as Route}>Continuar en la pantalla de firma</Link>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {blocked && !fullscreen ? (
           <p className="text-xs text-warning">
             El entorno biométrico está listo. Falta BIOMETRIC_PROVIDER_URL del proveedor.
           </p>

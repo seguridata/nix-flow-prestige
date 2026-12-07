@@ -7,6 +7,7 @@ import {
   buildOnboardingCreatePayload,
   buildOnboardingEnablePayload,
   buildPublicRejectPayload,
+  buildSignForm,
   buildSignPayload,
 } from "@/services/payloads";
 
@@ -31,6 +32,9 @@ const SIGN_KEYS = [
   "passkeyAssertionId",
   "consentAccepted",
   "multilateralPkcs7",
+  "otpVerificationId",
+  "sshSignature",
+  "videoChallengeId",
 ];
 // backend/bff/src/signature-requests/dto.ts (ConsentAcceptDto: vacío)
 const CONSENT_KEYS: string[] = [];
@@ -104,6 +108,20 @@ describe("contratos de payload hacia el BFF", () => {
     const p = buildSignPayload(dirty);
     expect(onlyAllowed(p, SIGN_KEYS)).toEqual([]);
     expect(p).toEqual({ method: "PASSKEY", consentAccepted: true, passkeyAssertionId: "a1" });
+  });
+
+  it("sign SSH / VIDEOFIRMA: cada campo viaja solo con su método, y el OTP con cualquiera", () => {
+    const ssh = buildSignPayload({ method: "SSH", sshSignature: "  -----BEGIN SSH SIGNATURE-----\nx\n  ", videoChallengeId: "v1", otpVerificationId: "o1" });
+    expect(onlyAllowed(ssh, SIGN_KEYS)).toEqual([]);
+    expect(ssh).toEqual({ method: "SSH", sshSignature: "-----BEGIN SSH SIGNATURE-----\nx", otpVerificationId: "o1" });
+    const video = buildSignPayload({ method: "VIDEOFIRMA", videoChallengeId: "v1", sshSignature: "x" });
+    expect(video).toEqual({ method: "VIDEOFIRMA", videoChallengeId: "v1" });
+  });
+
+  it("sign AUTOGRAFA multipart: PNG, trazo dinámico y verificación OTP", () => {
+    const form = buildSignForm({ method: "AUTOGRAFA", consentAccepted: true, otpVerificationId: "o1" }, new Blob(["png"]), '{"format":"prestige-dynsig/v1"}');
+    expect([...form.keys()].sort()).toEqual(["consentAccepted", "dynamicSignature", "file", "method", "otpVerificationId"]);
+    expect(form.get("dynamicSignature")).toBe('{"format":"prestige-dynsig/v1"}');
   });
 
   it("sign MULTILATERAL: solo campos del DTO; el PKCS#7 ya firmado y nada de llave ni contraseña", () => {
