@@ -10,6 +10,12 @@ import { requestTimestamp, verifyTimestampToken } from './rfc3161';
  */
 const TSA = process.env.TSA_URL ?? 'https://freetsa.org/tsr';
 
+/**
+ * La TSA pública no está disponible: sin red, o la TSA misma responde 5xx (caída o mantenimiento del tercero,
+ * p. ej. freetsa.org con 502 en dic 2026). Eso no dice nada del código; una respuesta 4xx o un token inválido sí fallan.
+ */
+const TSA_UNREACHABLE = /fetch failed|ENOTFOUND|ECONNREFUSED|timed out|network|respondió 5\d\d/i;
+
 describe('RFC 3161 — sello de tiempo real', () => {
   it('obtiene y verifica un TimeStampToken sobre un hash', async () => {
     process.env.TSA_URL = TSA;
@@ -21,8 +27,8 @@ describe('RFC 3161 — sello de tiempo real', () => {
     } catch (err) {
       const msg = (err as Error).message;
       // Sin red: se acepta como "omitido". Cualquier otro error DEBE fallar el test.
-      if (/fetch failed|ENOTFOUND|ECONNREFUSED|timed out|network/i.test(msg)) {
-        console.warn(`[tsa] omitido (sin red): ${msg}`);
+      if (TSA_UNREACHABLE.test(msg)) {
+        console.warn(`[tsa] omitido (TSA no disponible): ${msg}`);
         return;
       }
       throw err;
@@ -51,8 +57,8 @@ describe('RFC 3161 — sello de tiempo real', () => {
       result = await requestTimestamp(hash);
     } catch (err) {
       const msg = (err as Error).message;
-      if (/fetch failed|ENOTFOUND|ECONNREFUSED|timed out|network/i.test(msg)) {
-        console.warn(`[tsa] omitido (sin red): ${msg}`);
+      if (TSA_UNREACHABLE.test(msg)) {
+        console.warn(`[tsa] omitido (TSA no disponible): ${msg}`);
         return;
       }
       throw err;
