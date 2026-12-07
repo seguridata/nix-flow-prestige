@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import 'reflect-metadata';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { OnboardingService } from './onboarding.service';
 
@@ -26,6 +26,7 @@ function make(row: Record<string, unknown> = {}, accounts?: any, taken: string[]
       findFirst: vi.fn(async ({ where }: any) => (where.tenantId === current.tenantId ? current : null)),
       create: vi.fn(async ({ data }: any) => ({ id: 'ob1', ...data })),
       update: vi.fn(async ({ data }: any) => ({ ...current, ...data })),
+      delete: vi.fn(async () => current),
     },
   };
   const storage = {
@@ -36,6 +37,7 @@ function make(row: Record<string, unknown> = {}, accounts?: any, taken: string[]
       enc: {},
     })),
     getObject: vi.fn(async () => JPG),
+    deleteObject: vi.fn(async () => undefined),
   };
   const collab = { audit: vi.fn(async () => undefined) };
   const ocr = { recognizeIne: vi.fn(async () => ({ engine: 't', fields: {} })) };
@@ -212,5 +214,168 @@ describe('OnboardingService: usuario de acceso del alta', () => {
     const { svc, prisma } = make({ accountId: 'kc-1', username: 'mperez' }, keycloak({ disableUser }));
     await expect(svc.reject('ob1', { actorId: 'rh', tenantId: 'acme' })).resolves.toBeTruthy();
     expect((prisma.onboardingCase.update.mock.calls[0] as any)[0].data.status).toBe('RECHAZADO');
+  });
+});
+
+const REF = (key: string) => ({ key, sha256: 'h'.repeat(64), size: 3, enc: {} });
+const kcAccounts = () => ({
+  enabled: true,
+  updateUser: vi.fn(async () => undefined),
+  deleteUser: vi.fn(async () => undefined),
+  disableUser: vi.fn(async () => undefined),
+});
+
+describe('OnboardingService: corregir datos del alta', () => {
+  it('cambia solo lo que llega, normaliza y audita los nombres de campo sin valores', async () => {
+    const { svc, prisma, collab } = make({ fullName: 'Ana Ruiz', email: 'ana@x.mx', curp: null, rfc: null, kind: 'EMPLEADO' });
+    await svc.update('ob1', { tenantId: 'acme', ...ACTOR, email: ' ANA.R@X.MX ', rfc: 'ruaa800101xx1', fullName: 'Ana Ruiz' });
+    const data = (prisma.onboardingCase.update as any).mock.calls[0][0].data;
+    expect(data).toEqual({ email: 'ana.r@x.mx', rfc: 'RUAA800101XX1' });
+    const audit = (collab.audit as any).mock.calls.at(-1)[0];
+    expect(audit.action).toBe('ONBOARDING_UPDATED');
+    expect(audit.payload.fields).toEqual(['email', 'rfc']);
+    expect(JSON.stringify(audit.payload)).not.toContain('ana.r@x.mx');
+  });
+
+  it('sin cambios no escribe ni audita', async () => {
+    const { svc, prisma, collab } = make({ fullName: 'Ana Ruiz', email: 'ana@x.mx' });
+    await svc.update('ob1', { tenantId: 'acme', ...ACTOR, fullName: 'Ana  Ruiz', email: 'ana@x.mx' });
+    expect(prisma.onboardingCase.update).not.toHaveBeenCalled();
+    expect(collab.audit).not.toHaveBeenCalled();
+  });
+
+  it('cadena vacía borra CURP o RFC', async () => {
+    const { svc, prisma } = make({ curp: 'RUAA800101MDFZZN09' });
+    await svc.update('ob1', { tenantId: 'acme', ...ACTOR, curp: '  ' });
+    expect((prisma.onboardingCase.update as any).mock.calls[0][0].data).toEqual({ curp: null });
+  });
+
+  it('cambiar nombre o CURP de una INE verificada anula la verificación', async () => {
+    const { svc, prisma, collab } = make({ fullName: 'Ana Ruiz', ineVerified: true, ineCheck: { ok: true } });
+    await svc.update('ob1', { tenantId: 'acme', ...ACTOR, fullName: 'Ana María Ruiz Soto' });
+    const data = (prisma.onboardingCase.update as any).mock.calls[0][0].data;
+    expect(data.ineVerified).toBe(false);
+    expect(data.ineCheck).toBeDefined();
+    expect((collab.audit as any).mock.calls.at(-1)[0].payload.ineVerificationReset).toBe(true);
+  });
+
+  it('cambiar solo el correo no toca la verificación de la INE', async () => {
+    const { svc, prisma } = make({ email: 'a@x.mx', ineVerified: true });
+    await svc.update('ob1', { tenantId: 'acme', ...ACTOR, email: 'b@x.mx' });
+    expect((prisma.onboardingCase.update as any).mock.calls[0][0].data.ineVerified).toBeUndefined();
+  });
+
+  it('con cuenta en Keycloak corrige correo y nombre allá antes de guardar', async () => {
+    const accounts = kcAccounts();
+    const { svc } = make({ accountId: 'kc1', fullName: 'Ana Ruiz', email: 'a@x.mx' }, accounts);
+    await svc.update('ob1', { tenantId: 'acme', ...ACTOR, email: 'b@x.mx', fullName: 'Ana María Ruiz Soto' });
+    expect(accounts.updateUser).toHaveBeenCalledWith('kc1', { email: 'b@x.mx', firstName: 'Ana María', lastName: 'Ruiz Soto' });
+  });
+
+  it('correo ya usado por otra cuenta: 409 y el alta no cambia', async () => {
+    const { AccountConflictError } = await import('./keycloak-admin.service');
+    const accounts = { ...kcAccounts(), updateUser: vi.fn(async () => { throw new AccountConflictError('email'); }) };
+    const { svc, prisma } = make({ accountId: 'kc1', email: 'a@x.mx' }, accounts);
+    await expect(svc.update('ob1', { tenantId: 'acme', ...ACTOR, email: 'b@x.mx' })).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.onboardingCase.update).not.toHaveBeenCalled();
+  });
+
+  it('si la base falla, la cuenta vuelve a sus datos', async () => {
+    const accounts = kcAccounts();
+    const { svc, prisma } = make({ accountId: 'kc1', fullName: 'Ana Ruiz', email: 'a@x.mx' }, accounts);
+    (prisma.onboardingCase.update as any).mockRejectedValueOnce(new Error('db'));
+    await expect(svc.update('ob1', { tenantId: 'acme', ...ACTOR, email: 'b@x.mx' })).rejects.toThrow('db');
+    expect(accounts.updateUser).toHaveBeenLastCalledWith('kc1', { email: 'a@x.mx', firstName: 'Ana', lastName: 'Ruiz' });
+  });
+
+  it.each(['HABILITADO', 'RECHAZADO'])('un alta %s no se edita', async (status) => {
+    const { svc, prisma } = make({ status });
+    await expect(svc.update('ob1', { tenantId: 'acme', ...ACTOR, email: 'b@x.mx' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.onboardingCase.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('OnboardingService: eliminar el alta', () => {
+  it('borra la cuenta, el alta, la INE y la selfie, y audita sin PII', async () => {
+    const accounts = kcAccounts();
+    const { svc, prisma, storage, collab } = make(
+      {
+        status: 'EN_REVISION',
+        accountId: 'kc1',
+        username: 'aruiz',
+        ineFront: REF('onboarding/acme/ine/f'),
+        ineBack: REF('onboarding/acme/ine/b'),
+        selfie: REF('onboarding/acme/selfie/s'),
+      },
+      accounts,
+    );
+    await svc.remove('ob1', { tenantId: 'acme', ...ACTOR });
+    expect(accounts.deleteUser).toHaveBeenCalledWith('kc1');
+    expect(prisma.onboardingCase.delete).toHaveBeenCalledWith({ where: { id: 'ob1', tenantId: 'acme' } });
+    expect((storage.deleteObject as any).mock.calls.map((c: any) => c[0])).toEqual([
+      'onboarding/acme/ine/f',
+      'onboarding/acme/ine/b',
+      'onboarding/acme/selfie/s',
+    ]);
+    const audit = (collab.audit as any).mock.calls.at(-1)[0];
+    expect(audit).toMatchObject({ action: 'ONBOARDING_DELETED', onboardingId: 'ob1' });
+    expect(audit.payload).toMatchObject({ hadIne: true, hadSelfie: true, accountDeleted: true });
+  });
+
+  it('si Keycloak no responde no borra nada', async () => {
+    const accounts = { ...kcAccounts(), deleteUser: vi.fn(async () => { throw new Error('kc caído'); }) };
+    const { svc, prisma, storage } = make({ accountId: 'kc1', selfie: REF('onboarding/acme/selfie/s') }, accounts);
+    await expect(svc.remove('ob1', { tenantId: 'acme', ...ACTOR })).rejects.toThrow('kc caído');
+    expect(prisma.onboardingCase.delete).not.toHaveBeenCalled();
+    expect(storage.deleteObject).not.toHaveBeenCalled();
+  });
+
+  it('un objeto que no se pudo borrar no impide eliminar el alta', async () => {
+    const { svc, prisma, storage } = make({ selfie: REF('onboarding/acme/selfie/s') });
+    (storage.deleteObject as any).mockRejectedValueOnce(new Error('s3'));
+    await svc.remove('ob1', { tenantId: 'acme', ...ACTOR });
+    expect(prisma.onboardingCase.delete).toHaveBeenCalled();
+  });
+
+  it('una identidad habilitada (o que lo estuvo) no se elimina', async () => {
+    for (const row of [{ status: 'HABILITADO' }, { status: 'RECHAZADO', enabledSignerId: 'ana@x.mx' }]) {
+      const { svc, prisma } = make(row);
+      await expect(svc.remove('ob1', { tenantId: 'acme', ...ACTOR })).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.onboardingCase.delete).not.toHaveBeenCalled();
+    }
+  });
+
+  it('otro tenant no puede eliminarla (404)', async () => {
+    const { svc, prisma } = make();
+    await expect(svc.remove('ob1', { tenantId: 'otro', ...ACTOR })).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.onboardingCase.delete).not.toHaveBeenCalled();
+  });
+});
+
+describe('OnboardingService: capturas y cierre', () => {
+  it('reemplazar el frente de la INE borra la imagen anterior', async () => {
+    const { svc, storage } = make({ ineFront: REF('onboarding/acme/ine/vieja') });
+    await svc.attachIne('ob1', { front: JPG, tenantId: 'acme', ...ACTOR });
+    expect(storage.deleteObject).toHaveBeenCalledWith('onboarding/acme/ine/vieja', 'acme');
+  });
+
+  it('una selfie nueva reemplaza y borra la anterior', async () => {
+    const { svc, storage } = make({ selfie: REF('onboarding/acme/selfie/vieja') });
+    await svc.captureLiveness('ob1', { selfie: Buffer.alloc(3000, 1), tenantId: 'acme', ...ACTOR });
+    expect(storage.deleteObject).toHaveBeenCalledWith('onboarding/acme/selfie/vieja', 'acme');
+  });
+
+  it.each(['HABILITADO', 'RECHAZADO'])('no se captura prueba de vida en un alta %s', async (status) => {
+    const { svc, storage } = make({ status });
+    await expect(
+      svc.captureLiveness('ob1', { selfie: Buffer.alloc(3000, 1), tenantId: 'acme', ...ACTOR }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(storage.putObject).not.toHaveBeenCalled();
+  });
+
+  it('rechazar dos veces no duplica el rechazo', async () => {
+    const { svc, prisma } = make({ status: 'RECHAZADO' });
+    await expect(svc.reject('ob1', { tenantId: 'acme', ...ACTOR })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.onboardingCase.update).not.toHaveBeenCalled();
   });
 });

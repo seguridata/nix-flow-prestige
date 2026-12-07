@@ -1,11 +1,14 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
+  HttpCode,
   Ip,
   Param,
   ParseFilePipeBuilder,
+  Patch,
   Post,
   Query,
   UploadedFile,
@@ -26,6 +29,7 @@ import {
   CreateOnboardingDto,
   EnableOnboardingDto,
   OnboardingActionDto,
+  UpdateOnboardingDto,
 } from './dto';
 
 const MAX_IMG_BYTES = 8 * 1024 * 1024; // 8 MB por imagen (INE / selfie)
@@ -89,6 +93,19 @@ export class OnboardingController {
   @Get(':id')
   get(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.onboarding.get(id, user.tenantId);
+  }
+
+  /** Corrige los datos de un alta abierta (tipo, nombre, correo, CURP, RFC). */
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() body: UpdateOnboardingDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.onboarding.update(id, { ...body, ...actor(user) });
+  }
+
+  /** Elimina un alta que nunca se habilitó, con su INE, su selfie y su cuenta. */
+  @Delete(':id')
+  @HttpCode(204)
+  async remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser): Promise<void> {
+    await this.onboarding.remove(id, actor(user));
   }
 
   /** INE por `multipart/form-data`: `file` (imagen) + `part` (front|back). */

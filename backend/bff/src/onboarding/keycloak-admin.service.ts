@@ -139,6 +139,20 @@ export class KeycloakAdminService {
     }
   }
 
+  /** Corrige correo y nombre visibles de la cuenta. El usuario (login) no cambia. */
+  async updateUser(id: string, patch: { email?: string; firstName?: string; lastName?: string }): Promise<void> {
+    // Igual que al deshabilitar: se reenvía la representación completa para no perder atributos (tenant).
+    const current = await this.call(`/users/${id}`);
+    if (current.status === 404) return;
+    if (!current.ok) throw new ServiceUnavailableException(`Keycloak no pudo leer la cuenta (HTTP ${current.status})`);
+    const user = (await current.json()) as Record<string, unknown>;
+    const res = await this.call(`/users/${id}`, { method: 'PUT', body: JSON.stringify({ ...user, ...patch }) });
+    if (res.status === 409) throw new AccountConflictError('email');
+    if (!res.ok && res.status !== 404) {
+      throw new ServiceUnavailableException(`Keycloak no pudo actualizar la cuenta (HTTP ${res.status})`);
+    }
+  }
+
   async deleteUser(id: string): Promise<void> {
     const res = await this.call(`/users/${id}`, { method: 'DELETE' });
     if (!res.ok && res.status !== 404) throw new ServiceUnavailableException(`Keycloak no pudo borrar la cuenta (HTTP ${res.status})`);
