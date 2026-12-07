@@ -311,6 +311,301 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MultilateralBeginResult' }
 
+  /signature-requests/{id}/ceremony:
+    get:
+      summary: Pasos previos a la firma para el firmante de la sesión
+      description: |
+        Qué exige la solicitud antes de firmar (OTP por correo o app, INE, passkey) y lo que ya cumplió el firmante;
+        con método SSH incluye el mensaje exacto a firmar con `ssh-keygen -Y sign -n prestige-firma@seguridata`.
+      operationId: getSignatureCeremony
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Estado de la ceremonia
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignatureCeremony' }
+
+  /signature-requests/{id}/otp/send:
+    post:
+      summary: Enviar el código OTP al correo del firmante
+      description: Exige SMTP configurado (503 SMTP_NOT_CONFIGURED). Un reenvío cada 60 s y 5 por hora (429). Vence en 10 minutos.
+      operationId: sendSignatureOtp
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '201':
+          description: Código enviado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  challengeId: { type: string }
+                  sentTo: { type: string, description: Correo enmascarado }
+                  expiresAt: { type: string, format: date-time }
+
+  /signature-requests/{id}/otp/verify:
+    post:
+      summary: Verificar el código (correo o app autenticadora)
+      description: Devuelve `otpVerificationId`, que se manda en `actions/sign` y se gasta ahí. 5 intentos por código.
+      operationId: verifySignatureOtp
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpVerify' }
+      responses:
+        '201':
+          description: Código correcto
+          content:
+            application/json:
+              schema: { type: object, properties: { otpVerificationId: { type: string } } }
+
+  /signature-requests/{id}/id-capture:
+    post:
+      summary: Escanear la INE (frente y reverso)
+      description: Imágenes JPG, PNG o WebP de hasta 8 MB cada una. Se guardan cifradas como evidencia SIN validar (sin OCR ni cotejo).
+      operationId: captureSignerId
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/IdCaptureUpload' }
+      responses:
+        '201':
+          description: INE guardada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdCaptureResult' }
+
+  /signature-requests/{id}/video/begin:
+    post:
+      summary: Videofirma — pedir la frase aleatoria a leer en cámara
+      operationId: beginVideoSignature
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '201':
+          description: Frase y reto
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VideoChallenge' }
+
+  /signature-requests/{id}/video/upload:
+    post:
+      summary: Videofirma — subir la grabación (WebM o MP4, hasta 40 MB)
+      description: Se transcribe con el servicio Whisper configurado (VIDEOSIGN_STT_URL) y se compara con la frase.
+      operationId: uploadVideoSignature
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/VideoUpload' }
+      responses:
+        '201':
+          description: Resultado de la comparación
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VideoUploadResult' }
+
+  /public/links/{token}/ceremony:
+    get:
+      summary: Pasos previos a la firma desde el portal externo
+      operationId: getPublicSignatureCeremony
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Estado de la ceremonia
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignatureCeremony' }
+
+  /public/links/{token}/otp/send:
+    post:
+      summary: Enviar el código OTP al correo del firmante del enlace
+      operationId: sendPublicSignatureOtp
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        '201': { description: Código enviado }
+
+  /public/links/{token}/otp/verify:
+    post:
+      summary: Verificar el código desde el portal externo
+      description: Un código erróneo cuenta como intento fallido del enlace.
+      operationId: verifyPublicSignatureOtp
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpVerify' }
+      responses:
+        '201':
+          description: Código correcto
+          content:
+            application/json:
+              schema: { type: object, properties: { otpVerificationId: { type: string } } }
+
+  /public/links/{token}/id-capture:
+    post:
+      summary: Escanear la INE desde el portal externo
+      operationId: capturePublicSignerId
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/IdCaptureUpload' }
+      responses:
+        '201':
+          description: INE guardada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdCaptureResult' }
+
+  /public/links/{token}/video/begin:
+    post:
+      summary: Videofirma desde el portal externo — pedir la frase
+      operationId: beginPublicVideoSignature
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        '201':
+          description: Frase y reto
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VideoChallenge' }
+
+  /public/links/{token}/video/upload:
+    post:
+      summary: Videofirma desde el portal externo — subir la grabación
+      operationId: uploadPublicVideoSignature
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/VideoUpload' }
+      responses:
+        '201':
+          description: Resultado de la comparación
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VideoUploadResult' }
+
+  /public/verify/{code}:
+    get:
+      summary: Verificador público del QR impreso en el PDF
+      description: |
+        Público a propósito: lo abre quien tiene el documento. Devuelve título, estado, firmantes (nombre, método y
+        fecha; sin correos), los SHA-256 del original y de la copia vigente, y la verificación del manifiesto si ya
+        está sellado. 30 consultas por minuto.
+      operationId: verifyByQrCode
+      security: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{16}$' } }
+      responses:
+        '200': { description: Resultado de la verificación }
+        '404': { description: Código no encontrado }
+
+  /me/security:
+    get:
+      summary: Estado de la app autenticadora y llaves SSH del usuario
+      operationId: getMySecurity
+      responses:
+        '200': { description: Estado }
+
+  /me/totp/begin:
+    post:
+      summary: Alta de app autenticadora — genera secreto y QR (step-up)
+      operationId: beginTotpEnrollment
+      responses:
+        '201':
+          description: URI otpauth, QR en data URL y secreto en base32 para captura manual
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  otpauthUri: { type: string }
+                  qrDataUrl: { type: string }
+                  secret: { type: string }
+
+  /me/totp/confirm:
+    post:
+      summary: Confirmar la app autenticadora con un código
+      operationId: confirmTotpEnrollment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, pattern: '^\d{6}$' } } }
+      responses:
+        '201': { description: Confirmada }
+
+  /me/totp/remove:
+    post:
+      summary: Quitar la app autenticadora (exige un código vigente)
+      operationId: removeTotpEnrollment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, pattern: '^\d{6}$' } } }
+      responses:
+        '201': { description: Quitada }
+
+  /me/ssh-keys:
+    get:
+      summary: Llaves SSH registradas del usuario
+      operationId: listMySshKeys
+      responses:
+        '200': { description: Llaves }
+    post:
+      summary: Registrar una llave pública SSH (ed25519, RSA ≥ 2048, ECDSA)
+      operationId: addMySshKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [publicKey]
+              properties:
+                label: { type: string, maxLength: 80 }
+                publicKey: { type: string, maxLength: 16000, description: Línea de `~/.ssh/id_ed25519.pub` }
+      responses:
+        '201': { description: Registrada }
+        '409': { description: Ya registrada o tope de 10 }
+
+  /me/ssh-keys/{id}:
+    delete:
+      summary: Quitar una llave SSH
+      operationId: removeMySshKey
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Quitada }
+
   /signature-requests/{id}/status:
     get:
       summary: Consultar estatus de una solicitud de firma
@@ -2902,8 +3197,24 @@ components:
             Métodos de firma autorizados para esta solicitud; cada firmante elige uno de estos al firmar.
             MULTILATERAL es todo o nada: no se puede combinar con otros métodos (400 MULTILATERAL_EXCLUSIVE)
             y exige que el servicio de firma multilateral esté configurado.
-          items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
+          items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL, SSH, CERTIFICADO_UNICO, VIDEOFIRMA] }
         order: { type: string, enum: [SECUENCIAL, PARALELO] }
+        slaHours:
+          type: integer
+          minimum: 1
+          maximum: 8760
+          description: Plazo para firmar en horas (la web permite elegir horas o días; 365 días = 8760 h).
+        otpChannel:
+          type: string
+          enum: [NONE, EMAIL, TOTP]
+          description: |
+            Candado OTP de cada paso de firma (ADR-009, verificación). EMAIL = código de 6 dígitos al correo del
+            firmante (exige SMTP); TOTP = código de la app autenticadora del usuario interno. Sin OTP válido el
+            `sign` responde 403 OTP_REQUIRED / 409 OTP_VERIFICATION_INVALID.
+        requireIdScan:
+          type: boolean
+          description: Exige escanear la INE (frente y reverso) antes de firmar. Se guarda como evidencia SIN validar.
+        requirePasskey: { type: boolean }
         requestedBy: { type: string }
         requestedByName: { type: string }
         signers:
@@ -2929,7 +3240,7 @@ components:
                   type: array
                   minItems: 1
                   maxItems: 6
-                  items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
+                  items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL, SSH, CERTIFICADO_UNICO, VIDEOFIRMA] }
         signerRule:
           description: ADR-009. Atajo — la misma regla Y/O para todos los firmantes que no traen `methods` propia.
           type: array
@@ -2939,15 +3250,36 @@ components:
             type: array
             minItems: 1
             maxItems: 6
-            items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
+            items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL, SSH, CERTIFICADO_UNICO, VIDEOFIRMA] }
 
     SignAction:
       type: object
       required: [signerId, method]
       properties:
         signerId: { type: string }
-        method: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
+        method: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL, SSH, CERTIFICADO_UNICO, VIDEOFIRMA] }
         consentVersion: { type: string }
+        otpVerificationId:
+          type: string
+          maxLength: 200
+          description: Verificación OTP (`otp/verify`) que se gasta en esta firma si la solicitud exige OTP.
+        passkeyAssertionId: { type: string, maxLength: 200 }
+        sshSignature:
+          type: string
+          maxLength: 20000
+          description: |
+            SSH. Contenido del `.sig` de `ssh-keygen -Y sign -n prestige-firma@seguridata` sobre el mensaje de
+            `GET .../ceremony` (`sshMessage`). Usuarios internos: la llave debe estar registrada en `/me/ssh-keys`.
+        videoChallengeId:
+          type: string
+          maxLength: 200
+          description: VIDEOFIRMA. Reto con la frase ya verificada por `video/upload`.
+        dynamicSignature:
+          type: string
+          maxLength: 900000
+          description: |
+            AUTOGRAFA (multipart). JSON `prestige-dynsig/v1` con los trazos `[x, y, t, presión]`; se cifra a la llave
+            de custodia (DYNSIG_ESCROW_PUBLIC_KEY) y se incrusta en el PDF.
         multilateralPkcs7:
           type: string
           format: byte
@@ -2972,9 +3304,79 @@ components:
           type: string
           maxLength: 200
           description: Obligatorio si la solicitud exige passkey. Se comprueba sin gastarla (se gasta al firmar con la firma multilateral).
+        otpVerificationId:
+          type: string
+          maxLength: 200
+          description: Obligatorio si la solicitud exige OTP. Se comprueba sin gastarla (se gasta al firmar).
         consentAccepted:
           type: boolean
           description: Acepta el consentimiento versionado. Sin él debe existir una aceptación previa; si no, 400 y no se pide el hash al servicio.
+
+    SignatureCeremony:
+      type: object
+      properties:
+        otpChannel: { type: string, enum: [NONE, EMAIL, TOTP] }
+        emailOtpAvailable: { type: boolean, description: Hay SMTP configurado }
+        totpEnrolled: { type: boolean, nullable: true }
+        requireIdScan: { type: boolean }
+        idScan:
+          type: object
+          properties:
+            captured: { type: boolean }
+            capturedAt: { type: string, format: date-time, nullable: true }
+            validated: { type: boolean }
+        requirePasskey: { type: boolean }
+        ssh:
+          type: object
+          nullable: true
+          properties:
+            namespace: { type: string }
+            message: { type: string, description: Texto exacto a firmar (terminado en salto de línea) }
+        videoAvailable: { type: boolean, nullable: true }
+
+    OtpVerify:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, pattern: '^\d{6}$' }
+        challengeId: { type: string, description: Obligatorio con código por correo (lo devuelve otp/send) }
+
+    IdCaptureUpload:
+      type: object
+      required: [front, back]
+      properties:
+        front: { type: string, format: binary }
+        back: { type: string, format: binary }
+
+    IdCaptureResult:
+      type: object
+      properties:
+        capturedAt: { type: string, format: date-time }
+        validated: { type: boolean, enum: [false] }
+        frontSha256: { type: string }
+        backSha256: { type: string }
+
+    VideoChallenge:
+      type: object
+      properties:
+        challengeId: { type: string }
+        phrase: { type: string }
+        expiresAt: { type: string, format: date-time }
+
+    VideoUpload:
+      type: object
+      required: [challengeId, file]
+      properties:
+        challengeId: { type: string }
+        file: { type: string, format: binary }
+
+    VideoUploadResult:
+      type: object
+      properties:
+        matched: { type: boolean }
+        score: { type: number }
+        threshold: { type: number }
+        transcript: { type: string }
 
     MultilateralBeginResult:
       oneOf:
@@ -2995,7 +3397,7 @@ components:
         status: { type: string, enum: [PENDIENTE, EN_FIRMA, COMPLETADA, RECHAZADA, EXPIRADA] }
         methods:
           type: array
-          items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
+          items: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL, SSH, CERTIFICADO_UNICO, VIDEOFIRMA] }
         requestedBy: { type: string }
         requestedByName: { type: string }
         createdAt: { type: string, format: date-time }
@@ -3010,7 +3412,7 @@ components:
               role: { type: string, enum: [FIRMANTE, REVISOR] }
               status: { type: string, enum: [PENDIENTE, FIRMADO, RECHAZADO] }
               signedAt: { type: string, format: date-time, nullable: true }
-              usedMethod: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL] }
+              usedMethod: { type: string, enum: [DIGITAL, AUTOGRAFA, BIOMETRICA, ACCEPT, PASSKEY, MULTILATERAL, SSH, CERTIFICADO_UNICO, VIDEOFIRMA] }
 
     LookupColumn:
       type: object
@@ -3583,12 +3985,14 @@ components:
             - ACCEPT
             - AUTOGRAFA
             - DIGITAL
-        kycPolicy:
+        otpChannel:
           type: string
           enum:
           - NONE
-          - ONCE
-          - EVERY_SIGN
+          - EMAIL
+          - TOTP
+        requireIdScan:
+          type: boolean
         requirePasskey:
           type: boolean
         attachmentSpecs:
@@ -3704,12 +4108,14 @@ components:
             - ACCEPT
             - AUTOGRAFA
             - DIGITAL
-        kycPolicy:
+        otpChannel:
           type: string
           enum:
           - NONE
-          - ONCE
-          - EVERY_SIGN
+          - EMAIL
+          - TOTP
+        requireIdScan:
+          type: boolean
         requirePasskey:
           type: boolean
         attachmentSpecs:
@@ -3754,12 +4160,14 @@ components:
             - ACCEPT
             - AUTOGRAFA
             - DIGITAL
-        kycPolicy:
+        otpChannel:
           type: string
           enum:
           - NONE
-          - ONCE
-          - EVERY_SIGN
+          - EMAIL
+          - TOTP
+        requireIdScan:
+          type: boolean
         requirePasskey:
           type: boolean
         attachmentSpecs:
