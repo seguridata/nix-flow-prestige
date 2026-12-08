@@ -534,6 +534,13 @@ model PasskeyCredential {
   publicKey    Bytes
   counter      BigInt   @default(0)
   transports   String[]
+  /// Nombre que el usuario le da en «Mi seguridad» (p. ej. «Laptop de trabajo»).
+  label        String?
+  /// Última aserción verificada con esta credencial.
+  lastUsedAt   DateTime?
+  /// Revocada por el usuario: ya no sirve para firmar, pero la fila (y su llave pública) se conserva para que las
+  /// pruebas «passkey ligada al documento» de firmas anteriores sigan siendo verificables.
+  revokedAt    DateTime?
   createdAt    DateTime @default(now())
 
   @@index([tenantId, userId])

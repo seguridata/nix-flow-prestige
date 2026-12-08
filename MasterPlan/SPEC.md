@@ -146,13 +146,15 @@ Librería server: `@simplewebauthn/server`.
 Client: `@simplewebauthn/browser`.
 
 ```
-POST /v1/webauthn/register/begin    (usuario interno)
-POST /v1/webauthn/register/finish
+GET    /v1/me/passkeys                (usuario interno, «Mi seguridad»; solo vigentes)
+POST   /v1/me/passkeys/begin          (step-up 300 s)
+POST   /v1/me/passkeys/finish         { response, label? } (step-up 300 s)
+DELETE /v1/me/passkeys/:id            revoca (revokedAt), no borra: la llave pública verifica firmas pasadas
 POST /v1/sign/:token/passkey/begin  challenge = sha256(frozenHash || envelopeId || nonce)
 POST /v1/sign/:token/passkey/finish
 ```
 
-Persistir: `PasskeyCredential { userId?, recipientId?, credentialId, publicKey, counter, transports }`.
+Persistir: `PasskeyCredential { userId?, recipientId?, credentialId, publicKey, counter, transports, label?, lastUsedAt?, revokedAt? }`. Una revocada no se ofrece ni se acepta al firmar.
 
 Passkey **no** produce PAdES. Produce evento `PASSKEY_ASSERTED` + se permite `complete`.
 

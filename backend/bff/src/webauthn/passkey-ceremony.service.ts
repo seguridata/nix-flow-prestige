@@ -44,6 +44,8 @@ export class PasskeyCeremonyService {
         // El registro interno guarda `userId` (= actorId); `signerId` queda
         // para credenciales atadas a un firmante externo. Se aceptan ambos.
         OR: [{ userId: params.signerId }, { signerId: params.signerId }],
+        // Una passkey revocada en «Mi seguridad» ya no se ofrece al navegador.
+        revokedAt: null,
       },
       select: { credentialId: true, transports: true },
     });
@@ -129,6 +131,9 @@ export class PasskeyCeremonyService {
     if (credential.userId !== assertion.signerId && credential.signerId !== assertion.signerId) {
       throw new ForbiddenException('La passkey no pertenece a este firmante');
     }
+    if (credential.revokedAt) {
+      throw new ForbiddenException('Esta passkey fue revocada; usa otra o registra una nueva en Mi seguridad');
+    }
 
     const verification = await verifyAuthenticationResponse({
       response: params.response,
@@ -187,6 +192,10 @@ export class PasskeyCeremonyService {
     if (claimed.count !== 1) {
       throw new ConflictException('Esta verificación de passkey ya se resolvió');
     }
+    await this.prisma.passkeyCredential.updateMany({
+      where: { id: credential.id, tenantId: assertion.tenantId },
+      data: { lastUsedAt: new Date() },
+    });
 
     await this.collab.audit({
       signatureRequestId: assertion.signatureRequestId,
