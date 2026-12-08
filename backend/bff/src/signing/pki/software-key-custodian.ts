@@ -1,8 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import forge from 'node-forge';
-import { buildP12, ensureCaChain, issueLeaf, loadCaChain } from './ca';
+import { buildP12, describeCert, ensureCaChain, issueLeaf, loadCaChain } from './ca';
 import type { KeyCustodian, SigningMaterial } from './key-custodian';
 
 const PKI_DIR = () => process.env.PKI_DIR ?? join(process.cwd(), 'pki');
@@ -128,16 +127,4 @@ export class SoftwareKeyCustodian implements KeyCustodian {
     this.cache.set(cacheKey, material);
     return material;
   }
-}
-
-function describeCert(cert: forge.pki.Certificate) {
-  const name = (o: forge.pki.Certificate['subject']) =>
-    o.attributes.map((a) => `${a.shortName ?? a.name}=${a.value}`).join(', ');
-  return {
-    serialNumber: cert.serialNumber,
-    subject: name(cert.subject),
-    issuer: name(cert.issuer),
-    notBefore: cert.validity.notBefore.toISOString(),
-    notAfter: cert.validity.notAfter.toISOString(),
-  };
 }

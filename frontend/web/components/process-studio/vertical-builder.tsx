@@ -14,6 +14,7 @@ import {
   RoutePanel,
   SentenceChip,
   SentenceRow,
+  SortableSentenceList,
   type RouteStop,
 } from "@/components/flow/sentence";
 import { Button } from "@/components/ui/button";
@@ -100,6 +101,12 @@ export function VerticalBuilder({
     const target = i + direction;
     if (target < 0 || target >= next.length) return;
     [next[i], next[target]] = [next[target]!, next[i]!];
+    onChange({ ...value, steps: next });
+  };
+  const reorder = (from: number, to: number) => {
+    const next = [...value.steps];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item!);
     onChange({ ...value, steps: next });
   };
   const addStep = () =>
@@ -278,13 +285,14 @@ export function VerticalBuilder({
               )}
             </div>
           ) : (
-            <ol className="mt-5 space-y-3">
+            <SortableSentenceList className="mt-5" ids={value.steps.map((s) => s.id)} onReorder={reorder}>
               {value.steps.map((step, i) => {
                 const panelId = `etapa-panel-${step.id}`;
                 const conditions = step.when ?? [];
                 return (
                   <SentenceRow
                     key={step.id}
+                    sortableId={readOnly ? undefined : step.id}
                     n={i + 1}
                     actions={
                       readOnly ? null : (
@@ -485,7 +493,7 @@ export function VerticalBuilder({
                   </SentenceRow>
                 );
               })}
-            </ol>
+            </SortableSentenceList>
           )}
           {!readOnly && value.steps.length > 0 && (
             <Button

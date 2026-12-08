@@ -38,6 +38,7 @@ export interface OnboardingCaseView {
   ineHash?: string | null;
   livenessHash?: string | null;
   createdAt: string;
+  updatedAt?: string;
   requestedByName?: string | null;
 }
 
@@ -279,6 +280,19 @@ export function onboardingAuditLine(e: OnboardingAuditEvent): OnboardingAuditLin
         detail: [text ? `modo: ${text.label.toLowerCase()}` : undefined, notes ? `motivo: ${notes}` : undefined]
           .filter(Boolean)
           .join(" · ") || undefined,
+        human: true,
+        actor,
+      };
+    }
+    case "ONBOARDING_UPDATED": {
+      const FIELD: Record<string, string> = { kind: "tipo", fullName: "nombre", email: "correo", curp: "CURP", rfc: "RFC" };
+      const fields = Array.isArray(p.fields) ? (p.fields as unknown[]).map((f) => FIELD[String(f)] ?? String(f)) : [];
+      return {
+        title: "Datos corregidos",
+        detail:
+          [fields.length ? joinEs(fields) : undefined, p.ineVerificationReset === true ? "la INE debe verificarse otra vez" : undefined]
+            .filter(Boolean)
+            .join(" · ") || undefined,
         human: true,
         actor,
       };

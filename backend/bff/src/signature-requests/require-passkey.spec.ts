@@ -49,7 +49,9 @@ function makeService(opts: { requirePasskey: boolean; consumeOk: boolean }) {
       if (!opts.consumeOk) throw new Error('aserción inválida');
       return { credentialId: 'cred-1' };
     }),
+    documentBoundProof: vi.fn(async () => ({ format: 'prestige-passkey-document-bound/v1', documentHash: 'h' })),
   } as unknown as PasskeyCeremonyService;
+  const proofs = { record: vi.fn(async () => ({})) };
   const signing = {
     sign: vi.fn(async () => ({
       algorithm: 'x',
@@ -76,8 +78,13 @@ function makeService(opts: { requirePasskey: boolean; consumeOk: boolean }) {
     undefined as never,
     undefined as never,
     passkeys,
+    undefined as never,
+    undefined as never,
+    { consume: vi.fn(), assertUsable: vi.fn() } as never,
+    { assertCaptured: vi.fn() } as never,
+    proofs as never,
   );
-  return { svc, passkeys, signing };
+  return { svc, passkeys, signing, proofs };
 }
 
 describe('SignatureRequestsService.sign — gate requirePasskey', () => {
@@ -90,7 +97,7 @@ describe('SignatureRequestsService.sign — gate requirePasskey', () => {
   });
 
   it('deja pasar ACCEPT con una aserción válida cuando requirePasskey=true', async () => {
-    const { svc, passkeys, signing } = makeService({ requirePasskey: true, consumeOk: true });
+    const { svc, passkeys, signing, proofs } = makeService({ requirePasskey: true, consumeOk: true });
     await svc.signFromPublicLink('sr-1', {
       signerId: 'maria',
       method: 'ACCEPT',
@@ -104,6 +111,11 @@ describe('SignatureRequestsService.sign — gate requirePasskey', () => {
       signerId: 'maria',
     });
     expect(signing.sign).toHaveBeenCalled();
+    // La prueba de la passkey ligada al documento queda registrada para el manifiesto.
+    expect(proofs.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: 'PASSKEY_DOCUMENT_BOUND', signatureRequestId: 'sr-1', signerId: 'maria' }),
+    );
   });
 
   it('no exige passkey cuando requirePasskey=false', async () => {

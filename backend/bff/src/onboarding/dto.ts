@@ -85,3 +85,32 @@ export class AttachIneDto {
   @IsIn(['front', 'back'])
   part!: 'front' | 'back';
 }
+
+/** Corrección de datos de un alta abierta. Todo es opcional; solo cambia lo que llega. El usuario de acceso no cambia. */
+export class UpdateOnboardingDto {
+  @IsOptional()
+  @IsIn(KINDS)
+  kind?: (typeof KINDS)[number];
+
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(160)
+  fullName?: string;
+
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  /** Cadena vacía borra el dato. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(18)
+  curp?: string;
+
+  /** Cadena vacía borra el dato. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(13)
+  rfc?: string;
+}

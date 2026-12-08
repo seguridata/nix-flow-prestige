@@ -85,7 +85,7 @@ describe('buildFormPdf', () => {
     const variables = vars(60);
     const r = await buildFormPdf({ name: 'Formato largo', variables, steps, attachmentSpecs: specs });
     const out = parseTemplateMeta(
-      { name: 'Formato largo', flow: flowOf(variables), fields: r.fields, signatureBoxes: r.signatureBoxes, methods: ['ACCEPT'], kycPolicy: 'NONE', requirePasskey: false, attachmentSpecs: specs },
+      { name: 'Formato largo', flow: flowOf(variables), fields: r.fields, signatureBoxes: r.signatureBoxes, methods: ['ACCEPT'], otpChannel: 'NONE', requireIdScan: false, requirePasskey: false, attachmentSpecs: specs },
       r.pageCount,
     );
     expect(out.errors).toEqual([]);

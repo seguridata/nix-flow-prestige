@@ -12,13 +12,15 @@ import {
   Post,
   Res,
   UploadedFile,
+  UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
 import { runAsSystem } from '../prisma/tenant-guard';
+import { runWithTenant } from '../prisma/rls';
 import { PrismaService } from '../prisma/prisma.service';
 import { OneTimeLinkService } from '../notifications/one-time-link.service';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
@@ -26,7 +28,19 @@ import { DocumentsService } from '../documents/documents.service';
 import { allowedMethodsForRequest } from './allowed-methods';
 import { allowedMethodsForSigner, effectiveRule, pendingSteps } from './method-rule';
 import { SignatureRequestsService } from './signature-requests.service';
-import { ConsentAcceptDto, MultilateralBeginDto, PasskeyFinishDto, PublicRejectDto, SignActionDto, multilateralFrom } from './dto';
+import {
+  ConsentAcceptDto,
+  MultilateralBeginDto,
+  OtpVerifyDto,
+  PasskeyFinishDto,
+  PublicRejectDto,
+  SignActionDto,
+  VideoUploadDto,
+  multilateralFrom,
+} from './dto';
+import { SignatureCeremonyService } from './signature-ceremony.service';
+import { ID_IMAGE_MAX_BYTES } from '../ceremony/id-capture.service';
+import { VIDEO_MAX_BYTES } from '../ceremony/video/video-sign.service';
 
 const MAX_STROKE_BYTES = 2 * 1024 * 1024;
 
@@ -53,7 +67,15 @@ export class PublicSignController {
     private readonly prisma: PrismaService,
     private readonly passkeys: PasskeyCeremonyService,
     private readonly documents: DocumentsService,
+    private readonly ceremony: SignatureCeremonyService,
   ) {}
+
+  /** Enlace vivo de firma → solicitud, tenant y firmante. No consume el enlace. */
+  private async signingLink(token: string) {
+    const link = await this.links.resolve(token);
+    if (link.purpose !== 'sign' || !link.signatureRequestId) throw new BadRequestException('El enlace no sirve para firmar');
+    return { signatureRequestId: link.signatureRequestId, signerId: link.signerId, tenantId: await this.tenantForLink(link.signatureRequestId) };
+  }
 
   /**
    * Ejecuta una operación que valida credenciales con un enlace vivo y, si
@@ -110,7 +132,63 @@ export class PublicSignController {
       signerName: signer?.delegatedToName ?? signer?.name ?? null,
       requestedByName: request?.requestedByName ?? null,
       requirePasskey: request?.requirePasskey ?? false,
+      otpChannel: request?.otpChannel ?? 'NONE',
+      requireIdScan: request?.requireIdScan ?? false,
     };
+  }
+
+  @Public()
+  @Get(':token/ceremony')
+  async ceremonyStatus(@Param('token') token: string) {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, () => this.ceremony.status(l.signatureRequestId, l.tenantId, l.signerId));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @Post(':token/otp/send')
+  async otpSend(@Param('token') token: string) {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, () => this.ceremony.sendOtp(l.signatureRequestId, l.tenantId, l.signerId));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':token/otp/verify')
+  async otpVerify(@Param('token') token: string, @Body() body: OtpVerifyDto) {
+    const l = await this.signingLink(token);
+    return this.guarded(token, () => runWithTenant(l.tenantId, () => this.ceremony.verifyOtp(l.signatureRequestId, l.tenantId, l.signerId, body)));
+  }
+
+  @Public()
+  @Post(':token/id-capture')
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'front', maxCount: 1 }, { name: 'back', maxCount: 1 }], { limits: { fileSize: ID_IMAGE_MAX_BYTES } }),
+  )
+  async idCapture(
+    @Param('token') token: string,
+    @UploadedFiles() files: { front?: Express.Multer.File[]; back?: Express.Multer.File[] },
+  ) {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, () =>
+      this.ceremony.captureId(l.signatureRequestId, l.tenantId, l.signerId, { front: files?.front?.[0]?.buffer, back: files?.back?.[0]?.buffer }),
+    );
+  }
+
+  @Public()
+  @Post(':token/video/begin')
+  async videoBegin(@Param('token') token: string) {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, () => this.ceremony.videoBegin(l.signatureRequestId, l.tenantId, l.signerId));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @Post(':token/video/upload')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: VIDEO_MAX_BYTES } }))
+  async videoUpload(@Param('token') token: string, @Body() body: VideoUploadDto, @UploadedFile() file?: Express.Multer.File) {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, () => this.ceremony.videoUpload(l.signatureRequestId, l.tenantId, l.signerId, body.challengeId, file?.buffer));
   }
 
   @Public()
@@ -190,6 +268,10 @@ export class PublicSignController {
           biometricSessionId: body.biometricSessionId,
           passkeyAssertionId: body.passkeyAssertionId,
           multilateral: multilateralFrom(body),
+          otpVerificationId: body.otpVerificationId,
+          sshSignature: body.sshSignature,
+          videoChallengeId: body.videoChallengeId,
+          dynamicSignature: body.dynamicSignature,
           ip,
           userAgent,
         },
@@ -237,6 +319,7 @@ export class PublicSignController {
         signerId: link.signerId,
         certificate: body.certificate,
         passkeyAssertionId: body.passkeyAssertionId,
+        otpVerificationId: body.otpVerificationId,
         consentAccepted: body.consentAccepted,
         ip,
         userAgent,

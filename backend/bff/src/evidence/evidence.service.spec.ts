@@ -52,6 +52,8 @@ function makeService(events: Record<string, unknown>[], attachments: Record<stri
     processAuditEvent: {
       findMany: async () => events,
     },
+    signerIdCapture: { findMany: async () => [] },
+    signatureCeremonyProof: { findMany: async () => [] },
   } as unknown as PrismaService;
 
   const storage = {

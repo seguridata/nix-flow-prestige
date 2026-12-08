@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import type { DocumentTemplate, KycPolicy, Prisma, SignatureMethod } from '@prisma/client';
+import type { DocumentTemplate, OtpChannel, Prisma, SignatureMethod } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, assertTenantKey } from '../storage/storage.service';
@@ -204,7 +204,8 @@ export class DocumentTemplatesService {
       category: current.category,
       flow: current.flow,
       methods: current.methods,
-      kycPolicy: current.kycPolicy,
+      otpChannel: current.otpChannel,
+      requireIdScan: current.requireIdScan,
       requirePasskey: current.requirePasskey,
       flowKey: current.flowKey,
       flowVersion: current.flowVersion,
@@ -291,7 +292,8 @@ export class DocumentTemplatesService {
       signatureBoxes: current.signatureBoxes,
       flow: current.flow,
       methods: current.methods,
-      kycPolicy: current.kycPolicy,
+      otpChannel: current.otpChannel,
+      requireIdScan: current.requireIdScan,
       requirePasskey: current.requirePasskey,
       flowKey: current.flowKey,
       flowVersion: current.flowVersion,
@@ -443,7 +445,8 @@ export class DocumentTemplatesService {
       tenantId: actor.tenantId,
       signers: signers.map((s) => ({ signerId: s.signerId, name: s.name, email: s.email, role: s.role })),
       requirePasskey: t.requirePasskey,
-      kycPolicy: t.kycPolicy as KycPolicy,
+      otpChannel: t.otpChannel,
+      requireIdScan: t.requireIdScan,
     }, t.flowKey || t.flowVersion != null ? { documentTemplateId: t.id } : undefined);
 
     if (attached.length) {
@@ -525,7 +528,8 @@ export class DocumentTemplatesService {
       flowKey: meta.flowKey ?? null,
       flowVersion: meta.flowVersion ?? null,
       methods: meta.methods as SignatureMethod[],
-      kycPolicy: meta.kycPolicy as KycPolicy,
+      otpChannel: meta.otpChannel as OtpChannel,
+      requireIdScan: meta.requireIdScan,
       requirePasskey: meta.requirePasskey,
       attachmentSpecs: meta.attachmentSpecs as unknown as Prisma.InputJsonValue,
     };

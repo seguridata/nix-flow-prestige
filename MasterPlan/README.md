@@ -22,5 +22,7 @@ Referencia técnica:
 | [`MCP-OAUTH.md`](MCP-OAUTH.md) | Servidor MCP de lectura con OAuth/PKCE y cómo validarlo. |
 | [`PAGINACION-BANDEJA.md`](PAGINACION-BANDEJA.md) | Paginación por cursor de formatos, bandeja y enviados. |
 | [`P2-KMS.md`](P2-KMS.md) | Paso a HSM/PKCS#11 y constancia, cuando se abra. |
+| [`METODOS-DE-FIRMA.md`](METODOS-DE-FIRMA.md) | OTP por correo y TOTP, INE, certificado de un solo uso, SSH, videofirma, QR verificador: configuración y lo descartado. |
+| [`FIRMA-DINAMICA.md`](FIRMA-DINAMICA.md) | Formato `prestige-dynsig/v1`, cifrado de custodia y peritaje. |
 
 Documentación fuera de esta carpeta: `README.md` raíz (cómo levantar el stack), `deploy/` (Kubernetes y validación local), `backend/infra/` (correo, despliegue por tenant, interoperabilidad Adobe), `Documentacion/` (informes de definición, arquitectura, stack, seguridad, procesos y multitenant) y `docs/datos-sensibles.md`.

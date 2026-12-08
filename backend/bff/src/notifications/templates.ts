@@ -142,4 +142,21 @@ export const templates = {
       ),
     };
   },
+
+  /** Código de un solo uso para confirmar una firma (candado OTP por correo). Sin enlace: el código se teclea. */
+  otpCode(p: { signerName?: string; documentTitle: string; code: string; minutes: number }): Rendered {
+    return {
+      subject: subj(`Tu código para firmar: ${p.code}`),
+      html: shell(
+        'Código de verificación',
+        `<tr><td>Hola${p.signerName ? ` ${esc(p.signerName)}` : ''},</td></tr>
+         <tr><td style="padding-top:8px">Usa este código para confirmar tu firma de
+           <strong>${esc(p.documentTitle)}</strong>:</td></tr>
+         <tr><td style="padding:16px 0;font-size:30px;font-weight:700;letter-spacing:8px;font-family:Consolas,monospace">
+           ${esc(p.code)}</td></tr>
+         <tr><td style="font-size:13px;color:${BRAND.gray}">Vence en ${esc(p.minutes)} minutos y sirve una sola vez.
+           Si no estás firmando este documento, ignora este correo y no compartas el código con nadie.</td></tr>`,
+      ),
+    };
+  },
 };

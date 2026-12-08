@@ -10,6 +10,9 @@ import {
   type MultilateralBeginResult,
 } from './multilateral.adapter';
 import { PasskeySignerAdapter } from './passkey.adapter';
+import { SshSignerAdapter } from './ssh.adapter';
+import { OneTimeCertSignerAdapter } from './one-time-cert.adapter';
+import { VideoSignerAdapter } from './video.adapter';
 import type {
   ReconcileResult,
   SignCommand,
@@ -31,6 +34,9 @@ export class SigningRouter {
     accept: AcceptSignerAdapter,
     passkey: PasskeySignerAdapter,
     multilateral: MultilateralSignerAdapter,
+    ssh: SshSignerAdapter,
+    oneTimeCert: OneTimeCertSignerAdapter,
+    video: VideoSignerAdapter,
   ) {
     this.multilateral = multilateral;
     this.byMethod = {
@@ -40,6 +46,9 @@ export class SigningRouter {
       ACCEPT: accept,
       PASSKEY: passkey,
       MULTILATERAL: multilateral,
+      SSH: ssh,
+      CERTIFICADO_UNICO: oneTimeCert,
+      VIDEOFIRMA: video,
     };
   }
 

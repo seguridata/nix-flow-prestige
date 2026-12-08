@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 
-import { SentenceChip, SentenceRow } from "@/components/flow/sentence";
+import { SentenceChip, SentenceRow, SortableSentenceList } from "@/components/flow/sentence";
 import { PersonPicker } from "@/components/formats/person-picker";
 import { QueryBuilder, selectClass } from "@/components/lookup/query-builder";
 import { Button } from "@/components/ui/button";
@@ -287,10 +287,10 @@ export function FlowEditor({ value, onChange }: { value: Flow; onChange: (f: Flo
           A quién se envía y en qué orden
         </h2>
         <p className="mt-0.5 text-sm text-muted-foreground">
-          Cada oración es un paso. Toca un recuadro para cambiarlo y usa las flechas para mover el paso. Un paso con condición solo aplica cuando se cumple.
+          Cada oración es un paso. Toca un recuadro para cambiarlo y arrastra el número (o usa las flechas) para mover el paso. Un paso con condición solo aplica cuando se cumple.
         </p>
 
-        <ol className="mt-3 space-y-3">
+        <SortableSentenceList className="mt-3" ids={value.steps.map((s) => s.id)} onReorder={move}>
           {value.steps.map((s, i) => (
             <StepSentence
               key={s.id}
@@ -307,7 +307,7 @@ export function FlowEditor({ value, onChange }: { value: Flow; onChange: (f: Flo
               canRemove={value.steps.length > 1}
             />
           ))}
-        </ol>
+        </SortableSentenceList>
 
         <Button
           type="button"
@@ -421,6 +421,7 @@ function StepSentence({
   return (
     <SentenceRow
       n={n}
+      sortableId={step.id}
       actions={
         <>
           <Button type="button" variant="ghost" size="icon" className={rowAction} aria-label={`Subir el paso ${n}`} disabled={index === 0} onClick={() => onMove(-1)}>

@@ -13,6 +13,9 @@ export const METHOD_LABELS: Record<SignatureMethod, string> = {
   ACCEPT: "Acepto",
   PASSKEY: "Passkey",
   MULTILATERAL: "Multilateral",
+  SSH: "Llave SSH",
+  CERTIFICADO_UNICO: "Certificado de un solo uso",
+  VIDEOFIRMA: "Videofirma",
 };
 
 /** Texto legible: «Digital y (Acepto o Autógrafa)». */

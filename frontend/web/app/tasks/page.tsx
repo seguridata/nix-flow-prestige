@@ -17,6 +17,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ViewToggle } from "@/components/ui/view-toggle";
 import { cn } from "@/libs/utils";
 import { apiClient } from "@/services/api-client";
 import { clearOutOfOffice, fetchOutOfOffice, setOutOfOffice } from "@/services/availability-service";
@@ -266,7 +267,9 @@ export default function TasksPage() {
   const [view, setView] = useState<"list" | "board">("list");
   const tasks = useQuery({
     queryKey: ["human-tasks", signerId],
-    queryFn: () => apiClient.get<Task[]>(`/tasks?assignee=${encodeURIComponent(signerId)}`),
+    // El BFF ya filtra por el usuario del token y su ValidationPipe rechaza parámetros desconocidos
+    // (forbidNonWhitelisted): mandar `?assignee=` respondía 400 y la página mostraba «No pudimos cargar tus tareas».
+    queryFn: () => apiClient.get<Task[]>("/tasks"),
   });
   const complete = useMutation({
     mutationFn: (id: string) => apiClient.post(`/tasks/${id}/complete`, { outcome: "COMPLETADA" }),
@@ -304,28 +307,15 @@ export default function TasksPage() {
                 : "Aquí aparecen las tareas de los procesos que te asignan."
           }
           actions={
-            <div role="group" aria-label="Forma de ver las tareas" className="inline-flex rounded-md border border-border bg-background p-0.5">
-              {(
-                [
-                  { id: "list", label: "Lista", icon: List },
-                  { id: "board", label: "Tablero", icon: LayoutGrid },
-                ] as const
-              ).map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  aria-pressed={view === o.id}
-                  onClick={() => setView(o.id)}
-                  className={cn(
-                    "inline-flex min-h-11 items-center gap-2 rounded-[6px] px-3.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    view === o.id ? "bg-foreground font-medium text-background" : "text-foreground hover:bg-muted",
-                  )}
-                >
-                  <o.icon className="size-4" aria-hidden />
-                  {o.label}
-                </button>
-              ))}
-            </div>
+            <ViewToggle
+              label="Forma de ver las tareas"
+              value={view}
+              onChange={setView}
+              options={[
+                { id: "list", label: "Lista", icon: List },
+                { id: "board", label: "Tablero", icon: LayoutGrid },
+              ]}
+            />
           }
         />
 

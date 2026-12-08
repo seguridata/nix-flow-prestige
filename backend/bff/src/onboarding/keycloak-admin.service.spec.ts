@@ -132,4 +132,25 @@ describe('KeycloakAdminService', () => {
     respond = () => new Response(null, { status: 404 });
     await expect(new KeycloakAdminService().disableUser('nada')).resolves.toBeUndefined();
   });
+
+  it('updateUser corrige correo y nombre sin perder atributos ni cambiar el usuario', async () => {
+    respond = (_url, init) =>
+      init.method === 'PUT'
+        ? new Response(null, { status: 204 })
+        : json({ id: 'kc-9', username: 'mperez', email: 'm@x.mx', attributes: { tenant: ['seguridata'] }, enabled: true });
+    await new KeycloakAdminService().updateUser('kc-9', { email: 'nuevo@x.mx', firstName: 'Maya', lastName: 'Pérez Flores' });
+    const put = calls.find((c) => c.init.method === 'PUT')!;
+    expect(JSON.parse(String(put.init.body))).toMatchObject({
+      username: 'mperez',
+      email: 'nuevo@x.mx',
+      lastName: 'Pérez Flores',
+      attributes: { tenant: ['seguridata'] },
+      enabled: true,
+    });
+  });
+
+  it('updateUser con un correo de otra cuenta lanza conflicto de correo', async () => {
+    respond = (_url, init) => (init.method === 'PUT' ? json({ errorMessage: 'User exists with same email' }, { status: 409 }) : json({ id: 'kc-9' }));
+    await expect(new KeycloakAdminService().updateUser('kc-9', { email: 'x@x.mx' })).rejects.toBeInstanceOf(AccountConflictError);
+  });
 });

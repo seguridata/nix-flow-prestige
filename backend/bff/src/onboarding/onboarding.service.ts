@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
-import type { OnboardingCase, OnboardingKind } from '@prisma/client';
+import { Prisma, type OnboardingCase, type OnboardingKind } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { runAsSystem } from '../prisma/tenant-guard';
 import { STABLE_ORDER, finishPage, mapPage, pageArgs, prismaPage, type PageQueryDto } from '../common/pagination';
@@ -37,6 +37,16 @@ export function assertBiometricConsent(row: { biometricConsentAt: Date | null })
       'Falta el consentimiento expreso y por escrito del titular para tratar su biometría y su INE (LFPDPPP).',
     );
   }
+}
+
+/** Un alta habilitada o rechazada ya no admite capturas ni cambios de datos. */
+const CLOSED_STATUSES = ['HABILITADO', 'RECHAZADO'];
+
+/** Nombre y apellidos para la cuenta a partir del nombre completo (convención mexicana: los dos últimos son apellidos). */
+function accountNames(fullName: string): { firstName: string; lastName: string } {
+  const tokens = fullName.trim().split(/\s+/).filter(Boolean);
+  const cut = tokens.length <= 2 ? 1 : tokens.length - 2;
+  return { firstName: tokens.slice(0, cut).join(' '), lastName: tokens.slice(cut).join(' ') };
 }
 
 /** Oculta las referencias de storage y el id de la cuenta, y expone banderas `has*`. */
@@ -291,7 +301,7 @@ export class OnboardingService {
   ) {
     const current = await this.load(id, body.tenantId);
     assertBiometricConsent(current);
-    if (['HABILITADO', 'RECHAZADO'].includes(current.status)) {
+    if (CLOSED_STATUSES.includes(current.status)) {
       throw new BadRequestException('Este alta ya está cerrada');
     }
     if (!body.front?.length && !body.back?.length) {
@@ -331,6 +341,9 @@ export class OnboardingService {
         status: ineFront && ineBack ? 'INE' : current.status,
       },
     });
+    // La imagen reemplazada no se conserva: biometría e identificación solo las necesarias (LFPDPPP).
+    if (body.front?.length) await this.discard(current.ineFront, body.tenantId, ineFront?.key);
+    if (body.back?.length) await this.discard(current.ineBack, body.tenantId, ineBack?.key);
     await this.collab.audit({
       onboardingId: id,
       actorId: body.actorId,
@@ -356,6 +369,9 @@ export class OnboardingService {
   ) {
     const current = await this.load(id, body.tenantId);
     assertBiometricConsent(current);
+    if (CLOSED_STATUSES.includes(current.status)) {
+      throw new BadRequestException('Este alta ya está cerrada');
+    }
     if (!body.selfie?.length) throw new BadRequestException('Se requiere una captura de prueba de vida');
     if (body.selfie.length < 2_000) throw new BadRequestException('La captura es demasiado pequeña');
 
@@ -397,6 +413,7 @@ export class OnboardingService {
         status: readyForReview ? 'EN_REVISION' : 'PRUEBA_VIDA',
       },
     });
+    await this.discard(current.selfie, body.tenantId, selfie.key);
     await this.collab.audit({
       onboardingId: id,
       actorId: body.actorId,
@@ -543,6 +560,7 @@ export class OnboardingService {
 
   async reject(id: string, body: { actorId: string; actorName?: string; notes?: string; tenantId: string }) {
     const current = await this.load(id, body.tenantId);
+    if (current.status === 'RECHAZADO') throw new BadRequestException('Esta alta ya está rechazada');
     const updated = await this.prisma.onboardingCase.update({
       where: { id, tenantId: body.tenantId },
       data: { status: 'RECHAZADO', notes: body.notes ?? current.notes },
@@ -573,5 +591,132 @@ export class OnboardingService {
         );
     }
     return publicView(updated);
+  }
+
+  /** Borra un objeto de storage de esta alta sin detener la operación si falla (queda en el log para limpiarlo). */
+  private async discard(ref: unknown, tenantId: string, keep?: string): Promise<void> {
+    const key = (ref as StoredRef | null)?.key;
+    if (!key || key === keep) return;
+    await this.storage.deleteObject(key, tenantId).catch((error: unknown) => {
+      this.log.warn(`No se pudo borrar el objeto ${key} del alta: ${String(error)}`);
+    });
+  }
+
+  /**
+   * Corrige los datos de un alta abierta (tipo, nombre, correo, CURP, RFC). El usuario de acceso no cambia.
+   * Si cambia el nombre o la CURP de una INE ya verificada, la verificación se anula: RH debe revisarla otra vez.
+   * Con cuenta en Keycloak, el correo y el nombre se corrigen allá primero; si falla, el alta no cambia.
+   */
+  async update(
+    id: string,
+    body: {
+      tenantId: string;
+      actorId: string;
+      actorName?: string;
+      kind?: OnboardingKind;
+      fullName?: string;
+      email?: string;
+      curp?: string;
+      rfc?: string;
+    },
+  ) {
+    const current = await this.load(id, body.tenantId);
+    if (CLOSED_STATUSES.includes(current.status)) {
+      throw new BadRequestException('Esta alta ya está cerrada; sus datos ya no se pueden cambiar.');
+    }
+    const optional = (v: string | undefined) => (v === undefined ? undefined : v.trim().toUpperCase() || null);
+    const next = {
+      kind: body.kind,
+      fullName: body.fullName === undefined ? undefined : body.fullName.trim().replace(/\s+/g, ' '),
+      email: body.email === undefined ? undefined : body.email.trim().toLowerCase(),
+      curp: optional(body.curp),
+      rfc: optional(body.rfc),
+    };
+    if (next.fullName !== undefined && next.fullName.length < 2) throw new BadRequestException('El nombre es obligatorio');
+
+    const changed = (Object.keys(next) as (keyof typeof next)[]).filter(
+      (k) => next[k] !== undefined && next[k] !== (current[k] ?? null),
+    );
+    if (changed.length === 0) return publicView(current);
+
+    const data: Prisma.OnboardingCaseUpdateInput = {};
+    for (const k of changed) (data as Record<string, unknown>)[k] = next[k];
+    const resetIne = current.ineVerified && (changed.includes('fullName') || changed.includes('curp'));
+    if (resetIne) {
+      data.ineVerified = false;
+      data.ineCheck = Prisma.DbNull;
+    }
+
+    const touchesAccount = Boolean(current.accountId && this.accounts?.enabled && (changed.includes('email') || changed.includes('fullName')));
+    if (touchesAccount) {
+      try {
+        await this.accounts!.updateUser(current.accountId!, {
+          ...(changed.includes('email') ? { email: next.email } : {}),
+          ...(changed.includes('fullName') ? accountNames(next.fullName!) : {}),
+        });
+      } catch (error) {
+        if (error instanceof AccountConflictError) {
+          throw new ConflictException({ error: 'ACCOUNT_EMAIL_EXISTS', message: 'Ya existe una cuenta con ese correo' });
+        }
+        throw error;
+      }
+    }
+
+    let updated: OnboardingCase;
+    try {
+      updated = await this.prisma.onboardingCase.update({ where: { id, tenantId: body.tenantId }, data });
+    } catch (error) {
+      // El alta no cambió: la cuenta vuelve a los datos que tenía para no quedar desfasada.
+      if (touchesAccount) {
+        await this.accounts!
+          .updateUser(current.accountId!, { email: current.email, ...accountNames(current.fullName) })
+          .catch(() => undefined);
+      }
+      throw error;
+    }
+    await this.collab.audit({
+      onboardingId: id,
+      actorId: body.actorId,
+      actorName: body.actorName,
+      action: 'ONBOARDING_UPDATED',
+      // Sin PII: solo qué campos cambiaron.
+      payload: { fields: changed, ineVerificationReset: resetIne, accountUpdated: touchesAccount },
+    });
+    return publicView(updated);
+  }
+
+  /**
+   * Elimina un alta capturada por error o que ya no procede, con su INE y su selfie cifradas y su cuenta.
+   * Una identidad que llegó a estar habilitada no se elimina: pudo firmar y su alta respalda esa evidencia.
+   * La auditoría encadenada conserva sus eventos y registra la eliminación.
+   */
+  async remove(id: string, body: { tenantId: string; actorId: string; actorName?: string }): Promise<void> {
+    const current = await this.load(id, body.tenantId);
+    if (current.status === 'HABILITADO' || current.enabledSignerId) {
+      throw new ConflictException({
+        error: 'ONBOARDING_WAS_ENABLED',
+        message:
+          'Esta identidad estuvo habilitada para firmar: su alta respalda la evidencia y no se elimina. Si debe perder el acceso, recházala.',
+      });
+    }
+    // Primero la cuenta: si Keycloak no responde no se borra nada y no queda un acceso huérfano.
+    if (current.accountId && this.accounts?.enabled) await this.accounts.deleteUser(current.accountId);
+    await this.prisma.onboardingCase.delete({ where: { id, tenantId: body.tenantId } });
+    await this.discard(current.ineFront, body.tenantId);
+    await this.discard(current.ineBack, body.tenantId);
+    await this.discard(current.selfie, body.tenantId);
+    await this.collab.audit({
+      onboardingId: id,
+      actorId: body.actorId,
+      actorName: body.actorName,
+      action: 'ONBOARDING_DELETED',
+      payload: {
+        status: current.status,
+        username: current.username,
+        accountDeleted: Boolean(current.accountId && this.accounts?.enabled),
+        hadIne: Boolean(current.ineFront || current.ineBack),
+        hadSelfie: Boolean(current.selfie),
+      },
+    });
   }
 }

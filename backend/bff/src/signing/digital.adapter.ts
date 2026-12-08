@@ -58,6 +58,14 @@ export class DigitalSignerAdapter implements SignerAdapter {
 
   async sign(command: SignCommand): Promise<SignResult> {
     const material = await this.custodian.getSigningMaterial(command.signerId, command.signerName, command.tenantId);
+    return this.signWith(command, material, `prestige-pki-${this.custodian.kind}`);
+  }
+
+  /**
+   * PAdES con el material dado. Lo usa `sign` (material del custodio) y el certificado de un solo uso (material
+   * efímero emitido para esta firma).
+   */
+  async signWith(command: SignCommand, material: SigningMaterial, provider: string): Promise<SignResult> {
     const at = new Date();
 
     // Multi-firma en serie: si el PDF ya trae una firma PAdES, CUALQUIER
@@ -66,7 +74,7 @@ export class DigitalSignerAdapter implements SignerAdapter {
     // INCREMENTAL (el placeholder se anexa al final) y se omite la apariencia
     // visible — pdf-lib no sabe guardar de forma incremental.
     const priorSignatures = countSignatures(command.pdfBytes);
-    if (priorSignatures > 0) return this.signIncremental(command, material, at);
+    if (priorSignatures > 0) return this.signIncremental(command, material, at, provider);
 
     // 1. Apariencia visible (opcional). La firma criptográfica va aparte.
     const canvas = command.field
@@ -102,7 +110,7 @@ export class DigitalSignerAdapter implements SignerAdapter {
     });
     const signer = signerFor(material);
     const signedPdf = await new SignPdf().sign(withPlaceholder, signer, at);
-    return this.result(command, material, signedPdf);
+    return this.result(command, material, signedPdf, provider);
   }
 
   /**
@@ -113,8 +121,9 @@ export class DigitalSignerAdapter implements SignerAdapter {
    */
   private async signIncremental(
     command: SignCommand,
-    material: Awaited<ReturnType<KeyCustodian['getSigningMaterial']>>,
+    material: SigningMaterial,
     at: Date,
+    provider: string,
   ): Promise<SignResult> {
     const original = command.pdfBytes;
     let signedPdf: Buffer;
@@ -145,14 +154,10 @@ export class DigitalSignerAdapter implements SignerAdapter {
         message: 'La firma adicional modificaría bytes ya firmados; se rechaza para no invalidar las firmas previas',
       });
     }
-    return this.result(command, material, signedPdf);
+    return this.result(command, material, signedPdf, provider);
   }
 
-  private result(
-    command: SignCommand,
-    material: Awaited<ReturnType<KeyCustodian['getSigningMaterial']>>,
-    signedPdf: Buffer,
-  ): SignResult {
+  private result(command: SignCommand, material: SigningMaterial, signedPdf: Buffer, provider: string): SignResult {
     const signatureHash = createHash('sha256').update(signedPdf).digest('hex');
     this.log.log(
       `PAdES firmado por ${command.signerId} (cert ${material.certificate.serialNumber.slice(0, 16)}…)`,
@@ -160,7 +165,7 @@ export class DigitalSignerAdapter implements SignerAdapter {
 
     return {
       algorithm: 'SHA256withRSA · PAdES-B (ETSI.CAdES.detached)',
-      provider: `prestige-pki-${this.custodian.kind}`,
+      provider,
       signatureHash,
       signedPdf,
       certificate: material.certificate,

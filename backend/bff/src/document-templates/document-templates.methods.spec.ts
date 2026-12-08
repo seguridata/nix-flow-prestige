@@ -25,7 +25,7 @@ const flow = () => ({
   slaHours: 48,
 });
 /** Cuerpo de un formato digital; sin `methods` salvo que se indiquen. */
-const body = (over: Record<string, unknown> = {}) => ({ name: 'Solicitud', flow: flow(), kycPolicy: 'NONE', requirePasskey: false, attachmentSpecs: [], ...over });
+const body = (over: Record<string, unknown> = {}) => ({ name: 'Solicitud', flow: flow(), otpChannel: 'NONE', requireIdScan: false, requirePasskey: false, attachmentSpecs: [], ...over });
 
 function setup(initial: SignatureMethodName[] = ALL) {
   const policy = { allowed: [...initial], version: 4 };

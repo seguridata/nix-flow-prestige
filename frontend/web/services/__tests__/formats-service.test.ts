@@ -18,7 +18,7 @@ describe("Format list pagination contract", () => {
 describe("Digital form request contract", () => {
   it("omits PDF placement fields rejected by CreateFormDto while preserving reviewed metadata", async () => {
     const draft: FormatDraft = {
-      name: "Revisado", fields: [], signatureBoxes: [], attachmentSpecs: [], methods: ["AUTOGRAFA"], kycPolicy: "NONE", requirePasskey: false,
+      name: "Revisado", fields: [], signatureBoxes: [], attachmentSpecs: [], methods: ["AUTOGRAFA"], otpChannel: "NONE", requireIdScan: false, requirePasskey: false,
       flow: { variables: [{ key: "motivo", label: "Motivo", type: "text", required: true }], steps: [{ id: "firma", label: "Firma", role: "FIRMANTE", who: { type: "initiator" } }], order: "SECUENCIAL", slaHours: 48 },
     };
     await saveFormDocument(draft);

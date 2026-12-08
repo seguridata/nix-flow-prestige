@@ -3,8 +3,8 @@ import type { Flow } from '../flow/flow.types';
 import { parseAttachmentSpecs, type AttachmentSpec } from '../attachments/attachment-specs';
 import type { SignatureBox, TemplateField } from './template.types';
 
-const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY', 'MULTILATERAL'];
-const KYC = ['NONE', 'ONCE', 'EVERY_SIGN'];
+const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY', 'MULTILATERAL', 'SSH', 'CERTIFICADO_UNICO', 'VIDEOFIRMA'];
+const OTP_CHANNELS = ['NONE', 'EMAIL', 'TOTP'];
 const PREFILL = ['user.name', 'user.email', 'today'];
 const MAX_FIELDS = 100;
 
@@ -19,7 +19,10 @@ export interface TemplateMeta {
   signatureBoxes: SignatureBox[];
   flow: Flow;
   methods: string[];
-  kycPolicy: string;
+  /** Candado de código antes de firmar: NONE, EMAIL o TOTP. */
+  otpChannel: string;
+  /** Exige escanear la INE antes de firmar (evidencia sin validar). */
+  requireIdScan: boolean;
   requirePasskey: boolean;
   flowKey?: string | null;
   flowVersion?: number | null;
@@ -101,8 +104,14 @@ export function parseTemplateMeta(input: unknown, pageCount: number): { meta?: T
   if (!Array.isArray(methods) || methods.some((m) => !METHODS.includes(String(m)))) {
     errors.push('Los métodos de firma no son válidos');
   }
-  const kycPolicy = input.kycPolicy ?? 'NONE';
-  if (!KYC.includes(String(kycPolicy))) errors.push('La política de identidad no es válida');
+  const otpChannel = input.otpChannel ?? 'NONE';
+  if (!OTP_CHANNELS.includes(String(otpChannel))) errors.push('El canal del código de verificación no es válido');
+  if (input.requireIdScan !== undefined && typeof input.requireIdScan !== 'boolean') {
+    errors.push('requireIdScan debe ser verdadero o falso');
+  }
+  if (Array.isArray(methods) && methods.includes('CERTIFICADO_UNICO') && otpChannel === 'NONE' && input.requirePasskey !== true) {
+    errors.push('El certificado de un solo uso exige validar al firmante: activa el código (correo o app) o la passkey');
+  }
   if (input.requirePasskey !== undefined && typeof input.requirePasskey !== 'boolean') {
     errors.push('requirePasskey debe ser verdadero o falso');
   }
@@ -125,7 +134,8 @@ export function parseTemplateMeta(input: unknown, pageCount: number): { meta?: T
       signatureBoxes: boxes,
       flow,
       methods: methods as string[],
-      kycPolicy: String(kycPolicy),
+      otpChannel: String(otpChannel),
+      requireIdScan: Boolean(input.requireIdScan),
       requirePasskey: Boolean(input.requirePasskey),
       flowKey: (input.flowKey as string | null | undefined) ?? null,
       flowVersion: (input.flowVersion as number | null | undefined) ?? null,

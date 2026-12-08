@@ -27,6 +27,9 @@ export const VISUAL_STAMP_METHODS: readonly SignatureMethod[] = ['AUTOGRAFA'];
 
 export const VISUAL_AFTER_DIGITAL_ORDER = 'VISUAL_AFTER_DIGITAL_ORDER';
 
+/** Métodos que dejan una firma PAdES en el PDF: la CA interna (DIGITAL) y el certificado de un solo uso. */
+export const PADES_METHODS: readonly SignatureMethod[] = ['DIGITAL', 'CERTIFICADO_UNICO'];
+
 interface RequestLike {
   methods: SignatureMethod[];
   signers: { status: string; usedMethod?: SignatureMethod | null; completedMethods?: SignatureMethod[] | null }[];
@@ -34,13 +37,15 @@ interface RequestLike {
 
 /**
  * ¿El PDF presentado ya lleva firma PAdES? Se deriva de los Signers ya
- * FIRMADO con `usedMethod = DIGITAL` (única fuente de firmas PAdES) para no
+ * FIRMADO con un método PAdES (`PADES_METHODS`) para no
  * cargar el PDF desde storage en cada consulta. Con reglas de varios pasos (ADR-009) un firmante aún PENDIENTE
  * pudo haber firmado ya con DIGITAL: cuenta su `completedMethods`.
  */
 export function requestHasPadesSignature(request: Pick<RequestLike, 'signers'>): boolean {
   return request.signers.some(
-    (s) => (s.status === 'FIRMADO' && s.usedMethod === 'DIGITAL') || (s.completedMethods ?? []).includes('DIGITAL'),
+    (s) =>
+      (s.status === 'FIRMADO' && !!s.usedMethod && PADES_METHODS.includes(s.usedMethod)) ||
+      (s.completedMethods ?? []).some((m) => PADES_METHODS.includes(m)),
   );
 }
 
@@ -57,7 +62,7 @@ export function allowedMethodsForRequest(request: RequestLike): SignatureMethod[
  */
 export function creationWarnings(order: string, methods: SignatureMethod[]): string[] {
   const hasVisual = methods.some((m) => VISUAL_STAMP_METHODS.includes(m));
-  return order === 'SECUENCIAL' && hasVisual && methods.includes('DIGITAL')
+  return order === 'SECUENCIAL' && hasVisual && methods.some((m) => PADES_METHODS.includes(m))
     ? [VISUAL_AFTER_DIGITAL_ORDER]
     : [];
 }

@@ -37,6 +37,8 @@ export class PdfStampService {
     pdfBytes: Buffer,
     pngBytes: Buffer,
     field?: { page: number; xPct: number; yPct: number; widthPct: number; heightPct: number },
+    /** Archivo a incrustar en el MISMO guardado (sobre cifrado de la firma dinámica). */
+    attachment?: { name: string; bytes: Buffer; description: string },
   ): Promise<Buffer> {
     // Nunca se traga el error: si el estampado falla, se propaga y el firmante NO queda FIRMADO.
     assertNoPriorSignatureForVisualStamp(pdfBytes);
@@ -75,6 +77,14 @@ export class PdfStampService {
         `Autógrafa en recuadro x=${boxX.toFixed(1)} y=${boxY.toFixed(1)} ${boxW.toFixed(1)}×${boxH.toFixed(1)}`,
       );
       page.drawImage(png, { x: drawX, y: drawY, width: drawW, height: drawH });
+      if (attachment) {
+        await pdf.attach(attachment.bytes, attachment.name, {
+          mimeType: 'application/json',
+          description: attachment.description,
+          creationDate: new Date(),
+          modificationDate: new Date(),
+        });
+      }
       return Buffer.from(await pdf.save());
     }
   }
@@ -135,5 +145,34 @@ export class PdfStampService {
       }
       return Buffer.from(await pdf.save());
     }
+  }
+
+  /**
+   * QR del verificador público en el margen inferior derecho de cada página, con la URL legible debajo. Va en la
+   * copia de ceremonia ANTES de cualquier firma (al crear la solicitud), así que queda cubierto por los PAdES
+   * posteriores.
+   */
+  async stampVerificationQr(pdfBytes: Buffer, url: string, qrPng: Buffer): Promise<Buffer> {
+    assertNoPriorSignatureForVisualStamp(pdfBytes);
+    const pdf = await PDFDocument.load(pdfBytes);
+    const png = await pdf.embedPng(qrPng);
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const label = 'Verifica este documento';
+    for (const page of pdf.getPages()) {
+      const { width } = page.getSize();
+      const size = 46;
+      const margin = 10;
+      const x = width - margin - size;
+      const y = margin + 9;
+      page.drawRectangle({ x: x - 2, y: y - 2, width: size + 4, height: size + 4, color: rgb(1, 1, 1) });
+      page.drawImage(png, { x, y, width: size, height: size });
+      const text = url.replace(/^https?:\/\//, '');
+      const textSize = 5;
+      const textWidth = font.widthOfTextAtSize(text, textSize);
+      page.drawText(text, { x: width - margin - textWidth, y: margin, size: textSize, font, color: rgb(0.36, 0.4, 0.44) });
+      const labelWidth = font.widthOfTextAtSize(label, 5.5);
+      page.drawText(label, { x: x + size - labelWidth, y: y + size + 4, size: 5.5, font, color: rgb(0.1, 0.1, 0.1) });
+    }
+    return Buffer.from(await pdf.save());
   }
 }

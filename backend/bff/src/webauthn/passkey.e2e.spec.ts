@@ -241,3 +241,25 @@ describe('Passkey con autenticador software (verificación criptográfica real)'
     expect(s.credentials[0].counter).toBe(1n);
   });
 });
+
+describe('Passkey ligada al documento: prueba re-verificable sin el BFF', () => {
+  it('la prueba guardada valida con la llave pública y deja de validar si cambia el documento', async () => {
+    const { verifyPasskeyProof } = await import('../ceremony/passkey-proof');
+    const s = setup();
+    const device = await enroll(s, 'maria');
+    const { assertionId, challenge } = await begin(s, 'maria');
+    await s.ceremony.finish({
+      expectedTenantId: 't1',
+      assertionId,
+      response: device.assert({ challenge, origin: s.config.origin, rpID: s.config.rpID, signCount: 1 }) as never,
+    });
+    const proof = await s.ceremony.documentBoundProof({ assertionId, tenantId: 't1' });
+    expect(proof).toMatchObject({ documentHash: 'a'.repeat(64), signatureRequestId: 'sr-1', format: 'prestige-passkey-document-bound/v1' });
+    await expect(verifyPasskeyProof(proof as never, 'a'.repeat(64))).resolves.toEqual({ ok: true });
+    await expect(verifyPasskeyProof(proof as never, 'b'.repeat(64))).resolves.toMatchObject({ ok: false });
+    await expect(verifyPasskeyProof({ ...(proof as object), documentHash: 'b'.repeat(64) } as never)).resolves.toMatchObject({ ok: false });
+    const sig = Buffer.from((proof as { signature: string }).signature, 'base64url');
+    sig[sig.length - 1] ^= 1;
+    await expect(verifyPasskeyProof({ ...(proof as object), signature: sig.toString('base64url') } as never)).resolves.toMatchObject({ ok: false });
+  });
+});

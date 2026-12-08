@@ -13,6 +13,17 @@ import { requestTimestamp, verifyTimestampToken } from '../signing/tsa/rfc3161';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { cloudEvent, EVENT_TYPES } from '../webhooks/cloud-events';
 import { AuditChainService } from '../collaboration/audit-chain.service';
+import { verifyPasskeyProof, type PasskeyDocumentProof } from '../ceremony/passkey-proof';
+import { SshSigError, verifySshSignature } from '../ceremony/ssh/sshsig';
+
+/** Prueba de ceremonia tal como entra al cuerpo firmado del manifiesto. */
+export interface CeremonyEntry {
+  kind: string;
+  signerId: string;
+  at: string;
+  sha256?: string;
+  data: Record<string, unknown>;
+}
 
 export interface EvidenceDossier {
   manifestId: string;
@@ -42,6 +53,8 @@ export interface EvidenceVerificationResult {
     auditChain: boolean;
     /** Fase B — sellos RFC 3161 por evento de firma. */
     eventTimestamps: boolean | 'sin-sellos';
+    /** Pruebas de ceremonia re-verificadas (passkey ligada al documento, firma SSH, sellos de videofirma). */
+    ceremonies: boolean | 'sin-ceremonias';
   };
 }
 
@@ -186,6 +199,8 @@ export class EvidenceService {
       textVersion: c.textVersion,
     }));
 
+    const ceremonies = await this.ceremoniesFor(request.tenantId, request.id);
+
     // Sello de tiempo RFC 3161 real sobre packageHash (si TSA_URL está configurada).
     let tsa: Awaited<ReturnType<typeof requestTimestamp>> = null;
     try {
@@ -226,6 +241,8 @@ export class EvidenceService {
         tokenHash: timestampTokenHash,
       },
       ...(pinnedPolicy ? { signaturePolicy: pinnedPolicy } : {}),
+      // Pruebas de ceremonia: solo si las hay, para no cambiar el cuerpo (ni el hash) de los manifiestos sin ellas.
+      ...(ceremonies.length ? { ceremonies } : {}),
     };
     const signedManifest = this.manifestSigner.sign(manifestBody);
 
@@ -254,6 +271,7 @@ export class EvidenceService {
           manifestSignature: signedManifest.signature,
           manifestSigningKeyId: signedManifest.keyId,
           signaturePolicy: pinnedPolicy === null ? undefined : (pinnedPolicy as object),
+          ceremonies: ceremonies.length ? (ceremonies as unknown as object) : undefined,
           validationConclusion: 'VALID',
           validationReasons: [
             'Todos los firmantes completaron la firma',
@@ -337,7 +355,76 @@ export class EvidenceService {
         tokenHash: m.timestampTokenHash,
       },
       ...(m.signaturePolicy ? { signaturePolicy: m.signaturePolicy } : {}),
+      ...(m.ceremonies ? { ceremonies: m.ceremonies } : {}),
     };
+  }
+
+  /**
+   * Pruebas de ceremonia de la solicitud, en orden: las de `SignatureCeremonyProof` y el escaneo de INE (sin
+   * validar). Solo datos públicos y hashes; los bytes (video, imágenes) van aparte en el expediente.
+   */
+  private async ceremoniesFor(tenantId: string, signatureRequestId: string): Promise<CeremonyEntry[]> {
+    const proofs = await this.prisma.signatureCeremonyProof.findMany({
+      where: { tenantId, signatureRequestId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const captures = await this.prisma.signerIdCapture.findMany({
+      where: { tenantId, signatureRequestId },
+      orderBy: [{ capturedAt: 'asc' }, { id: 'asc' }],
+    });
+    const entries: CeremonyEntry[] = [
+      ...proofs.map((p) => ({
+        kind: p.kind,
+        signerId: p.signerId,
+        at: p.createdAt.toISOString(),
+        ...(p.sha256 ? { sha256: p.sha256 } : {}),
+        data: (p.data ?? {}) as Record<string, unknown>,
+      })),
+      ...captures.map((c) => ({
+        kind: 'ID_SCAN',
+        signerId: c.signerId,
+        at: c.capturedAt.toISOString(),
+        data: {
+          document: 'INE',
+          validated: c.validated,
+          note: 'Capturada y guardada sin validar (sin OCR ni cotejo con el padrón).',
+          frontSha256: c.frontSha256,
+          frontMime: c.frontMime,
+          backSha256: c.backSha256,
+          backMime: c.backMime,
+        },
+      })),
+    ];
+    return entries.sort((a, b) => a.at.localeCompare(b.at));
+  }
+
+  /** Re-verifica criptográficamente las pruebas que lo permiten. Devuelve los motivos de falla. */
+  private async verifyCeremonies(entries: CeremonyEntry[], documentHash: string): Promise<string[]> {
+    const problems: string[] = [];
+    for (const e of entries) {
+      if (e.kind === 'PASSKEY_DOCUMENT_BOUND') {
+        const r = await verifyPasskeyProof(e.data as unknown as PasskeyDocumentProof, documentHash);
+        if (!r.ok) problems.push(`Passkey ligada al documento de ${e.signerId}: ${r.reason}`);
+      } else if (e.kind === 'SSH_SIGNATURE') {
+        try {
+          const check = verifySshSignature(String(e.data.signature), Buffer.from(String(e.data.message), 'utf8'));
+          if (check.publicKey.fingerprint !== e.data.fingerprint) problems.push(`Firma SSH de ${e.signerId}: la huella no coincide`);
+          if (!String(e.data.message).includes(`sha256:${documentHash}`)) problems.push(`Firma SSH de ${e.signerId}: el mensaje no es de este documento`);
+        } catch (error) {
+          problems.push(`Firma SSH de ${e.signerId}: ${error instanceof SshSigError ? error.message : 'inválida'}`);
+        }
+      } else if (e.kind === 'VIDEO_SIGNATURE') {
+        const ts = e.data.timestamp as { token?: string } | undefined;
+        const binding = createHash('sha256')
+          .update(`videofirma|${String(e.data.documentHash)}|${String(e.data.videoSha256)}|${String(e.data.phrase)}`)
+          .digest();
+        if (e.data.documentHash !== documentHash) problems.push(`Videofirma de ${e.signerId}: no es de este documento`);
+        if (ts?.token && !verifyTimestampToken(Buffer.from(ts.token, 'base64'), binding).valid) {
+          problems.push(`Videofirma de ${e.signerId}: el sello RFC 3161 no cubre documento|video|frase`);
+        }
+      }
+    }
+    return problems;
   }
 
   async findByRequest(signatureRequestId: string, tenantId: string): Promise<EvidenceManifest | null> {
@@ -397,6 +484,7 @@ export class EvidenceService {
           timestamp: 'sin-sello',
           auditChain: false,
           eventTimestamps: 'sin-sellos',
+          ceremonies: 'sin-ceremonias',
         },
       };
     }
@@ -501,6 +589,16 @@ export class EvidenceService {
       }
     }
 
+    const ceremonyEntries = (manifest.ceremonies as unknown as CeremonyEntry[] | null) ?? [];
+    let ceremoniesOk: boolean | 'sin-ceremonias' = ceremonyEntries.length ? true : 'sin-ceremonias';
+    if (ceremonyEntries.length) {
+      const problems = await this.verifyCeremonies(ceremonyEntries, manifest.originalHash);
+      if (problems.length) {
+        ceremoniesOk = false;
+        mismatches.push(...problems);
+      }
+    }
+
     return {
       valid: mismatches.length === 0,
       mismatches,
@@ -514,6 +612,7 @@ export class EvidenceService {
         timestamp: tsOk,
         auditChain: auditChainCheck.ok,
         eventTimestamps,
+        ceremonies: ceremoniesOk,
       },
     };
   }
@@ -612,6 +711,34 @@ export class EvidenceService {
           )
           .join('\n') + (events.length ? '\n' : ''),
     });
+
+    // Pruebas de ceremonia con bytes: INE (sin validar), video de la videofirma y sobre cifrado de la firma dinámica.
+    const captures = await this.prisma.signerIdCapture.findMany({ where: { tenantId, signatureRequestId: m.signatureRequestId } });
+    const safe = (v: string) => v.replace(/[^\w.@-]+/g, '_');
+    const ext = (mime: string) => (mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : mime === 'video/mp4' ? 'mp4' : mime === 'video/webm' ? 'webm' : 'jpg');
+    for (const c of captures) {
+      const front = await this.storage.getObject(c.frontObjectKey, c.frontEnc as unknown as EncMeta, tenantId);
+      const back = await this.storage.getObject(c.backObjectKey, c.backEnc as unknown as EncMeta, tenantId);
+      files.push({ path: `identificacion/${safe(c.signerId)}-ine-frente.${ext(c.frontMime)}`, content: front });
+      files.push({ path: `identificacion/${safe(c.signerId)}-ine-reverso.${ext(c.backMime)}`, content: back });
+    }
+    if (captures.length) {
+      files.push({
+        path: 'identificacion/LEEME.txt',
+        content: 'Imágenes de la INE capturadas por cada firmante antes de firmar.\nNO VALIDADAS: no hubo OCR ni cotejo con el padrón del INE.\nSus SHA-256 están en manifiesto.json (ceremonies, kind=ID_SCAN).\n',
+      });
+    }
+    const byteProofs = await this.prisma.signatureCeremonyProof.findMany({
+      where: { tenantId, signatureRequestId: m.signatureRequestId, objectKey: { not: null } },
+      orderBy: { createdAt: 'asc' },
+    });
+    for (const p of byteProofs) {
+      const bytes = await this.storage.getObject(p.objectKey!, p.enc as unknown as EncMeta, tenantId);
+      const data = (p.data ?? {}) as Record<string, unknown>;
+      if (p.kind === 'VIDEO_SIGNATURE') {
+        files.push({ path: `videofirma/${safe(p.signerId)}.${ext(String(data.videoMime ?? ''))}`, content: bytes });
+      }
+    }
 
     // ADR-008 — anexos del expediente: nombre, tamaño y hash de cada uno (los bytes se bajan por GET /documents/:id/content).
     // Queda dentro de pack.sha256; el cuerpo firmado del manifiesto no cambia (no altera la verificación de los ya emitidos).

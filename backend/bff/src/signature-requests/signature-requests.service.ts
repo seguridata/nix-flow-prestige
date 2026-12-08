@@ -7,9 +7,10 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
+import QRCode from 'qrcode';
 import type {
-  KycPolicy,
+  OtpChannel,
   Prisma,
   RequestStatus,
   SignatureMethod,
@@ -37,6 +38,9 @@ import { SignaturePolicyService } from '../signing/signature-policy';
 import { TenantIdResolver } from '../prisma/tenant-id-resolver';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
+import { OtpService } from '../ceremony/otp.service';
+import { IdCaptureService } from '../ceremony/id-capture.service';
+import { CeremonyProofsService } from '../ceremony/ceremony-proofs.service';
 import { allowedMethodsForRequest, assertMultilateralExclusive, creationWarnings } from './allowed-methods';
 import {
   allowedMethodsForSigner,
@@ -48,11 +52,15 @@ import {
 } from './method-rule';
 import { STABLE_ORDER, finishPage, mapPage, pageArgs, prismaPage, type PageQueryDto } from '../common/pagination';
 
-export type { SignatureMethod, SigningOrder, SignerRole, KycPolicy };
+export type { SignatureMethod, SigningOrder, SignerRole, OtpChannel };
 
 const INCLUDE_SIGNERS = { signers: { orderBy: { sortOrder: 'asc' as const } } };
-/** Sprint 4 — vigencia de un alta HABILITADO para `kycPolicy=ONCE` (SPEC §9). */
-const KYC_ONCE_MAX_AGE_MS = 90 * 24 * 3600_000;
+
+/** URL pública del verificador (QR del PDF): `${PUBLIC_WEB_URL}/verificar/<código>`. `null` si no hay web pública. */
+export function verificationUrl(code: string): string | null {
+  const base = process.env.PUBLIC_WEB_URL?.trim().replace(/\/+$/, '');
+  return base ? `${base}/verificar/${code}` : null;
+}
 const CLOSED_REQUEST: string[] = ['COMPLETADA', 'RECHAZADA', 'EXPIRADA'];
 const OPEN_REQUEST: RequestStatus[] = ['PENDIENTE', 'EN_FIRMA'];
 const OPEN_SIGNER: SignerStatus[] = ['PENDIENTE', 'EN_PROCESO'];
@@ -68,6 +76,7 @@ type MultilateralBeginInput = {
   signerId: string;
   certificate: string;
   passkeyAssertionId?: string;
+  otpVerificationId?: string;
   consentAccepted?: boolean;
   ip?: string;
   userAgent?: string;
@@ -144,6 +153,9 @@ export class SignatureRequestsService {
     private readonly passkeys: PasskeyCeremonyService,
     private readonly documents: DocumentsService,
     private readonly tenantIds: TenantIdResolver,
+    private readonly otp: OtpService,
+    private readonly idCapture: IdCaptureService,
+    private readonly proofs: CeremonyProofsService,
   ) {}
 
   consentText() {
@@ -276,18 +288,21 @@ export class SignatureRequestsService {
     tenantId: string;
     name: string;
     order?: SigningOrder;
-    kycPolicy?: KycPolicy;
+    otpChannel?: OtpChannel;
+    requireIdScan?: boolean;
     allowedMethods: SignatureMethod[];
     requirePasskey?: boolean;
     slaHours?: number;
   }) {
     assertMultilateralExclusive(body.allowedMethods);
+    assertOneTimeCertVerified(body.allowedMethods, body.otpChannel ?? 'NONE', body.requirePasskey ?? false);
     return this.prisma.envelopeTemplate.create({
       data: {
         tenantId: body.tenantId,
         name: body.name,
         order: body.order ?? 'SECUENCIAL',
-        kycPolicy: body.kycPolicy ?? 'NONE',
+        otpChannel: body.otpChannel ?? 'NONE',
+        requireIdScan: body.requireIdScan ?? false,
         allowedMethods: body.allowedMethods,
         requirePasskey: body.requirePasskey ?? false,
         slaHours: body.slaHours ?? 72,
@@ -343,14 +358,22 @@ export class SignatureRequestsService {
     /** ADR-009 — regla para los firmantes que no traen la suya («todos con …»). */
     signerRule?: SignatureMethod[][];
     requirePasskey?: boolean;
-    kycPolicy?: KycPolicy;
+    otpChannel?: OtpChannel;
+    requireIdScan?: boolean;
   }, source?: { documentTemplateId: string }) {
     // Only a trusted in-process caller can supply `source`; arbitrary fields
     // such as processKey/flowKey in the HTTP body cannot select an execution.
     const templateProcess = source
       ? await this.assertDocumentTemplateProcess(source.documentTemplateId, body.tenantId)
       : null;
-    let template: { order: SigningOrder; kycPolicy: KycPolicy; allowedMethods: SignatureMethod[]; requirePasskey: boolean; slaHours: number } | null = null;
+    let template: {
+      order: SigningOrder;
+      otpChannel: OtpChannel;
+      requireIdScan: boolean;
+      allowedMethods: SignatureMethod[];
+      requirePasskey: boolean;
+      slaHours: number;
+    } | null = null;
     if (body.templateId) {
       template = await this.prisma.envelopeTemplate.findFirst({
         where: { id: body.templateId, tenantId: body.tenantId },
@@ -381,7 +404,18 @@ export class SignatureRequestsService {
       }
     }
     const requirePasskey = body.requirePasskey ?? template?.requirePasskey ?? false;
-    const kycPolicy = body.kycPolicy ?? template?.kycPolicy ?? 'NONE';
+    const otpChannel = body.otpChannel ?? template?.otpChannel ?? 'NONE';
+    const requireIdScan = body.requireIdScan ?? template?.requireIdScan ?? false;
+    // El certificado de un solo uso se emite tras validar al firmante: la solicitud debe exigir OTP o passkey.
+    assertOneTimeCertVerified(methods, otpChannel, requirePasskey);
+    // Métodos que dependen de configuración: no se crea una solicitud imposible de completar.
+    for (const m of ['VIDEOFIRMA', 'CERTIFICADO_UNICO'] as const) {
+      if (!methods.includes(m)) continue;
+      const cap = this.signing.capabilities().find((c) => c.method === m);
+      if (cap && cap.configured === false) {
+        throw new BadRequestException(`El método ${m} no está disponible: ${cap.reason ?? 'falta configuración'}`);
+      }
+    }
 
     // A-07 — el documento debe ser del tenant del solicitante.
     const doc = await this.prisma.document.findFirst({
@@ -406,7 +440,7 @@ export class SignatureRequestsService {
     // M10 — política de firma del tenant: valida los métodos y aplica defaults.
     const policy = await this.policyService.resolve(body.tenantId);
     const enforced = this.policyService.enforce(policy, {
-      methods: methods as unknown as ('DIGITAL' | 'AUTOGRAFA' | 'BIOMETRICA' | 'ACCEPT' | 'PASSKEY')[],
+      methods,
       order: body.order ?? template?.order,
       slaHours: body.slaHours ?? template?.slaHours,
     });
@@ -428,6 +462,10 @@ export class SignatureRequestsService {
     // FREEZE obligatorio: el canónico se congela (con verificación de hash
     // contra storage) antes de abrir la solicitud. Idempotente si ya lo estaba.
     await this.documents.freeze(doc.id, doc.tenantId, body.requestedBy ?? 'system', body.requestedByName);
+    // Verificador público: código aleatorio de 96 bits (no revela el id interno) y, si hay web pública, QR en la
+    // copia de ceremonia antes de cualquier firma (los PAdES posteriores lo cubren).
+    const verificationCode = randomBytes(12).toString('base64url');
+    await this.stampVerificationQr(doc.id, doc.tenantId, verificationCode);
     const created = await this.prisma.signatureRequest.create({
       data: {
         documentId: body.documentId,
@@ -441,7 +479,9 @@ export class SignatureRequestsService {
         policyVersion: policy.version,
         policySnapshot: policy as unknown as object,
         requirePasskey,
-        kycPolicy,
+        otpChannel,
+        requireIdScan,
+        verificationCode,
         signers: {
           create: signers.map((s, index) => ({
             signerId: s.signerId,
@@ -783,7 +823,7 @@ export class SignatureRequestsService {
     autographImage?: Buffer,
   ): Promise<SignOutcome> {
     const request = await this.getOrThrowUnscoped(id);
-    return runWithTenant(request.tenantId, () => this.sign(id, body, autographImage, request.tenantId));
+    return runWithTenant(request.tenantId, () => this.sign(id, { ...body, channel: 'link' }, autographImage, request.tenantId));
   }
 
   /**
@@ -792,39 +832,60 @@ export class SignatureRequestsService {
    * dejar que el adaptador toque el servicio remoto. La llave nunca pasa por aquí.
    */
   /**
-   * Verificación de identidad que exige la política de la solicitud (`kycPolicy`). La usan la firma y el `begin` de
-   * MULTILATERAL, para que ni el servicio remoto se toque sin ella.
+   * QR del verificador en la copia de ceremonia. Solo si hay `PUBLIC_WEB_URL` y el documento aún no tiene copia
+   * (si ya la tiene puede llevar firmas: estampar encima las invalidaría). Un fallo no impide crear la solicitud.
    */
-  private async assertKycVerified(
-    db: Pick<Prisma.TransactionClient, 'onboardingCase'>,
-    request: { kycPolicy?: KycPolicy | null; tenantId: string; createdAt: Date },
-    signer: { email?: string | null },
-  ): Promise<void> {
-    if (!request.kycPolicy || request.kycPolicy === 'NONE') return;
-    const email = signer.email?.toLowerCase();
-    // EVERY_SIGN exige que el alta se HABILITARA después de crear ESTA
-    // solicitud (obliga a repetir la verificación); ONCE acepta cualquier
-    // alta HABILITADO dentro de los últimos 90 días.
-    const freshCutoff =
-      request.kycPolicy === 'EVERY_SIGN' ? request.createdAt : new Date(Date.now() - KYC_ONCE_MAX_AGE_MS);
-    const verified =
-      email &&
-      (await db.onboardingCase.findFirst({
-        where: {
-          tenantId: request.tenantId,
-          email: { equals: email, mode: 'insensitive' },
-          status: 'HABILITADO',
-          updatedAt: { gte: freshCutoff },
-        },
-        orderBy: { updatedAt: 'desc' },
-      }));
-    if (!verified) {
-      throw new ForbiddenException(
-        request.kycPolicy === 'EVERY_SIGN'
-          ? 'Esta solicitud exige verificar identidad (INE + prueba de vida) después de haberse creado; pide a RH que repita el alta'
-          : 'Esta solicitud exige una verificación de identidad vigente (últimos 90 días); pide a RH que complete el alta',
-      );
+  private async stampVerificationQr(documentId: string, tenantId: string, code: string): Promise<void> {
+    const url = verificationUrl(code);
+    if (!url) return;
+    try {
+      const doc = await this.prisma.document.findFirst({
+        where: { id: documentId, tenantId },
+        select: { objectKey: true, enc: true, filename: true, hash: true, presentedObjectKey: true },
+      });
+      if (!doc || doc.presentedObjectKey) return;
+      const canonical = await this.storage.getObject(doc.objectKey, doc.enc as unknown as EncMeta, tenantId);
+      if (createHash('sha256').update(canonical).digest('hex') !== doc.hash) return;
+      const qr = await QRCode.toBuffer(url, { type: 'png', errorCorrectionLevel: 'M', margin: 1, width: 220 });
+      const stamped = await this.stamp.stampVerificationQr(canonical, url, qr);
+      const stored = await this.storage.putObject({
+        prefix: `presented/${tenantId}`,
+        filename: doc.filename,
+        bytes: stamped,
+        contentType: 'application/pdf',
+        tenantId,
+      });
+      await this.prisma.document.updateMany({
+        where: { id: documentId, tenantId, presentedObjectKey: null },
+        data: { presentedObjectKey: stored.objectKey, presentedEnc: stored.enc as unknown as object, presentedHash: stored.sha256 },
+      });
+    } catch (error) {
+      this.log.warn(`No se pudo estampar el QR del verificador en ${documentId}: ${(error as Error).message}`);
     }
+  }
+
+  /**
+   * Candados de verificación por solicitud (ADR-009): OTP e INE. `consume` = gastar el OTP (firma); sin él solo se
+   * comprueba (el `begin` de MULTILATERAL no debe inutilizarlo). Devuelve las verificaciones gastadas.
+   */
+  private async assertVerifications(
+    db: Pick<Prisma.TransactionClient, 'signerIdCapture'>,
+    request: { id: string; tenantId: string; otpChannel: OtpChannel; requireIdScan: boolean },
+    actorId: string,
+    otpVerificationId: string | undefined,
+    mode: 'check' | 'consume',
+  ): Promise<string[]> {
+    const verified: string[] = [];
+    if (request.requireIdScan) {
+      await this.idCapture.assertCaptured(db, { tenantId: request.tenantId, signatureRequestId: request.id, signerId: actorId });
+    }
+    if (request.otpChannel && request.otpChannel !== 'NONE') {
+      const scope = { tenantId: request.tenantId, signatureRequestId: request.id, signerId: actorId, otpVerificationId, channel: request.otpChannel };
+      if (mode === 'consume') await this.otp.consume(scope);
+      else await this.otp.assertUsable(scope);
+      verified.push(`OTP:${request.otpChannel}`);
+    }
+    return verified;
   }
 
   async beginMultilateral(
@@ -875,7 +936,7 @@ export class SignatureRequestsService {
         signerId: body.signerId,
       });
     }
-    await this.assertKycVerified(this.prisma, request, signer);
+    await this.assertVerifications(this.prisma, request, body.signerId, body.otpVerificationId, 'check');
 
     return this.signing.multilateralBegin({
       signatureRequestId: request.id,
@@ -916,6 +977,16 @@ export class SignatureRequestsService {
       /** MULTILATERAL: el PKCS#7 que firmó el navegador, en base64. Puede faltar si la firma ya está registrada. */
       multilateral?: { pkcs7?: string };
       consentAccepted?: boolean;
+      /** Candado OTP: verificación resuelta en `.../otp/verify`, pendiente de gastar. */
+      otpVerificationId?: string;
+      /** SSH: contenido del `.sig` de `ssh-keygen -Y sign`. */
+      sshSignature?: string;
+      /** VIDEOFIRMA: reto de frase ya verificado. */
+      videoChallengeId?: string;
+      /** AUTÓGRAFA: trazo dinámico (`prestige-dynsig/v1`). */
+      dynamicSignature?: string;
+      /** Sesión interna o enlace público (lo pone el servicio, nunca el cliente). */
+      channel?: 'session' | 'link';
       /** IP y user-agent REALES de la conexión (los pone el controller, no el cliente). */
       ip?: string;
       userAgent?: string;
@@ -1030,6 +1101,8 @@ export class SignatureRequestsService {
         });
       }
 
+      const verifiedBy: string[] = [];
+      let passkeyConsumed = false;
       if (request.requirePasskey && body.method !== 'PASSKEY') {
         if (!body.passkeyAssertionId) {
           throw new ForbiddenException('Esta solicitud exige verificación con passkey antes de firmar');
@@ -1046,9 +1119,11 @@ export class SignatureRequestsService {
           // La aserción se emite al actor (usuario o delegado), no al firmante original.
           signerId: body.signerId,
         });
+        passkeyConsumed = true;
+        verifiedBy.push('PASSKEY');
       }
 
-      await this.assertKycVerified(tx, request, signer);
+      verifiedBy.push(...(await this.assertVerifications(tx, request, body.signerId, body.otpVerificationId, 'consume')));
 
       if (request.order === 'SECUENCIAL') {
         const pendingBefore = request.signers
@@ -1130,6 +1205,11 @@ export class SignatureRequestsService {
           : undefined,
         biometricSessionId: body.biometricSessionId,
         passkeyAssertionId: body.passkeyAssertionId,
+        channel: body.channel ?? 'session',
+        sshSignature: body.sshSignature,
+        videoChallengeId: body.videoChallengeId,
+        dynamicSignature: body.dynamicSignature,
+        verifiedBy,
         ...(body.method === 'MULTILATERAL'
           ? {
               // El PKCS#7 lo firmó el navegador; el BFF nunca recibe la llave ni la contraseña.
@@ -1140,6 +1220,21 @@ export class SignatureRequestsService {
           : {}),
       });
       const processData = signed.multilateralProcessId ? { multilateralProcessId: signed.multilateralProcessId } : {};
+
+      // Pruebas de ceremonia para el manifiesto, en la MISMA transacción: si la firma hace rollback, no quedan.
+      const proofScope = { tenantId: request.tenantId, signatureRequestId: request.id, signerId: body.signerId };
+      if ((passkeyConsumed || body.method === 'PASSKEY') && body.passkeyAssertionId) {
+        const passkeyProof = await this.passkeys.documentBoundProof({ assertionId: body.passkeyAssertionId, tenantId: request.tenantId });
+        if (passkeyProof) {
+          await this.proofs.record(tx, { ...proofScope, kind: 'PASSKEY_DOCUMENT_BOUND', data: { ...passkeyProof, method: body.method } });
+        }
+      }
+      for (const v of verifiedBy.filter((x) => x.startsWith('OTP:'))) {
+        await this.proofs.record(tx, { ...proofScope, kind: 'OTP', data: { channel: v.slice(4), method: body.method, at: new Date().toISOString() } });
+      }
+      for (const proof of signed.proofs ?? []) {
+        await this.proofs.record(tx, { ...proofScope, ...proof });
+      }
 
       // Fase B — firma asíncrona: el adaptador la inició pero falta la
       // confirmación del proveedor (2FA / biometría). Volvemos a PENDIENTE con
@@ -1731,5 +1826,18 @@ export class SignatureRequestsService {
         tenantId,
       );
     }
+  }
+}
+
+/**
+ * El certificado de un solo uso solo se emite tras validar al firmante en el mismo paso: la solicitud (o la
+ * plantilla) que lo autoriza debe exigir OTP o passkey.
+ */
+export function assertOneTimeCertVerified(methods: SignatureMethod[], otpChannel: OtpChannel, requirePasskey: boolean): void {
+  if (methods.includes('CERTIFICADO_UNICO') && otpChannel === 'NONE' && !requirePasskey) {
+    throw new BadRequestException({
+      error: 'ONE_TIME_CERT_NEEDS_VERIFICATION',
+      message: 'El certificado de un solo uso exige validar al firmante: activa el código (correo o app) o la passkey',
+    });
   }
 }

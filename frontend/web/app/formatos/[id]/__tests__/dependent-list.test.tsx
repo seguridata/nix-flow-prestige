@@ -50,7 +50,7 @@ const formato = {
   flowKey: null,
   flowVersion: 1,
   methods: ["ACCEPT"],
-  kycPolicy: "NONE",
+  otpChannel: "NONE", requireIdScan: false,
   requirePasskey: false,
   flow: {
     variables: [

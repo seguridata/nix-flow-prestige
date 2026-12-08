@@ -6,7 +6,9 @@ import {
   buildOnboardingActionPayload,
   buildOnboardingCreatePayload,
   buildOnboardingEnablePayload,
+  buildOnboardingUpdatePayload,
   buildPublicRejectPayload,
+  buildSignForm,
   buildSignPayload,
 } from "@/services/payloads";
 
@@ -20,6 +22,8 @@ const COMMENT_KEYS = ["body"];
 const DELEGATE_KEYS = ["toSignerId", "toName"];
 // backend/bff/src/onboarding/dto.ts (CreateOnboardingDto)
 const ONBOARDING_CREATE_KEYS = ["kind", "fullName", "givenNames", "lastName", "secondLastName", "email", "curp", "rfc", "biometricConsent"];
+// backend/bff/src/onboarding/dto.ts (UpdateOnboardingDto)
+const ONBOARDING_UPDATE_KEYS = ["kind", "fullName", "email", "curp", "rfc"];
 // backend/bff/src/onboarding/dto.ts (OnboardingActionDto) — verify-ine y reject
 const ONBOARDING_ACTION_KEYS = ["notes", "approve"];
 // backend/bff/src/onboarding/dto.ts (EnableOnboardingDto)
@@ -31,6 +35,9 @@ const SIGN_KEYS = [
   "passkeyAssertionId",
   "consentAccepted",
   "multilateralPkcs7",
+  "otpVerificationId",
+  "sshSignature",
+  "videoChallengeId",
 ];
 // backend/bff/src/signature-requests/dto.ts (ConsentAcceptDto: vacío)
 const CONSENT_KEYS: string[] = [];
@@ -78,6 +85,14 @@ describe("contratos de payload hacia el BFF", () => {
     expect(p).not.toHaveProperty("secondLastName");
   });
 
+  it("onboarding editar: solo lo que cambió, normalizado; CURP vacía viaja como \"\" para borrarla", () => {
+    const before = { kind: "EMPLEADO", fullName: "Ana Ruiz", email: "ana@x.mx", curp: "RUAA800101MDFZZN09", rfc: null };
+    expect(buildOnboardingUpdatePayload(before, { ...before, fullName: " Ana   Ruiz ", email: "ANA@x.mx" })).toEqual({});
+    const p = buildOnboardingUpdatePayload(before, { ...before, kind: "PROVEEDOR", curp: "", rfc: "ruaa800101xx1" });
+    expect(onlyAllowed(p, ONBOARDING_UPDATE_KEYS)).toEqual([]);
+    expect(p).toEqual({ kind: "PROVEEDOR", curp: "", rfc: "RUAA800101XX1" });
+  });
+
   it("onboarding verify-ine / reject: sin actorId/actorName", () => {
     expect(onlyAllowed(buildOnboardingActionPayload(), ONBOARDING_ACTION_KEYS)).toEqual([]);
     const reject = buildOnboardingActionPayload({ notes: "Rechazado por RH" });
@@ -104,6 +119,20 @@ describe("contratos de payload hacia el BFF", () => {
     const p = buildSignPayload(dirty);
     expect(onlyAllowed(p, SIGN_KEYS)).toEqual([]);
     expect(p).toEqual({ method: "PASSKEY", consentAccepted: true, passkeyAssertionId: "a1" });
+  });
+
+  it("sign SSH / VIDEOFIRMA: cada campo viaja solo con su método, y el OTP con cualquiera", () => {
+    const ssh = buildSignPayload({ method: "SSH", sshSignature: "  -----BEGIN SSH SIGNATURE-----\nx\n  ", videoChallengeId: "v1", otpVerificationId: "o1" });
+    expect(onlyAllowed(ssh, SIGN_KEYS)).toEqual([]);
+    expect(ssh).toEqual({ method: "SSH", sshSignature: "-----BEGIN SSH SIGNATURE-----\nx", otpVerificationId: "o1" });
+    const video = buildSignPayload({ method: "VIDEOFIRMA", videoChallengeId: "v1", sshSignature: "x" });
+    expect(video).toEqual({ method: "VIDEOFIRMA", videoChallengeId: "v1" });
+  });
+
+  it("sign AUTOGRAFA multipart: PNG, trazo dinámico y verificación OTP", () => {
+    const form = buildSignForm({ method: "AUTOGRAFA", consentAccepted: true, otpVerificationId: "o1" }, new Blob(["png"]), '{"format":"prestige-dynsig/v1"}');
+    expect([...form.keys()].sort()).toEqual(["consentAccepted", "dynamicSignature", "file", "method", "otpVerificationId"]);
+    expect(form.get("dynamicSignature")).toBe('{"format":"prestige-dynsig/v1"}');
   });
 
   it("sign MULTILATERAL: solo campos del DTO; el PKCS#7 ya firmado y nada de llave ni contraseña", () => {

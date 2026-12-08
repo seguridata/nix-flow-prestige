@@ -1,0 +1,223 @@
+"use client";
+
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Check, KeyRound, Smartphone, Terminal, Trash2 } from "lucide-react";
+import { AppShell } from "@/components/layout/app-shell";
+import { PageHeader } from "@/components/layout/page-header";
+import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { addSshKey, beginTotp, confirmTotp, fetchMySecurity, removeSshKey, removeTotp } from "@/services/security-service";
+
+/**
+ * Mi seguridad: la app autenticadora (TOTP) para las firmas que piden código de app, y las llaves SSH con las que
+ * se puede firmar con el método SSH. Cambiar cualquiera pide una sesión reciente.
+ */
+export default function MiSeguridadPage() {
+  const qc = useQueryClient();
+  const security = useQuery({ queryKey: ["my-security"], queryFn: fetchMySecurity });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["my-security"] });
+
+  return (
+    <AppShell title="Mi seguridad">
+      <PageHeader
+        title="Mi seguridad"
+        description="Tu app autenticadora y tus llaves SSH para firmar. Los cambios piden que hayas iniciado sesión hace poco."
+      />
+      {security.isLoading ? (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Skeleton className="h-64 rounded-lg" />
+          <Skeleton className="h-64 rounded-lg" />
+        </div>
+      ) : security.isError ? (
+        <p role="alert" className="text-sm text-destructive">
+          No se pudo cargar tu configuración: {(security.error as Error).message}
+        </p>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <TotpCard enrolled={security.data!.totp.enrolled} onChange={refresh} />
+          <SshCard keys={security.data!.sshKeys} onChange={refresh} />
+        </div>
+      )}
+    </AppShell>
+  );
+}
+
+function CodeInput({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <Input
+      id={id}
+      inputMode="numeric"
+      autoComplete="one-time-code"
+      maxLength={6}
+      placeholder="000000"
+      className="h-12 w-40 text-center font-mono text-lg tracking-[0.4em] tabular-nums"
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 6))}
+    />
+  );
+}
+
+function TotpCard({ enrolled, onChange }: { enrolled: boolean; onChange: () => void }) {
+  const [setup, setSetup] = useState<{ qrDataUrl: string; secret: string } | null>(null);
+  const [code, setCode] = useState("");
+  const begin = useMutation({
+    mutationFn: beginTotp,
+    onSuccess: (r) => {
+      setSetup({ qrDataUrl: r.qrDataUrl, secret: r.secret });
+      setCode("");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const confirm = useMutation({
+    mutationFn: () => confirmTotp(code),
+    onSuccess: () => {
+      setSetup(null);
+      setCode("");
+      toast.success("App autenticadora activada.");
+      onChange();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const remove = useMutation({
+    mutationFn: () => removeTotp(code),
+    onSuccess: () => {
+      setCode("");
+      toast.success("App autenticadora desactivada.");
+      onChange();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  return (
+    <section aria-labelledby="totp-title" className="space-y-4 rounded-lg border border-border p-5">
+      <div className="flex items-start gap-3">
+        <Smartphone className="mt-0.5 size-5 shrink-0" aria-hidden />
+        <div>
+          <h2 id="totp-title" className="text-lg font-semibold">
+            App autenticadora
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Google Authenticator, Microsoft Authenticator, 1Password u otra compatible. Se usa cuando una firma pide «código de app».
+          </p>
+        </div>
+      </div>
+
+      {enrolled ? (
+        <div className="space-y-3">
+          <p className="flex items-center gap-2 text-sm font-medium">
+            <Check className="size-4 text-[var(--brand-green-deep)]" strokeWidth={2.5} aria-hidden /> Activa
+          </p>
+          <Field label="Para desactivarla escribe un código vigente" htmlFor="totp-remove">
+            <div className="flex gap-2">
+              <CodeInput id="totp-remove" value={code} onChange={setCode} />
+              <Button variant="outline" size="lg" className="h-12" disabled={code.length !== 6 || remove.isPending} onClick={() => remove.mutate()}>
+                {remove.isPending ? "Desactivando…" : "Desactivar"}
+              </Button>
+            </div>
+          </Field>
+        </div>
+      ) : setup ? (
+        <div className="space-y-4">
+          <ol className="list-decimal space-y-3 pl-5 text-sm">
+            <li>
+              Escanea este código con tu app:
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={setup.qrDataUrl} alt="Código QR para la app autenticadora" width={200} height={200} className="mt-2 rounded-md border border-border" />
+              <span className="mt-2 block text-muted-foreground">
+                ¿No puedes escanear? Captura esta clave:{" "}
+                <code className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">{setup.secret}</code>
+              </span>
+            </li>
+            <li>Escribe el código de 6 dígitos que muestra la app:</li>
+          </ol>
+          <div className="flex gap-2">
+            <CodeInput id="totp-confirm" value={code} onChange={setCode} />
+            <Button size="lg" className="h-12" disabled={code.length !== 6 || confirm.isPending} onClick={() => confirm.mutate()}>
+              {confirm.isPending ? "Confirmando…" : "Activar"}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button size="lg" disabled={begin.isPending} onClick={() => begin.mutate()}>
+          <KeyRound /> {begin.isPending ? "Preparando…" : "Activar app autenticadora"}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+function SshCard({ keys, onChange }: { keys: { id: string; label: string; algorithm: string; fingerprint: string }[]; onChange: () => void }) {
+  const [label, setLabel] = useState("");
+  const [publicKey, setPublicKey] = useState("");
+  const add = useMutation({
+    mutationFn: () => addSshKey({ label: label.trim(), publicKey: publicKey.trim() }),
+    onSuccess: () => {
+      setLabel("");
+      setPublicKey("");
+      toast.success("Llave SSH registrada.");
+      onChange();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const remove = useMutation({
+    mutationFn: removeSshKey,
+    onSuccess: () => {
+      toast.success("Llave quitada.");
+      onChange();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  return (
+    <section aria-labelledby="ssh-title" className="space-y-4 rounded-lg border border-border p-5">
+      <div className="flex items-start gap-3">
+        <Terminal className="mt-0.5 size-5 shrink-0" aria-hidden />
+        <div>
+          <h2 id="ssh-title" className="text-lg font-semibold">
+            Llaves SSH
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Para firmar con el método «Llave SSH». Solo se guarda la llave pública (ed25519, RSA de 2048 bits o más, ECDSA).
+          </p>
+        </div>
+      </div>
+
+      {keys.length ? (
+        <ul className="divide-y divide-border rounded-md border border-border">
+          {keys.map((k) => (
+            <li key={k.id} className="flex items-center justify-between gap-3 p-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{k.label}</p>
+                <p className="truncate font-mono text-xs text-muted-foreground">
+                  {k.algorithm} · {k.fingerprint}
+                </p>
+              </div>
+              <Button variant="ghost" size="sm" aria-label={`Quitar ${k.label}`} disabled={remove.isPending} onClick={() => remove.mutate(k.id)}>
+                <Trash2 />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">Aún no registras ninguna llave.</p>
+      )}
+
+      <div className="space-y-3">
+        <Field label="Nombre" htmlFor="ssh-label" optional>
+          <Input id="ssh-label" placeholder="Laptop de trabajo" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} />
+        </Field>
+        <Field label="Llave pública" htmlFor="ssh-key" hint="Contenido de ~/.ssh/id_ed25519.pub (una línea que empieza con ssh-ed25519, ssh-rsa o ecdsa-sha2-…).">
+          <Textarea id="ssh-key" className="font-mono text-xs" value={publicKey} onChange={(e) => setPublicKey(e.target.value)} />
+        </Field>
+        <Button size="lg" disabled={!publicKey.trim() || add.isPending} onClick={() => add.mutate()}>
+          {add.isPending ? "Registrando…" : "Registrar llave"}
+        </Button>
+      </div>
+    </section>
+  );
+}

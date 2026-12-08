@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, CheckCircle2, FileStack, Fingerprint, KeyRound, PenTool, ShieldCheck, Users } from "lucide-react";
+import { ArrowRight, Check, FileStack } from "lucide-react";
 import { MultilateralWarningDialog } from "@/components/signature/multilateral-warning-dialog";
 import { useMethodToggle } from "@/libs/use-method-toggle";
 import { toast } from "sonner";
@@ -17,29 +17,17 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
+  describeSla,
   ENVELOPE_METHOD_OPTIONS,
-  KYC_OPTIONS,
+  OTP_OPTIONS,
   draftToTemplateBody,
-  type KycPolicy,
 } from "@/libs/envelope-template";
-import type { SignatureMethod } from "@/libs/types";
+import { METHOD_ICONS } from "@/libs/method-icons";
+import type { OtpChannel, SignatureMethod } from "@/libs/types";
+import { SlaInput } from "@/components/envelope/sla-input";
+import { VerificationOptions } from "@/components/envelope/verification-options";
 import { cn } from "@/libs/utils";
 import { createEnvelopeTemplate, fetchEnvelopeTemplates } from "@/services/signature-requests-service";
-
-const METHOD_ICONS = {
-  DIGITAL: ShieldCheck,
-  AUTOGRAFA: PenTool,
-  BIOMETRICA: Fingerprint,
-  ACCEPT: CheckCircle2,
-  PASSKEY: KeyRound,
-  MULTILATERAL: Users,
-} as const;
-
-const KYC_LABEL: Record<KycPolicy, string> = {
-  NONE: "Sin verificación",
-  ONCE: "Una vez (≤90 días)",
-  EVERY_SIGN: "Cada firma",
-};
 
 export default function PlantillasPage() {
   const queryClient = useQueryClient();
@@ -51,14 +39,15 @@ export default function PlantillasPage() {
   const [name, setName] = useState("");
   const [methods, setMethods] = useState<SignatureMethod[]>(["DIGITAL"]);
   const [sequential, setSequential] = useState(true);
-  const [kycPolicy, setKycPolicy] = useState<KycPolicy>("NONE");
+  const [otpChannel, setOtpChannel] = useState<OtpChannel>("NONE");
+  const [requireIdScan, setRequireIdScan] = useState(false);
   const [requirePasskey, setRequirePasskey] = useState(false);
   const [slaHours, setSlaHours] = useState(72);
 
   const save = useMutation({
     mutationFn: () =>
       createEnvelopeTemplate(
-        draftToTemplateBody(name, { methods, sequential, kycPolicy, requirePasskey, slaHours }),
+        draftToTemplateBody(name, { methods, sequential, otpChannel, requireIdScan, requirePasskey, slaHours }),
       ),
     onSuccess: async () => {
       toast.success("Plantilla creada.");
@@ -114,8 +103,9 @@ export default function PlantillasPage() {
                   <div className="min-w-0">
                     <p className="text-base font-medium">{template.name}</p>
                     <p className="mt-0.5 text-sm text-muted-foreground">
-                      {template.order === "SECUENCIAL" ? "Orden secuencial" : "Orden paralelo"} · {KYC_LABEL[template.kycPolicy]} ·{" "}
-                      <span className="tabular-nums">{template.slaHours} h</span>
+                      {template.order === "SECUENCIAL" ? "Orden secuencial" : "Orden paralelo"} · {OTP_OPTIONS.find((o) => o.value === template.otpChannel)?.label ?? "Sin código"}
+                      {template.requireIdScan ? " · con INE" : ""} ·{" "}
+                      <span className="tabular-nums">{describeSla(template.slaHours)}</span>
                       {template.requirePasskey ? " · passkey obligatoria" : ""}
                     </p>
                     <p className="mt-1 text-sm">
@@ -182,19 +172,14 @@ export default function PlantillasPage() {
             </p>
             <Switch aria-labelledby="tpl-pk" checked={requirePasskey} onCheckedChange={setRequirePasskey} />
           </div>
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">Verificación de identidad</legend>
-            <div className="flex flex-wrap gap-2">
-              {KYC_OPTIONS.map(({ value, label }) => (
-                <Button key={value} type="button" size="sm" aria-pressed={kycPolicy === value} variant={kycPolicy === value ? "default" : "outline"} onClick={() => setKycPolicy(value)}>
-                  {kycPolicy === value ? <Check /> : null}
-                  {label}
-                </Button>
-              ))}
-            </div>
-          </fieldset>
-          <Field label="Plazo (horas)" htmlFor="tpl-sla" className="max-w-40">
-            <Input id="tpl-sla" type="number" min={1} max={2160} className="tabular-nums" value={slaHours} onChange={(event) => setSlaHours(Number(event.target.value) || 1)} />
+          <VerificationOptions
+            otpChannel={otpChannel}
+            onOtpChannel={setOtpChannel}
+            requireIdScan={requireIdScan}
+            onRequireIdScan={setRequireIdScan}
+          />
+          <Field label="Plazo para firmar" htmlFor="tpl-sla">
+            <SlaInput id="tpl-sla" hours={slaHours} onChange={setSlaHours} />
           </Field>
           <Button type="button" className="w-full" disabled={save.isPending} onClick={onCreate}>
             {save.isPending ? "Guardando…" : "Crear plantilla"}
