@@ -3,7 +3,6 @@
 import { use, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { startAuthentication } from "@simplewebauthn/browser";
 import { CircleCheck, CircleX, Clock, FileText, Link2Off, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -15,7 +14,6 @@ import { EMPTY_MATERIAL, type MultilateralMaterial, isMaterialReady } from "@/li
 import {
   ConsentCheck,
   MethodOption,
-  PasskeyStep,
   SIGNING_METHOD_TEXT,
   SigningSteps,
   unavailableReason,
@@ -25,13 +23,14 @@ import { splitMethods } from "@/libs/allowed-methods";
 import { runMultilateralSign } from "@/libs/multilateral-flow";
 import { describeRule, remainingAfterSign } from "@/libs/method-rule";
 import type { SignatureMethod } from "@/libs/types";
-import { IdScanStep, OtpStep, SshStep, VideoStep } from "@/components/signature/ceremony-steps";
+import { IdScanStep, SshStep, VideoStep } from "@/components/signature/ceremony-steps";
+import { SessionChecks } from "@/components/signature/session-checks";
+import { useSigningSession, type SigningSessionHandle } from "@/hooks/use-signing-session";
+import { isSessionGone, publicSigningSessionApi, sessionSatisfies } from "@/services/signing-session-service";
 import { publicCeremonyApi, type CeremonyApi, type CeremonyStatus } from "@/services/ceremony-service";
 import {
   acceptPublicConsent,
-  beginPasskey,
   beginPublicMultilateral,
-  finishPasskey,
   PublicLinkError,
   rejectPublicLink,
   resolvePublicLink,
@@ -60,8 +59,8 @@ interface CeremonyState {
   api: CeremonyApi;
   status: CeremonyStatus | undefined;
   error: string | null;
-  otpVerificationId: string | null;
-  setOtpVerificationId: (v: string | null) => void;
+  /** Sesión de firma: passkey y código una vez para todos los pasos de la regla del firmante. */
+  session: SigningSessionHandle;
   sshSignature: string;
   setSshSignature: (v: string) => void;
   videoChallengeId: string | null;
@@ -84,10 +83,8 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
   const [consent, setConsent] = useState(false);
   const [pickedMethod, setMethod] = useState<Method | null>(null);
   const [stroke, setStroke] = useState<Blob | null>(null);
-  const [assertionId, setAssertionId] = useState<string | null>(null);
   const [material, setMaterial] = useState<MultilateralMaterial>(EMPTY_MATERIAL);
   const [dynamicStroke, setDynamicStroke] = useState<string | null>(null);
-  const [otpVerificationId, setOtpVerificationId] = useState<string | null>(null);
   const [sshSignature, setSshSignature] = useState("");
   const [videoChallengeId, setVideoChallengeId] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -112,23 +109,18 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
   const needsOtp = Boolean(ceremonyData && ceremonyData.otpChannel !== "NONE");
   const needsIdScan = Boolean(ceremonyData?.requireIdScan && !ceremonyData.idScan.captured);
 
+  const sessionApi = useMemo(() => publicSigningSessionApi(token), [token]);
+  const signingSession = useSigningSession({
+    api: sessionApi,
+    enabled: link.isSuccess && step === "firmar" && Boolean(link.data?.signatureRequestId),
+    requestIds: link.data?.signatureRequestId ? [link.data.signatureRequestId] : [],
+    mustInclude: link.data?.signatureRequestId ?? undefined,
+    storageKey: `prestige:sesion-firma-enlace:${token}`,
+  });
+  const session = signingSession.session;
   const usable = link.data ? splitFor(link.data).usable : [];
   // Con un solo método posible no hay nada que elegir: queda seleccionado.
   const method = pickedMethod ?? (usable.length === 1 ? (usable[0] ?? null) : null);
-
-  const verifyPasskey = useMutation({
-    mutationFn: async () => {
-      const { assertionId: id, options } = await beginPasskey(token);
-      const response = await startAuthentication({ optionsJSON: options });
-      await finishPasskey(token, id, response);
-      return id;
-    },
-    onSuccess: (id) => {
-      setAssertionId(id);
-      toast.success("Passkey verificada.");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
 
   const sign = useMutation({
     mutationFn: async () => {
@@ -143,8 +135,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
           {
             method: method!,
             consentAccepted: consent,
-            passkeyAssertionId: assertionId ?? undefined,
-            otpVerificationId: otpVerificationId ?? undefined,
+            signingSessionId: session?.id,
             multilateralPkcs7,
             sshSignature: method === "SSH" ? sshSignature : undefined,
             videoChallengeId: method === "VIDEOFIRMA" ? videoChallengeId ?? undefined : undefined,
@@ -154,7 +145,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
         );
       if (multilateral) {
         // La llave se queda en el navegador: aquí se firma el hash y solo viaja el PKCS#7.
-        return runMultilateralSign({ material: multilateral, begin: (cert) => beginPublicMultilateral(token, cert, assertionId ?? undefined, otpVerificationId ?? undefined), sign: signWith });
+        return runMultilateralSign({ material: multilateral, begin: (cert) => beginPublicMultilateral(token, cert, undefined, undefined, session?.id), sign: signWith });
       }
       return signWith();
     },
@@ -167,9 +158,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
         setDynamicStroke(null);
         setSshSignature("");
         setVideoChallengeId(null);
-        // El código y la passkey se gastan en cada paso: el siguiente pide unos nuevos.
-        setOtpVerificationId(null);
-        setAssertionId(null);
+        // Passkey y código siguen valiendo: la sesión de firma cubre todos los pasos.
         toast.success(`Paso registrado. Te falta: ${describeRule(remaining as SignatureMethod[][])}.`);
         void link.refetch();
         return;
@@ -179,7 +168,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     },
     onError: (e: Error) => {
       toast.error(publicErrorMessage(e));
-      if (e instanceof PublicLinkError && /^OTP_/.test(e.code ?? "")) setOtpVerificationId(null);
+      if (isSessionGone(e)) void signingSession.refresh();
     },
   });
 
@@ -193,7 +182,8 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
   });
 
   const needsPasskey = Boolean(link.data?.requirePasskey) || method === "PASSKEY";
-  const passkeySatisfied = !needsPasskey || Boolean(assertionId);
+  const passkeySatisfied = !needsPasskey || sessionSatisfies(session, { passkey: true, otpChannel: null });
+  const otpSatisfied = !needsOtp || sessionSatisfies(session, { passkey: false, otpChannel: ceremonyData?.otpChannel });
 
   const requestStatus = link.data?.status ?? null;
   const signedAlready = done || link.data?.myStatus === "FIRMADO";
@@ -296,7 +286,9 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       ? "Cargando los pasos de verificación…"
       : needsIdScan
         ? "Escanea tu INE para continuar."
-        : needsOtp && !otpVerificationId
+        : !session?.live && (needsOtp || needsPasskey)
+          ? "Preparando la verificación…"
+          : !otpSatisfied
           ? "Verifica el código para continuar."
           : method === "SSH" && !sshSignature.includes("BEGIN SSH SIGNATURE")
             ? "Pega tu firma SSH para continuar."
@@ -315,8 +307,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       api: ceremonyApi,
       status: ceremonyData,
       error: ceremonyQuery.isError ? publicErrorMessage(ceremonyQuery.error as Error) : null,
-      otpVerificationId,
-      setOtpVerificationId,
+      session: signingSession,
       sshSignature,
       setSshSignature,
       videoChallengeId,
@@ -342,9 +333,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
           setMaterial={setMaterial}
           materialReady={materialReady}
           needsPasskey={needsPasskey}
-          passkeyVerified={Boolean(assertionId)}
-          verifyingPasskey={verifyPasskey.isPending}
-          onVerifyPasskey={() => verifyPasskey.mutate()}
+          passkeyVerified={passkeySatisfied}
           canSubmit={canSubmit}
           ceremony={ceremony}
           ceremonyMissing={method ? ceremonyMissing : null}
@@ -498,8 +487,6 @@ function SignStep({
   materialReady,
   needsPasskey,
   passkeyVerified,
-  verifyingPasskey,
-  onVerifyPasskey,
   canSubmit,
   ceremony,
   ceremonyMissing,
@@ -522,8 +509,6 @@ function SignStep({
   materialReady: boolean;
   needsPasskey: boolean;
   passkeyVerified: boolean;
-  verifyingPasskey: boolean;
-  onVerifyPasskey: () => void;
   canSubmit: boolean;
   ceremony: CeremonyState;
   ceremonyMissing: string | null;
@@ -605,17 +590,9 @@ function SignStep({
       </fieldset>
 
       {status?.requireIdScan ? (
-        <IdScanStep api={ceremony.api} captured={status.idScan.captured} onCaptured={ceremony.refetch} />
+        <IdScanStep capture={(front, back) => ceremony.api.captureId(front, back)} captured={status.idScan.captured} onCaptured={ceremony.refetch} />
       ) : null}
 
-      {status && status.otpChannel !== "NONE" ? (
-        <OtpStep
-          api={ceremony.api}
-          status={status}
-          verified={Boolean(ceremony.otpVerificationId)}
-          onVerified={ceremony.setOtpVerificationId}
-        />
-      ) : null}
 
       {ceremony.error ? (
         <p role="alert" className="text-sm text-destructive">
@@ -623,12 +600,12 @@ function SignStep({
         </p>
       ) : null}
 
-      {needsPasskey ? (
-        <PasskeyStep
-          required={Boolean(ctx.requirePasskey)}
-          verified={passkeyVerified}
-          verifying={verifyingPasskey}
-          onVerify={onVerifyPasskey}
+      {status ? (
+        <SessionChecks
+          handle={ceremony.session}
+          needsPasskey={needsPasskey}
+          passkeyRequired={Boolean(ctx.requirePasskey)}
+          otpChannels={status.otpChannel !== "NONE" ? [status.otpChannel] : []}
         />
       ) : null}
 

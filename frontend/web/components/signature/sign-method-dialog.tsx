@@ -261,7 +261,7 @@ export function SignMethodDialog({
           <div className="rounded-md border border-border bg-muted/40 p-3 text-sm">
             <p>
               {needsCeremony
-                ? "Esta firma pide verificar tu identidad (código o INE) antes de firmar."
+                ? "Esta firma pide verificar tu identidad (passkey, código o INE) antes de firmar; se verifica una sola vez para tus documentos pendientes."
                 : `${selected ? METHOD_INFO[selected].label : "Este método"} se firma en la pantalla de firma completa.`}
             </p>
             {ceremonyHref ? (

@@ -80,12 +80,14 @@ export function beginMultilateral(
   passkeyAssertionId?: string,
   consentAccepted?: boolean,
   otpVerificationId?: string,
+  signingSessionId?: string,
 ) {
   // El BFF exige el consentimiento antes de pedir el hash: se manda el que ya marcó el firmante.
   return apiClient.post<BeginResult>(`/signature-requests/${encodeURIComponent(requestId)}/multilateral/begin`, {
     certificate: certificateB64,
     ...(passkeyAssertionId ? { passkeyAssertionId } : {}),
     ...(otpVerificationId ? { otpVerificationId } : {}),
+    ...(signingSessionId ? { signingSessionId } : {}),
     ...(consentAccepted ? { consentAccepted: true } : {}),
   });
 }

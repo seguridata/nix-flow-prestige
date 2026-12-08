@@ -33,7 +33,7 @@ const SEGMENT = /^[A-Za-z0-9._-]+$/;
 async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params;
   const segments = path ?? [];
-  if (segments.length === 0 || segments.length > 3 || !segments.every((s) => SEGMENT.test(s))) {
+  if (segments.length === 0 || segments.length > 5 || !segments.every((s) => SEGMENT.test(s))) {
     return NextResponse.json({ message: "Ruta no válida" }, { status: 400 });
   }
   const target = `${BFF_URL}/public/links/${segments.join("/")}${req.nextUrl.search}`;

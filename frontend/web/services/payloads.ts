@@ -94,6 +94,8 @@ export interface SignPayloadInput {
   passkeyAssertionId?: string;
   /** Verificación OTP (correo o app) que se gasta en esta firma. */
   otpVerificationId?: string;
+  /** Sesión de firma ya verificada (passkey y código una vez para el lote): sustituye a los dos de arriba. */
+  signingSessionId?: string;
   /**
    * Solo con el método MULTILATERAL: el PKCS#7 que firmó el navegador, en base64. La llave y la contraseña NUNCA
    * forman parte del payload (se quedan en el navegador).
@@ -112,6 +114,7 @@ export function buildSignPayload(body: SignPayloadInput): SignPayloadInput {
   if (body.biometricSessionId) out.biometricSessionId = body.biometricSessionId;
   if (body.passkeyAssertionId) out.passkeyAssertionId = body.passkeyAssertionId;
   if (body.otpVerificationId) out.otpVerificationId = body.otpVerificationId;
+  if (body.signingSessionId) out.signingSessionId = body.signingSessionId;
   if (body.method === "MULTILATERAL" && body.multilateralPkcs7) out.multilateralPkcs7 = body.multilateralPkcs7;
   if (body.method === "SSH" && body.sshSignature?.trim()) out.sshSignature = body.sshSignature.trim();
   if (body.method === "VIDEOFIRMA" && body.videoChallengeId) out.videoChallengeId = body.videoChallengeId;
@@ -131,6 +134,7 @@ export function buildSignForm(body: SignPayloadInput, autograph: Blob, dynamicSi
   if (clean.biometricSessionId) form.append("biometricSessionId", clean.biometricSessionId);
   if (clean.passkeyAssertionId) form.append("passkeyAssertionId", clean.passkeyAssertionId);
   if (clean.otpVerificationId) form.append("otpVerificationId", clean.otpVerificationId);
+  if (clean.signingSessionId) form.append("signingSessionId", clean.signingSessionId);
   if (dynamicSignature) form.append("dynamicSignature", dynamicSignature);
   return form;
 }

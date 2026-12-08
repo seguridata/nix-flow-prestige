@@ -5,7 +5,7 @@ import { Camera, Check, Copy, Download, Mail, RotateCcw, Smartphone, Square, Ter
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { CeremonyApi, CeremonyStatus, OtpSent, VideoChallenge, VideoResult } from "@/services/ceremony-service";
+import type { CeremonyApi, OtpSent, VideoChallenge, VideoResult } from "@/services/ceremony-service";
 import { cn } from "@/libs/utils";
 
 /*
@@ -35,29 +35,40 @@ function ErrorText({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Código de 6 dígitos: al correo del firmante o de su app autenticadora. */
+/**
+ * Código de 6 dígitos: al correo del firmante o de su app autenticadora. Va contra la sesión de firma: se verifica
+ * una vez y vale para todos los documentos de la sesión mientras esté vigente.
+ */
 export function OtpStep({
-  api,
-  status,
+  channel,
+  emailOtpAvailable,
+  totpEnrolled,
   verified,
-  onVerified,
+  verifiedNote,
+  send: sendCode,
+  verify: verifyCode,
 }: {
-  api: CeremonyApi;
-  status: CeremonyStatus;
+  channel: "EMAIL" | "TOTP";
+  emailOtpAvailable: boolean;
+  totpEnrolled: boolean | null;
   verified: boolean;
-  onVerified: (otpVerificationId: string) => void;
+  /** Texto bajo «Código verificado» (p. ej. hasta cuándo vale). */
+  verifiedNote?: string;
+  send: () => Promise<OtpSent>;
+  /** Lanza con el mensaje del servidor si el código no sirve. */
+  verify: (code: string, challengeId?: string) => Promise<void>;
 }) {
   const [sent, setSent] = useState<OtpSent | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const email = status.otpChannel === "EMAIL";
+  const email = channel === "EMAIL";
 
   async function send() {
     setBusy(true);
     setError(null);
     try {
-      setSent(await api.sendOtp());
+      setSent(await sendCode());
       setCode("");
     } catch (e) {
       setError((e as Error).message);
@@ -70,8 +81,7 @@ export function OtpStep({
     setBusy(true);
     setError(null);
     try {
-      const { otpVerificationId } = await api.verifyOtp(code, sent?.challengeId);
-      onVerified(otpVerificationId);
+      await verifyCode(code, sent?.challengeId);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -82,12 +92,12 @@ export function OtpStep({
   if (verified) {
     return (
       <StepCard title="Código verificado" done>
-        <p className="text-sm text-muted-foreground">Se usará en esta firma. Si la firma falla, pide uno nuevo.</p>
+        <p className="text-sm text-muted-foreground">{verifiedNote ?? "Ya no te lo volveremos a pedir en esta sesión de firma."}</p>
       </StepCard>
     );
   }
 
-  if (email && !status.emailOtpAvailable) {
+  if (email && !emailOtpAvailable) {
     return (
       <StepCard title="Código por correo">
         <ErrorText>El envío de códigos por correo no está configurado todavía. Avisa a quien te envió el documento.</ErrorText>
@@ -95,7 +105,7 @@ export function OtpStep({
     );
   }
 
-  if (!email && status.totpEnrolled === false) {
+  if (!email && totpEnrolled === false) {
     return (
       <StepCard title="Código de tu app autenticadora">
         <p className="text-sm text-muted-foreground">
@@ -231,7 +241,18 @@ function IdSide({ label, value, onPick }: { label: string; value: Blob | null; o
 }
 
 /** INE frente y reverso. Solo se captura y guarda cifrada como evidencia; todavía no se valida. */
-export function IdScanStep({ api, captured, onCaptured }: { api: CeremonyApi; captured: boolean; onCaptured: () => void }) {
+export function IdScanStep({
+  capture,
+  captured,
+  onCaptured,
+  note,
+}: {
+  capture: (front: Blob, back: Blob) => Promise<unknown>;
+  captured: boolean;
+  onCaptured: () => void;
+  /** Aclaración bajo el título (p. ej. que se guarda en cada documento de la sesión). */
+  note?: string;
+}) {
   const [front, setFront] = useState<Blob | null>(null);
   const [back, setBack] = useState<Blob | null>(null);
   const [busy, setBusy] = useState(false);
@@ -243,7 +264,7 @@ export function IdScanStep({ api, captured, onCaptured }: { api: CeremonyApi; ca
     setBusy(true);
     setError(null);
     try {
-      await api.captureId(front, back);
+      await capture(front, back);
       setRedo(false);
       setFront(null);
       setBack(null);
@@ -269,7 +290,7 @@ export function IdScanStep({ api, captured, onCaptured }: { api: CeremonyApi; ca
   return (
     <StepCard title="Escanea tu INE">
       <p className="text-sm text-muted-foreground">
-        Toma una foto del frente y otra del reverso, con buena luz y sin reflejos. Se guarda cifrada como evidencia del expediente.
+        Toma una foto del frente y otra del reverso, con buena luz y sin reflejos. {note ?? "Se guarda cifrada como evidencia del expediente."}
       </p>
       <div className="grid grid-cols-2 gap-3">
         <IdSide label="Frente" value={front} onPick={setFront} />
