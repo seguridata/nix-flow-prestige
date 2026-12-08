@@ -33,12 +33,14 @@ import {
   MultilateralBeginDto,
   OtpVerifyDto,
   PasskeyFinishDto,
+  SessionOtpVerifyDto,
   PublicRejectDto,
   SignActionDto,
   VideoUploadDto,
   multilateralFrom,
 } from './dto';
 import { SignatureCeremonyService } from './signature-ceremony.service';
+import { SigningSessionService } from './signing-session.service';
 import { ID_IMAGE_MAX_BYTES } from '../ceremony/id-capture.service';
 import { VIDEO_MAX_BYTES } from '../ceremony/video/video-sign.service';
 
@@ -68,6 +70,7 @@ export class PublicSignController {
     private readonly passkeys: PasskeyCeremonyService,
     private readonly documents: DocumentsService,
     private readonly ceremony: SignatureCeremonyService,
+    private readonly sessions: SigningSessionService,
   ) {}
 
   /** Enlace vivo de firma → solicitud, tenant y firmante. No consume el enlace. */
@@ -175,6 +178,56 @@ export class PublicSignController {
     );
   }
 
+  /* Sesión de firma del enlace: passkey y código una vez para todos los pasos de la regla del firmante. */
+
+  @Public()
+  @Post(':token/session')
+  async sessionOpen(@Param('token') token: string) {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, () => this.sessions.open({ tenantId: l.tenantId, signerId: l.signerId, signatureRequestIds: [l.signatureRequestId] }));
+  }
+
+  /** Enlace vivo + sesión que incluye su solicitud; corre `op` con el tenant de la solicitud. */
+  private async withSession<T>(token: string, sid: string, op: (l: { signatureRequestId: string; signerId: string; tenantId: string }) => Promise<T>): Promise<T> {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, async () => {
+      await this.sessions.assertIncludes(sid, l.tenantId, l.signerId, l.signatureRequestId);
+      return op(l);
+    });
+  }
+
+  @Public()
+  @Get(':token/session/:sid')
+  sessionStatus(@Param('token') token: string, @Param('sid') sid: string) {
+    return this.withSession(token, sid, (l) => this.sessions.status(sid, l.tenantId, l.signerId));
+  }
+
+  @Public()
+  @Post(':token/session/:sid/passkey/begin')
+  sessionPasskeyBegin(@Param('token') token: string, @Param('sid') sid: string) {
+    return this.withSession(token, sid, (l) => this.sessions.passkeyBegin(sid, l.tenantId, l.signerId));
+  }
+
+  @Public()
+  @Post(':token/session/:sid/passkey/finish')
+  sessionPasskeyFinish(@Param('token') token: string, @Param('sid') sid: string, @Body() body: PasskeyFinishDto) {
+    return this.guarded(token, () => this.withSession(token, sid, (l) => this.sessions.passkeyFinish(sid, l.tenantId, l.signerId, body)));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @Post(':token/session/:sid/otp/send')
+  sessionOtpSend(@Param('token') token: string, @Param('sid') sid: string) {
+    return this.withSession(token, sid, (l) => this.sessions.sendOtp(sid, l.tenantId, l.signerId));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':token/session/:sid/otp/verify')
+  sessionOtpVerify(@Param('token') token: string, @Param('sid') sid: string, @Body() body: SessionOtpVerifyDto) {
+    return this.guarded(token, () => this.withSession(token, sid, (l) => this.sessions.verifyOtp(sid, l.tenantId, l.signerId, body)));
+  }
+
   @Public()
   @Post(':token/video/begin')
   async videoBegin(@Param('token') token: string) {
@@ -269,6 +322,7 @@ export class PublicSignController {
           passkeyAssertionId: body.passkeyAssertionId,
           multilateral: multilateralFrom(body),
           otpVerificationId: body.otpVerificationId,
+          signingSessionId: body.signingSessionId,
           sshSignature: body.sshSignature,
           videoChallengeId: body.videoChallengeId,
           dynamicSignature: body.dynamicSignature,
@@ -320,6 +374,7 @@ export class PublicSignController {
         certificate: body.certificate,
         passkeyAssertionId: body.passkeyAssertionId,
         otpVerificationId: body.otpVerificationId,
+        signingSessionId: body.signingSessionId,
         consentAccepted: body.consentAccepted,
         ip,
         userAgent,
