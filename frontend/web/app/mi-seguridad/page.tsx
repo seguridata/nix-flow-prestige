@@ -1,21 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, KeyRound, Smartphone, Terminal, Trash2 } from "lucide-react";
+import { browserSupportsWebAuthn, WebAuthnError } from "@simplewebauthn/browser";
+import { Check, Fingerprint, KeyRound, Smartphone, Terminal, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { addSshKey, beginTotp, confirmTotp, fetchMySecurity, removeSshKey, removeTotp } from "@/services/security-service";
+import {
+  addSshKey,
+  beginTotp,
+  confirmTotp,
+  fetchMySecurity,
+  listPasskeys,
+  registerPasskey,
+  removeSshKey,
+  removeTotp,
+  revokePasskey,
+  type Passkey,
+} from "@/services/security-service";
 
 /**
- * Mi seguridad: la app autenticadora (TOTP) para las firmas que piden código de app, y las llaves SSH con las que
- * se puede firmar con el método SSH. Cambiar cualquiera pide una sesión reciente.
+ * Mi seguridad: las passkeys para las firmas que piden passkey, la app autenticadora (TOTP) para las que piden código
+ * de app, y las llaves SSH con las que se puede firmar con el método SSH. Cambiar cualquiera pide una sesión reciente.
  */
 export default function MiSeguridadPage() {
   const qc = useQueryClient();
@@ -26,8 +39,11 @@ export default function MiSeguridadPage() {
     <AppShell title="Mi seguridad">
       <PageHeader
         title="Mi seguridad"
-        description="Tu app autenticadora y tus llaves SSH para firmar. Los cambios piden que hayas iniciado sesión hace poco."
+        description="Tus passkeys, tu app autenticadora y tus llaves SSH para firmar. Los cambios piden que hayas iniciado sesión hace poco."
       />
+      <div className="mb-6">
+        <PasskeyCard />
+      </div>
       {security.isLoading ? (
         <div className="grid gap-6 lg:grid-cols-2">
           <Skeleton className="h-64 rounded-lg" />
@@ -218,6 +234,122 @@ function SshCard({ keys, onChange }: { keys: { id: string; label: string; algori
           {add.isPending ? "Registrando…" : "Registrar llave"}
         </Button>
       </div>
+    </section>
+  );
+}
+
+const noSubscribe = () => () => {};
+const dateFmt = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", year: "numeric" });
+
+/** Mensaje claro para los errores del diálogo del sistema; el resto (BFF, red) ya viene en español. */
+function passkeyErrorMessage(e: unknown): string {
+  if (e instanceof WebAuthnError) {
+    if (e.code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED") return "Ese dispositivo ya tiene una passkey tuya registrada.";
+    if (e.code === "ERROR_CEREMONY_ABORTED") return "Se canceló el registro.";
+    if (e.code === "ERROR_INVALID_DOMAIN" || e.code === "ERROR_INVALID_RP_ID")
+      return "Este sitio no coincide con el dominio configurado para passkeys (WEBAUTHN_RP_ID / PUBLIC_WEB_URL).";
+  }
+  if (e instanceof Error && e.name === "NotAllowedError") return "Se canceló el registro o se agotó el tiempo.";
+  return e instanceof Error ? e.message : "No se pudo registrar la passkey.";
+}
+
+function PasskeyCard() {
+  const qc = useQueryClient();
+  const passkeys = useQuery({ queryKey: ["my-passkeys"], queryFn: listPasskeys });
+  const [label, setLabel] = useState("");
+  const [toRevoke, setToRevoke] = useState<Passkey | null>(null);
+  // Solo se sabe en el navegador; en el servidor se asume que sí para no parpadear el aviso.
+  const supported = useSyncExternalStore(noSubscribe, browserSupportsWebAuthn, () => true);
+  const refresh = () => qc.invalidateQueries({ queryKey: ["my-passkeys"] });
+
+  const add = useMutation({
+    mutationFn: () => registerPasskey(label),
+    onSuccess: () => {
+      setLabel("");
+      toast.success("Passkey registrada.");
+      refresh();
+    },
+    onError: (e) => toast.error(passkeyErrorMessage(e)),
+  });
+  const revoke = useMutation({
+    mutationFn: (id: string) => revokePasskey(id),
+    onSuccess: () => {
+      setToRevoke(null);
+      toast.success("Passkey quitada.");
+      refresh();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const name = (p: Passkey) => p.label || "Passkey sin nombre";
+
+  return (
+    <section aria-labelledby="passkey-title" className="space-y-4 rounded-lg border border-border p-5">
+      <div className="flex items-start gap-3">
+        <Fingerprint className="mt-0.5 size-5 shrink-0" aria-hidden />
+        <div>
+          <h2 id="passkey-title" className="text-lg font-semibold">
+            Passkeys
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Windows Hello, Touch ID, tu teléfono o una llave de seguridad. Se usa cuando una firma pide «passkey»: la passkey firma el
+            documento exacto que apruebas. Registra más de una para no quedarte sin acceso si pierdes un dispositivo.
+          </p>
+        </div>
+      </div>
+
+      {passkeys.isLoading ? (
+        <Skeleton className="h-16 rounded-md" />
+      ) : passkeys.isError ? (
+        <p role="alert" className="text-sm text-destructive">
+          No se pudieron cargar tus passkeys: {(passkeys.error as Error).message}
+        </p>
+      ) : passkeys.data!.length ? (
+        <ul className="divide-y divide-border rounded-md border border-border">
+          {passkeys.data!.map((p) => (
+            <li key={p.id} className="flex items-center justify-between gap-3 p-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{name(p)}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  Registrada el {dateFmt.format(new Date(p.createdAt))} ·{" "}
+                  {p.lastUsedAt ? `último uso el ${dateFmt.format(new Date(p.lastUsedAt))}` : "sin usar todavía"}
+                </p>
+              </div>
+              <Button variant="ghost" size="sm" aria-label={`Quitar ${name(p)}`} disabled={revoke.isPending} onClick={() => setToRevoke(p)}>
+                <Trash2 />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">Aún no registras ninguna passkey.</p>
+      )}
+
+      {supported ? (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <Field label="Nombre" htmlFor="passkey-label" optional className="sm:flex-1">
+            <Input id="passkey-label" placeholder="Laptop de trabajo" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} />
+          </Field>
+          <Button size="lg" disabled={add.isPending} onClick={() => add.mutate()}>
+            <Fingerprint /> {add.isPending ? "Esperando al dispositivo…" : "Registrar passkey"}
+          </Button>
+        </div>
+      ) : (
+        <p role="alert" className="text-sm text-destructive">
+          Este navegador no admite passkeys. Usa una versión reciente de Chrome, Edge, Safari o Firefox.
+        </p>
+      )}
+
+      <ConfirmDialog
+        open={!!toRevoke}
+        onOpenChange={(open) => !open && setToRevoke(null)}
+        title={`¿Quitar «${toRevoke ? name(toRevoke) : ""}»?`}
+        description="Ya no podrás usarla para firmar. Las firmas que ya hiciste con ella siguen siendo verificables. Para usar ese dispositivo de nuevo tendrás que registrarlo otra vez."
+        confirmLabel="Quitar passkey"
+        destructive
+        pending={revoke.isPending}
+        onConfirm={() => toRevoke && revoke.mutate(toRevoke.id)}
+      />
     </section>
   );
 }

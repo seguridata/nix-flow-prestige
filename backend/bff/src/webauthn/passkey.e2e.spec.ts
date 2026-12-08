@@ -29,6 +29,7 @@ function setup() {
         credentials.filter(
           (c) =>
             c.tenantId === where.tenantId &&
+            (where.revokedAt === null ? !c.revokedAt : true) &&
             (where.OR
               ? where.OR.some(
                   (o: Row) => (o.userId && c.userId === o.userId) || (o.signerId && c.signerId === o.signerId),
@@ -44,9 +45,15 @@ function setup() {
       },
       // Síncrono entre comprobar y escribir: atómico como el UPDATE condicional de Postgres.
       updateMany: async ({ where, data }: Row) => {
-        const row = credentials.find((c) => c.id === where.id);
-        if (!row || !(row.counter < where.counter.lt)) return { count: 0 };
-        row.counter = data.counter;
+        const row = credentials.find(
+          (c) =>
+            c.id === where.id &&
+            c.tenantId === where.tenantId &&
+            (where.userId === undefined || c.userId === where.userId) &&
+            (where.revokedAt === null ? !c.revokedAt : true),
+        );
+        if (!row || (where.counter && !(row.counter < where.counter.lt))) return { count: 0 };
+        Object.assign(row, data);
         return { count: 1 };
       },
     },
@@ -261,5 +268,61 @@ describe('Passkey ligada al documento: prueba re-verificable sin el BFF', () => 
     const sig = Buffer.from((proof as { signature: string }).signature, 'base64url');
     sig[sig.length - 1] ^= 1;
     await expect(verifyPasskeyProof({ ...(proof as object), signature: sig.toString('base64url') } as never)).resolves.toMatchObject({ ok: false });
+  });
+});
+
+describe('Passkeys en «Mi seguridad»: nombre, lista, último uso y revocación', () => {
+  it('el alta guarda el nombre y la lista solo muestra las vigentes del usuario', async () => {
+    const s = setup();
+    const u = user('maria');
+    const opts = await s.registration.beginRegistration(u);
+    const device = new TestAuthenticator();
+    const res = device.register({ challenge: opts.challenge, origin: s.config.origin, rpID: s.config.rpID });
+    await s.registration.finishRegistration(u, res as never, '  Laptop de trabajo  ');
+    await enroll(s, 'carlos');
+    const mine = await s.registration.list(u);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ label: 'Laptop de trabajo', userId: 'maria' });
+  });
+
+  it('una firma verificada marca lastUsedAt; revocada ya no se ofrece ni firma, pero su prueba sigue verificable', async () => {
+    const { verifyPasskeyProof } = await import('../ceremony/passkey-proof');
+    const s = setup();
+    const device = await enroll(s, 'maria');
+    const sign = (challenge: string, signCount: number) =>
+      device.assert({ challenge, origin: s.config.origin, rpID: s.config.rpID, signCount }) as never;
+
+    const first = await begin(s, 'maria');
+    await s.ceremony.finish({ expectedTenantId: 't1', assertionId: first.assertionId, response: sign(first.challenge, 1) });
+    expect(s.credentials[0].lastUsedAt).toBeInstanceOf(Date);
+
+    await expect(s.registration.revoke(user('maria'), s.credentials[0].id)).resolves.toEqual({ ok: true });
+    expect(await s.registration.list(user('maria'))).toHaveLength(0);
+
+    const again = await begin(s, 'maria');
+    const offered = (await s.ceremony.begin({ tenantId: 't1', signatureRequestId: 'sr-1', signerId: 'maria' })).options.allowCredentials;
+    expect(offered).toEqual([]);
+    const err = await s.ceremony
+      .finish({ expectedTenantId: 't1', assertionId: again.assertionId, response: sign(again.challenge, 2) })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(ForbiddenException);
+    expect(s.credentials[0].counter).toBe(1n);
+
+    // La fila revocada conserva la llave pública: la firma anterior se sigue comprobando sin el BFF.
+    const proof = await s.ceremony.documentBoundProof({ assertionId: first.assertionId, tenantId: 't1' });
+    await expect(verifyPasskeyProof(proof as never, 'a'.repeat(64))).resolves.toEqual({ ok: true });
+  });
+
+  it('no se puede revocar la passkey de otro usuario ni de otro tenant (404) ni revocar dos veces', async () => {
+    const s = setup();
+    await enroll(s, 'maria');
+    const id = s.credentials[0].id;
+    await expect(s.registration.revoke(user('carlos'), id)).rejects.toMatchObject({ status: 404 });
+    await expect(
+      s.registration.revoke({ actorId: 'maria', tenantId: 'otro' } as unknown as AuthenticatedUser, id),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(s.credentials[0].revokedAt).toBeUndefined();
+    await s.registration.revoke(user('maria'), id);
+    await expect(s.registration.revoke(user('maria'), id)).rejects.toMatchObject({ status: 404 });
   });
 });
