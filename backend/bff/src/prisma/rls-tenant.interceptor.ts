@@ -29,7 +29,7 @@ export class RlsTenantInterceptor implements NestInterceptor {
   }
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const user = context.switchToHttp().getRequest()?.user as { tenantId?: string; roles?: string[] } | undefined;
+    const user = context.switchToHttp().getRequest()?.user as { tenantId?: string; tenantUuid?: string; roles?: string[] } | undefined;
     const always = this.meta(RLS_SYSTEM_KEY, context);
     const forPlatformAdmin = user?.roles?.includes('platform_admin') ? this.meta(RLS_PLATFORM_ADMIN_KEY, context) : undefined;
     const reason = always ?? forPlatformAdmin;
@@ -37,6 +37,6 @@ export class RlsTenantInterceptor implements NestInterceptor {
     if (reason) return new Observable((subscriber) => withSystem(reason, () => next.handle().subscribe(subscriber)));
     const tenant = user?.tenantId;
     if (!tenant) return next.handle();
-    return new Observable((subscriber) => withTenant(tenant, () => next.handle().subscribe(subscriber)));
+    return new Observable((subscriber) => withTenant(tenant, () => next.handle().subscribe(subscriber), user?.tenantUuid));
   }
 }

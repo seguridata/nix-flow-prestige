@@ -6,15 +6,16 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
-import { runAsSystem } from '../prisma/tenant-guard';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import type { AuthenticatedUser } from './jwt-auth.guard';
+import { resolveTenantMembership } from './tenant-membership';
 
 /**
  * Elige el tenant de la petición.
  *
  * Header `X-Tenant-Id` (id o slug). Si no viene, se queda el claim del token.
- * El usuario tiene que pertenecer a ese tenant (`TenantMembership`). Sin
+ * El usuario tiene que pertenecer a ese tenant (`TenantMembership`) y sus roles
+ * quedan recortados a los que concede esa membresía (los del realm son globales). Sin
  * filas se RECHAZA (fail-closed), salvo `ALLOW_UNMAPPED_TENANT=true` fuera de
  * producción (solo dev, antes de sembrar membresías).
  *
@@ -41,20 +42,11 @@ export class TenantContextGuard implements CanActivate {
 
     const header = headerValue(request.headers?.['x-tenant-id']);
     const requested = header || user.tenantId;
-    const userIds = [...new Set([user.actorId, user.sub].filter((v) => v && v.length > 0))];
+    const userIds = [user.actorId, user.sub];
 
-    // Búsqueda LEGÍTIMAMENTE entre tenants: aquí todavía no se sabe en qué tenant actúa
-    // el usuario; justo esto lo determina («¿a qué tenants pertenece este userId?»).
-    // Por eso no se puede fijar `tenantId` y se declara explícitamente fuera de la guarda
-    // ADR-004. Acotada por `userId` y `active`; nunca devuelve filas de otros usuarios.
-    const memberships = await runAsSystem('resolver membresías del usuario', () =>
-      this.prisma.tenantMembership.findMany({
-        where: { userId: { in: userIds }, active: true },
-        include: { tenant: true },
-      }),
-    );
+    const resolved = await resolveTenantMembership(this.prisma, userIds, requested, user.roles ?? []);
 
-    if (memberships.length === 0) {
+    if (resolved === null) {
       // Fail-closed: un directorio vacío ya no abre el sandbox. Solo con
       // ALLOW_UNMAPPED_TENANT=true Y fuera de producción se acepta el claim.
       const allowUnmapped =
@@ -67,17 +59,14 @@ export class TenantContextGuard implements CanActivate {
       }
       return true;
     }
-
-    const match = memberships.find(
-      (m) =>
-        m.tenant.active &&
-        (m.tenant.slug === requested || m.tenant.id === requested || m.tenantId === requested),
-    );
-    if (!match) {
+    if (!resolved) {
       throw new ForbiddenException('Sin membresía en ese tenant');
     }
 
-    user.tenantId = match.tenant.slug;
+    user.tenantId = resolved.slug;
+    user.tenantUuid = resolved.id;
+    // Los roles del realm son globales: en este tenant solo valen los que concede su membresía.
+    user.roles = resolved.roles;
     return true;
   }
 }

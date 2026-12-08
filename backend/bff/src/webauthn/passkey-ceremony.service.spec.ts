@@ -71,12 +71,12 @@ function makeService() {
         where,
         data,
       }: {
-        where: { id: string; counter: { lt: bigint } };
-        data: { counter: bigint };
+        where: { id: string; counter?: { lt: bigint } };
+        data: Record<string, unknown>;
       }) => {
         const row = [...credentials.values()].find((c) => c.id === where.id)!;
-        if (!((row.counter as bigint) < where.counter.lt)) return { count: 0 };
-        row.counter = data.counter;
+        if (where.counter && !((row.counter as bigint) < where.counter.lt)) return { count: 0 };
+        Object.assign(row, data);
         return { count: 1 };
       },
     },

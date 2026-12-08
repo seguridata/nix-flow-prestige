@@ -11,6 +11,17 @@ const realm = JSON.parse(readFileSync(join(here, '..', '..', 'backend', 'infra',
 
 delete realm.users; // sin usuarios demo: los usuarios reales se crean/federan después del import
 realm.sslRequired = 'external';
+// Protección contra fuerza bruta: bloqueo temporal progresivo tras 5 fallos (Keycloak la trae apagada por defecto).
+Object.assign(realm, {
+  bruteForceProtected: true,
+  permanentLockout: false,
+  failureFactor: 5,
+  waitIncrementSeconds: 60,
+  maxFailureWaitSeconds: 900,
+  maxDeltaTimeSeconds: 43200,
+  quickLoginCheckMilliSeconds: 1000,
+  minimumQuickLoginWaitSeconds: 60,
+});
 for (const c of realm.clients ?? []) {
   if (c.clientId === 'prestige-web') {
     c.redirectUris = [`${origin}/*`];
