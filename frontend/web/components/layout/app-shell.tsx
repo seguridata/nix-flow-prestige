@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import type { Route } from "next";
 import { usePathname } from "next/navigation";
 import { motion } from "motion/react";
-import { FilePlus2, LogOut, Menu, Search } from "lucide-react";
+import { FilePlus2, LogOut, Menu, Search, Settings } from "lucide-react";
 import { NotificationsBell } from "@/components/layout/notifications-bell";
 import { isActive, visibleGroups, type NavGroup } from "@/components/layout/nav-config";
 import { ProductTourButton } from "@/components/tour/product-tour";
@@ -78,6 +79,7 @@ export function AppShell({
   const groups = visibleGroups(roles);
   const palette = useCommandPalette();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const canSend = roles.includes("sender") || roles.includes("admin");
   const initials = name
     .split(" ")
@@ -172,7 +174,7 @@ export function AppShell({
             <div data-tour="notify">
               <NotificationsBell />
             </div>
-            <Popover>
+            <Popover open={accountOpen} onOpenChange={setAccountOpen}>
               <PopoverTrigger
                 aria-label="Cuenta"
                 className="rounded-full outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring"
@@ -189,6 +191,14 @@ export function AppShell({
                     <p className="mt-1 font-mono text-[11px] text-muted-foreground">{roles.join(" · ")}</p>
                   ) : null}
                 </div>
+                <Link
+                  href={"/configuracion" as Route}
+                  onClick={() => setAccountOpen(false)}
+                  aria-current={pathname.startsWith("/configuracion") ? "page" : undefined}
+                  className="flex items-center gap-2 border-b border-border px-4 py-3 text-sm text-foreground hover:bg-muted"
+                >
+                  <Settings className="size-4" /> Configuración
+                </Link>
                 <a
                   href="/api/auth/logout"
                   className="flex items-center gap-2 px-4 py-3 text-sm text-foreground hover:bg-muted"
