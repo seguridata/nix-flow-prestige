@@ -193,6 +193,7 @@ export class SignatureRequestsController {
         certificate: body.certificate,
         passkeyAssertionId: body.passkeyAssertionId,
         otpVerificationId: body.otpVerificationId,
+        signingSessionId: body.signingSessionId,
         consentAccepted: body.consentAccepted,
         ip,
         userAgent,

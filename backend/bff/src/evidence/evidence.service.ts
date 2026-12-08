@@ -13,7 +13,7 @@ import { requestTimestamp, verifyTimestampToken } from '../signing/tsa/rfc3161';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { cloudEvent, EVENT_TYPES } from '../webhooks/cloud-events';
 import { AuditChainService } from '../collaboration/audit-chain.service';
-import { verifyPasskeyProof, type PasskeyDocumentProof } from '../ceremony/passkey-proof';
+import { verifyPasskeyProof, verifyPasskeySessionProof, type PasskeyDocumentProof, type PasskeySessionProof } from '../ceremony/passkey-proof';
 import { SshSigError, verifySshSignature } from '../ceremony/ssh/sshsig';
 
 /** Prueba de ceremonia tal como entra al cuerpo firmado del manifiesto. */
@@ -405,6 +405,9 @@ export class EvidenceService {
       if (e.kind === 'PASSKEY_DOCUMENT_BOUND') {
         const r = await verifyPasskeyProof(e.data as unknown as PasskeyDocumentProof, documentHash);
         if (!r.ok) problems.push(`Passkey ligada al documento de ${e.signerId}: ${r.reason}`);
+      } else if (e.kind === 'PASSKEY_SESSION_BOUND') {
+        const r = await verifyPasskeySessionProof(e.data as unknown as PasskeySessionProof, { documentHash });
+        if (!r.ok) problems.push(`Passkey de la sesión de firma de ${e.signerId}: ${r.reason}`);
       } else if (e.kind === 'SSH_SIGNATURE') {
         try {
           const check = verifySshSignature(String(e.data.signature), Buffer.from(String(e.data.message), 'utf8'));

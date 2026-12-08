@@ -12,11 +12,13 @@ import { SignatureRequestsService } from './signature-requests.service';
 import { SignatureReconcileService } from './signature-reconcile.service';
 import { SignatureCeremonyService } from './signature-ceremony.service';
 import { CeremonyModule } from '../ceremony/ceremony.module';
+import { SigningSessionService } from './signing-session.service';
+import { SigningSessionsController } from './signing-sessions.controller';
 
 @Module({
   imports: [RealtimeModule, EvidenceModule, WorkflowModule, SigningModule, NotificationsModule, WebauthnModule, DocumentsModule, CeremonyModule],
-  controllers: [SignatureRequestsController, PublicSignController],
-  providers: [SignatureRequestsService, SignatureReconcileService, SignatureCeremonyService],
+  controllers: [SignatureRequestsController, PublicSignController, SigningSessionsController],
+  providers: [SignatureRequestsService, SignatureReconcileService, SignatureCeremonyService, SigningSessionService],
   exports: [SignatureRequestsService],
 })
 export class SignatureRequestsModule {}

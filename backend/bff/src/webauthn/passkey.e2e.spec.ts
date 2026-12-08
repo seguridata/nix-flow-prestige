@@ -64,6 +64,14 @@ function setup() {
         return row;
       },
       findUnique: async ({ where }: Row) => assertions.find((a) => a.id === where.id) ?? null,
+      findFirst: async ({ where }: Row) =>
+        assertions.find(
+          (a) =>
+            a.id === where.id &&
+            a.tenantId === where.tenantId &&
+            (where.signingSessionId === undefined || a.signingSessionId === where.signingSessionId) &&
+            (where.verifiedAt?.not === null ? a.verifiedAt !== null : true),
+        ) ?? null,
       findUniqueOrThrow: async ({ where }: Row) => assertions.find((a) => a.id === where.id)!,
       updateMany: async ({ where, data }: Row) => {
         const row = assertions.find(
@@ -77,7 +85,8 @@ function setup() {
             (where.consumedAt === null ? a.consumedAt === null : true) &&
             (!where.tenantId || a.tenantId === where.tenantId) &&
             (!where.signerId || a.signerId === where.signerId) &&
-            (!where.signatureRequestId || a.signatureRequestId === where.signatureRequestId),
+            (!where.signatureRequestId || a.signatureRequestId === where.signatureRequestId) &&
+            (where.signingSessionId === null ? !a.signingSessionId : true),
         );
         if (!row) return { count: 0 };
         Object.assign(row, data);
@@ -324,5 +333,62 @@ describe('Passkeys en «Mi seguridad»: nombre, lista, último uso y revocación
     expect(s.credentials[0].revokedAt).toBeUndefined();
     await s.registration.revoke(user('maria'), id);
     await expect(s.registration.revoke(user('maria'), id)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('Sesión de firma: UNA aserción de passkey para un lote de documentos', () => {
+  const items = [
+    { signatureRequestId: 'sr-2', documentHash: 'b'.repeat(64) },
+    { signatureRequestId: 'sr-1', documentHash: 'a'.repeat(64) },
+  ];
+
+  async function sessionAssertion(s: ReturnType<typeof setup>, device: TestAuthenticator) {
+    const { sessionManifestHash } = await import('../ceremony/passkey-proof');
+    const manifestHash = sessionManifestHash(items);
+    const { assertionId, options } = await s.ceremony.beginForSession({
+      signingSessionId: 'ss-1',
+      tenantId: 't1',
+      signerId: 'maria',
+      manifestHash,
+      anchorRequestId: 'sr-1',
+      expiresAt: new Date(Date.now() + 30 * 60_000),
+    });
+    await s.ceremony.finish({
+      expectedTenantId: 't1',
+      expectedSignerId: 'maria',
+      assertionId,
+      response: device.assert({ challenge: options.challenge, origin: s.config.origin, rpID: s.config.rpID, signCount: 1 }) as never,
+    });
+    return { assertionId, manifestHash };
+  }
+
+  it('la prueba del lote valida para cada documento del lote y para ninguno fuera de él', async () => {
+    const { verifyPasskeySessionProof, sessionBoundChallenge } = await import('../ceremony/passkey-proof');
+    const s = setup();
+    const device = await enroll(s, 'maria');
+    const { assertionId, manifestHash } = await sessionAssertion(s, device);
+    const proof = (await s.ceremony.sessionProof({ assertionId, tenantId: 't1', signingSessionId: 'ss-1', items, manifestHash })) as never as Record<string, unknown>;
+    expect(proof).toMatchObject({ format: 'prestige-passkey-session-bound/v1', manifestHash, signingSessionId: 'ss-1' });
+    expect(proof.challenge).toBe(sessionBoundChallenge({ manifestHash, nonce: String(proof.nonce) }));
+
+    await expect(verifyPasskeySessionProof(proof as never, { documentHash: 'a'.repeat(64), signatureRequestId: 'sr-1' })).resolves.toEqual({ ok: true });
+    await expect(verifyPasskeySessionProof(proof as never, { documentHash: 'b'.repeat(64), signatureRequestId: 'sr-2' })).resolves.toEqual({ ok: true });
+    // Un documento que no estaba en el lote, o el hash de un documento con otra solicitud, no pasa.
+    await expect(verifyPasskeySessionProof(proof as never, { documentHash: 'c'.repeat(64) })).resolves.toMatchObject({ ok: false });
+    await expect(verifyPasskeySessionProof(proof as never, { documentHash: 'a'.repeat(64), signatureRequestId: 'sr-2' })).resolves.toMatchObject({ ok: false });
+    // Meter un documento al lote después cambia el manifiesto: la prueba deja de validar.
+    const tampered = { ...proof, items: [...items, { signatureRequestId: 'sr-9', documentHash: 'c'.repeat(64) }] };
+    await expect(verifyPasskeySessionProof(tampered as never, { documentHash: 'c'.repeat(64) })).resolves.toMatchObject({ ok: false });
+    const forged = { ...tampered, manifestHash: (await import('../ceremony/passkey-proof')).sessionManifestHash(tampered.items as never) };
+    await expect(verifyPasskeySessionProof(forged as never, { documentHash: 'c'.repeat(64) })).resolves.toMatchObject({ ok: false });
+  });
+
+  it('la aserción de sesión no sirve como aserción de un solo documento', async () => {
+    const s = setup();
+    const device = await enroll(s, 'maria');
+    const { assertionId } = await sessionAssertion(s, device);
+    await expect(
+      s.ceremony.consume({ assertionId, tenantId: 't1', signatureRequestId: 'sr-1', signerId: 'maria' }),
+    ).rejects.toMatchObject({ status: 409 });
   });
 });

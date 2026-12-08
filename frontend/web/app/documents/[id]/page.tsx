@@ -403,7 +403,7 @@ export default function DocumentDetailPage({
           allowedMethodsNow={me?.allowedMethodsNow ?? request.allowedMethodsNow}
           consentText={consentQuery.data}
           requirePasskey={request.requirePasskey}
-          needsCeremony={Boolean((request.otpChannel && request.otpChannel !== "NONE") || request.requireIdScan)}
+          needsCeremony={Boolean((request.otpChannel && request.otpChannel !== "NONE") || request.requireIdScan || request.requirePasskey)}
           ceremonyHref={`/documents/${request.documentId}/firmar`}
           onVerifyPasskey={() => verifyInternalPasskey(request.id)}
           biometricReady={capsQuery.data?.find((c) => c.method === "BIOMETRICA")?.configured}

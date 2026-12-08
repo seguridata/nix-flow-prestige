@@ -258,9 +258,16 @@ export default function InboxPage() {
             <div className="space-y-8">
               {showAction.length > 0 ? (
                 <section aria-labelledby="g-action">
-                  <h2 id="g-action" className="mb-3 text-base font-semibold">
-                    Requieren tu acción <span className="font-normal tabular-nums text-muted-foreground">({showAction.length})</span>
-                  </h2>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h2 id="g-action" className="text-base font-semibold">
+                      Requieren tu acción <span className="font-normal tabular-nums text-muted-foreground">({showAction.length})</span>
+                    </h2>
+                    {groups.action.length > 1 ? (
+                      <Button asChild variant="outline" size="sm">
+                        <Link href="/inbox/firmar">Firmar varios juntos</Link>
+                      </Button>
+                    ) : null}
+                  </div>
                   <ul className="space-y-3">
                     {showAction.map((r) => (
                       <ActionRow key={r.signatureRequestId} row={r} selected={selected?.signatureRequestId === r.signatureRequestId} onSelect={select(r)} />

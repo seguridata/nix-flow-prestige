@@ -19,6 +19,14 @@ export class PasskeySignerAdapter implements SignerAdapter {
   }
 
   async sign(command: SignCommand): Promise<SignResult> {
+    if (command.passkeySessionCredentialId) {
+      // Sesión de firma: la aserción del lote ya se verificó y `sign()` comprobó que cubre este documento.
+      return {
+        algorithm: 'WebAuthn (verificación de presencia sobre el lote de la sesión de firma; no produce PAdES)',
+        provider: `passkey:${command.passkeySessionCredentialId.slice(0, 12)}…`,
+        signatureHash: command.documentHash,
+      };
+    }
     if (!command.passkeyAssertionId) {
       throw new BadRequestException('Falta `passkeyAssertionId`: primero hay que completar /passkey/finish');
     }

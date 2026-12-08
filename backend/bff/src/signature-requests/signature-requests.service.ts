@@ -39,6 +39,7 @@ import { TenantIdResolver } from '../prisma/tenant-id-resolver';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { DocumentsService } from '../documents/documents.service';
 import { OtpService } from '../ceremony/otp.service';
+import { SigningSessionService, type SessionAuthorization } from './signing-session.service';
 import { IdCaptureService } from '../ceremony/id-capture.service';
 import { CeremonyProofsService } from '../ceremony/ceremony-proofs.service';
 import { allowedMethodsForRequest, assertMultilateralExclusive, creationWarnings } from './allowed-methods';
@@ -77,6 +78,8 @@ type MultilateralBeginInput = {
   certificate: string;
   passkeyAssertionId?: string;
   otpVerificationId?: string;
+  /** Sesión de firma ya verificada (sustituye a `passkeyAssertionId` y `otpVerificationId`). */
+  signingSessionId?: string;
   consentAccepted?: boolean;
   ip?: string;
   userAgent?: string;
@@ -156,6 +159,7 @@ export class SignatureRequestsService {
     private readonly otp: OtpService,
     private readonly idCapture: IdCaptureService,
     private readonly proofs: CeremonyProofsService,
+    private readonly sessions: SigningSessionService,
   ) {}
 
   consentText() {
@@ -924,7 +928,21 @@ export class SignatureRequestsService {
 
     // Mismas exigencias que la firma: sin consentimiento, passkey ni KYC no se toca el servicio remoto.
     await this.ensureConsent(id, body);
-    if (request.requirePasskey) {
+    if (body.signingSessionId) {
+      // Sesión de firma: comprueba (sin gastar nada) que cubre esta solicitud con passkey y código verificados.
+      await this.sessions.authorize({
+        signingSessionId: body.signingSessionId,
+        tenantId: request.tenantId,
+        signerId: body.signerId,
+        signatureRequestId: request.id,
+        documentHash: request.document.hash,
+        needPasskey: request.requirePasskey,
+        otpChannel: request.otpChannel,
+      });
+      if (request.requireIdScan) {
+        await this.idCapture.assertCaptured(this.prisma, { tenantId: request.tenantId, signatureRequestId: request.id, signerId: body.signerId });
+      }
+    } else if (request.requirePasskey) {
       if (!body.passkeyAssertionId) {
         throw new ForbiddenException('Esta solicitud exige verificación con passkey antes de firmar');
       }
@@ -936,7 +954,9 @@ export class SignatureRequestsService {
         signerId: body.signerId,
       });
     }
-    await this.assertVerifications(this.prisma, request, body.signerId, body.otpVerificationId, 'check');
+    if (!body.signingSessionId) {
+      await this.assertVerifications(this.prisma, request, body.signerId, body.otpVerificationId, 'check');
+    }
 
     return this.signing.multilateralBegin({
       signatureRequestId: request.id,
@@ -979,6 +999,11 @@ export class SignatureRequestsService {
       consentAccepted?: boolean;
       /** Candado OTP: verificación resuelta en `.../otp/verify`, pendiente de gastar. */
       otpVerificationId?: string;
+      /**
+       * Sesión de firma: passkey y código verificados UNA vez para un lote de solicitudes. Sustituye a
+       * `passkeyAssertionId` y `otpVerificationId`; no se gasta y sirve para cada documento y cada paso del lote.
+       */
+      signingSessionId?: string;
       /** SSH: contenido del `.sig` de `ssh-keygen -Y sign`. */
       sshSignature?: string;
       /** VIDEOFIRMA: reto de frase ya verificado. */
@@ -1103,7 +1128,23 @@ export class SignatureRequestsService {
 
       const verifiedBy: string[] = [];
       let passkeyConsumed = false;
-      if (request.requirePasskey && body.method !== 'PASSKEY') {
+      let session: SessionAuthorization | undefined;
+      if (body.signingSessionId) {
+        session = await this.sessions.authorize({
+          signingSessionId: body.signingSessionId,
+          tenantId: request.tenantId,
+          signerId: body.signerId,
+          signatureRequestId: request.id,
+          documentHash: request.document.hash,
+          needPasskey: request.requirePasskey || body.method === 'PASSKEY',
+          otpChannel: request.otpChannel,
+        });
+        // Con el método PASSKEY la passkey ES la firma, no una verificación previa (igual que sin sesión).
+        verifiedBy.push(...session.verifiedBy.filter((v) => !(v === 'PASSKEY' && body.method === 'PASSKEY')));
+        if (request.requireIdScan) {
+          await this.idCapture.assertCaptured(tx, { tenantId: request.tenantId, signatureRequestId: request.id, signerId: body.signerId });
+        }
+      } else if (request.requirePasskey && body.method !== 'PASSKEY') {
         if (!body.passkeyAssertionId) {
           throw new ForbiddenException('Esta solicitud exige verificación con passkey antes de firmar');
         }
@@ -1123,7 +1164,9 @@ export class SignatureRequestsService {
         verifiedBy.push('PASSKEY');
       }
 
-      verifiedBy.push(...(await this.assertVerifications(tx, request, body.signerId, body.otpVerificationId, 'consume')));
+      if (!session) {
+        verifiedBy.push(...(await this.assertVerifications(tx, request, body.signerId, body.otpVerificationId, 'consume')));
+      }
 
       if (request.order === 'SECUENCIAL') {
         const pendingBefore = request.signers
@@ -1205,6 +1248,7 @@ export class SignatureRequestsService {
           : undefined,
         biometricSessionId: body.biometricSessionId,
         passkeyAssertionId: body.passkeyAssertionId,
+        passkeySessionCredentialId: session?.passkeyCredentialId,
         channel: body.channel ?? 'session',
         sshSignature: body.sshSignature,
         videoChallengeId: body.videoChallengeId,
@@ -1223,13 +1267,18 @@ export class SignatureRequestsService {
 
       // Pruebas de ceremonia para el manifiesto, en la MISMA transacción: si la firma hace rollback, no quedan.
       const proofScope = { tenantId: request.tenantId, signatureRequestId: request.id, signerId: body.signerId };
-      if ((passkeyConsumed || body.method === 'PASSKEY') && body.passkeyAssertionId) {
+      if (session) {
+        // Sesión de firma: la prueba de passkey lleva el lote completo; el OTP, cuándo se verificó y para qué sesión.
+        for (const proof of session.proofs) {
+          await this.proofs.record(tx, { ...proofScope, kind: proof.kind, data: { ...proof.data, method: body.method } });
+        }
+      } else if ((passkeyConsumed || body.method === 'PASSKEY') && body.passkeyAssertionId) {
         const passkeyProof = await this.passkeys.documentBoundProof({ assertionId: body.passkeyAssertionId, tenantId: request.tenantId });
         if (passkeyProof) {
           await this.proofs.record(tx, { ...proofScope, kind: 'PASSKEY_DOCUMENT_BOUND', data: { ...passkeyProof, method: body.method } });
         }
       }
-      for (const v of verifiedBy.filter((x) => x.startsWith('OTP:'))) {
+      for (const v of session ? [] : verifiedBy.filter((x) => x.startsWith('OTP:'))) {
         await this.proofs.record(tx, { ...proofScope, kind: 'OTP', data: { channel: v.slice(4), method: body.method, at: new Date().toISOString() } });
       }
       for (const proof of signed.proofs ?? []) {

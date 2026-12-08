@@ -85,7 +85,13 @@ export function signPublicLink(token: string, body: SignPayloadInput, autograph?
  * Firma multilateral, paso 1 desde el portal: manda SOLO el certificado público (PEM en base64) y recibe el hash
  * que el navegador debe firmar, o `registered`. No consume el enlace. La llave nunca viaja.
  */
-export function beginPublicMultilateral(token: string, certificateB64: string, passkeyAssertionId?: string, otpVerificationId?: string) {
+export function beginPublicMultilateral(
+  token: string,
+  certificateB64: string,
+  passkeyAssertionId?: string,
+  otpVerificationId?: string,
+  signingSessionId?: string,
+) {
   return fetch(`${BASE}/${encodeURIComponent(token)}/multilateral/begin`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -93,6 +99,7 @@ export function beginPublicMultilateral(token: string, certificateB64: string, p
       certificate: certificateB64,
       ...(passkeyAssertionId ? { passkeyAssertionId } : {}),
       ...(otpVerificationId ? { otpVerificationId } : {}),
+      ...(signingSessionId ? { signingSessionId } : {}),
     }),
   }).then(parse<BeginResult>);
 }

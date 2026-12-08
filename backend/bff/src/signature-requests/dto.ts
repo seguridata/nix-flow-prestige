@@ -131,6 +131,10 @@ export class SignActionDto {
   @IsOptional() @IsString() @MaxLength(200)
   otpVerificationId?: string;
 
+  /** Sesión de firma ya verificada (passkey y código una vez para el lote). Sustituye a los dos de arriba. */
+  @IsOptional() @IsString() @MaxLength(200)
+  signingSessionId?: string;
+
   /** SSH: contenido completo del archivo `.sig` de `ssh-keygen -Y sign`. */
   @IsOptional() @IsString() @MaxLength(20_000)
   sshSignature?: string;
@@ -153,6 +157,19 @@ export class OtpVerifyDto {
   challengeId?: string;
 }
 
+/** Abre una sesión de firma para un lote fijo de solicitudes (1..50) del firmante. */
+export class OpenSigningSessionDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50)
+  @IsString({ each: true }) @MaxLength(200, { each: true })
+  signatureRequestIds!: string[];
+}
+
+/** Código de la sesión de firma; `channel` solo hace falta si el lote pide correo Y app autenticadora. */
+export class SessionOtpVerifyDto extends OtpVerifyDto {
+  @IsOptional() @IsIn(['EMAIL', 'TOTP'])
+  channel?: 'EMAIL' | 'TOTP';
+}
+
 /** Video de la videofirma (multipart: campo `file`) y el reto de frase al que responde. */
 export class VideoUploadDto {
   @IsString() @MinLength(1) @MaxLength(200)
@@ -171,6 +188,10 @@ export class MultilateralBeginDto {
   /** Obligatorio si la solicitud exige OTP: se comprueba sin gastarla (se gasta al firmar). */
   @IsOptional() @IsString() @MaxLength(200)
   otpVerificationId?: string;
+
+  /** Sesión de firma ya verificada (passkey y código una vez para el lote). Sustituye a los dos de arriba. */
+  @IsOptional() @IsString() @MaxLength(200)
+  signingSessionId?: string;
 
   /** Acepta el consentimiento versionado; sin él debe existir una aceptación previa (no se pide el hash sin consentimiento). */
   @IsOptional() @Transform(toBool) @IsBoolean()
@@ -191,6 +212,7 @@ export function toSignPayload(body: SignActionDto) {
     consentAccepted: body.consentAccepted,
     multilateral: multilateralFrom(body),
     otpVerificationId: body.otpVerificationId,
+    signingSessionId: body.signingSessionId,
     sshSignature: body.sshSignature,
     videoChallengeId: body.videoChallengeId,
     dynamicSignature: body.dynamicSignature,

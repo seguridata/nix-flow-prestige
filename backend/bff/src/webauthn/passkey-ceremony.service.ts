@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { CollaborationService } from '../collaboration/collaboration.service';
 import { WebauthnConfig } from './webauthn.config';
+import { sessionBoundChallenge, type SessionItem } from '../ceremony/passkey-proof';
 
 const ASSERTION_TTL_MS = 5 * 60_000;
 
@@ -77,6 +78,75 @@ export class PasskeyCeremonyService {
     });
 
     return { assertionId: assertion.id, options };
+  }
+
+  /**
+   * Sesión de firma: UNA aserción para el lote. challenge = sha256(`prestige-signing-session/v1|manifestHash|nonce`).
+   * La fila se ancla a la primera solicitud del lote (columna obligatoria) y a la sesión; `consume`/`assertUsable` de
+   * un solo documento la rechazan (`signingSessionId: null`), solo la sesión puede usarla.
+   */
+  async beginForSession(params: { signingSessionId: string; tenantId: string; signerId: string; manifestHash: string; anchorRequestId: string; expiresAt: Date }) {
+    const nonce = randomBytes(16).toString('hex');
+    const challengeBytes = Buffer.from(sessionBoundChallenge({ manifestHash: params.manifestHash, nonce }), 'base64url');
+    const credentials = await this.prisma.passkeyCredential.findMany({
+      where: { tenantId: params.tenantId, OR: [{ userId: params.signerId }, { signerId: params.signerId }], revokedAt: null },
+      select: { credentialId: true, transports: true },
+    });
+    const options = await generateAuthenticationOptions({
+      rpID: this.config.rpID,
+      userVerification: 'required',
+      challenge: challengeBytes,
+      allowCredentials: credentials.map((c) => ({
+        id: Buffer.from(c.credentialId).toString('base64url'),
+        transports: c.transports as AuthenticatorTransport[],
+      })),
+    });
+    const assertion = await this.prisma.passkeyAssertion.create({
+      data: {
+        tenantId: params.tenantId,
+        signatureRequestId: params.anchorRequestId,
+        signerId: params.signerId,
+        nonce,
+        challengeHash: options.challenge,
+        signingSessionId: params.signingSessionId,
+        // El reto vence como uno normal (5 min) aunque la sesión dure más.
+        expiresAt: new Date(Math.min(Date.now() + ASSERTION_TTL_MS, params.expiresAt.getTime())),
+      },
+    });
+    return { assertionId: assertion.id, options };
+  }
+
+  /**
+   * Prueba de passkey de una sesión de firma (`prestige-passkey-session-bound/v1`): el lote completo, el nonce, el
+   * challenge y la aserción cruda. Con la llave pública de la credencial cualquiera la re-verifica sin el BFF.
+   */
+  async sessionProof(params: { assertionId: string; tenantId: string; signingSessionId: string; items: SessionItem[]; manifestHash: string }): Promise<Record<string, unknown> | null> {
+    const a = await this.prisma.passkeyAssertion.findFirst({
+      where: { id: params.assertionId, tenantId: params.tenantId, signingSessionId: params.signingSessionId, verifiedAt: { not: null } },
+    });
+    if (!a?.credentialId || !a.authenticatorData || !a.clientDataJSON || !a.signature) return null;
+    const credential = await this.prisma.passkeyCredential.findUnique({ where: { credentialId: a.credentialId, tenantId: a.tenantId } });
+    if (!credential) return null;
+    const b64u = (b: Uint8Array) => Buffer.from(b).toString('base64url');
+    return {
+      format: 'prestige-passkey-session-bound/v1',
+      challengeRule:
+        'manifestHash = hex(sha256(utf8(lineas "signatureRequestId:documentHash" ordenadas por signatureRequestId, unidas con "\\n"))); ' +
+        'challenge = base64url(sha256(utf8("prestige-signing-session/v1|" + manifestHash + "|" + nonce)))',
+      signingSessionId: params.signingSessionId,
+      items: params.items.map((i) => ({ signatureRequestId: i.signatureRequestId, documentHash: i.documentHash })),
+      manifestHash: params.manifestHash,
+      nonce: a.nonce,
+      challenge: a.challengeHash,
+      rpId: this.config.rpID,
+      origin: this.config.origin,
+      credentialId: b64u(a.credentialId),
+      credentialPublicKeyCose: b64u(credential.publicKey),
+      authenticatorData: b64u(a.authenticatorData),
+      clientDataJSON: b64u(a.clientDataJSON),
+      signature: b64u(a.signature),
+      verifiedAt: a.verifiedAt?.toISOString(),
+    };
   }
 
   /**
@@ -230,6 +300,8 @@ export class PasskeyCeremonyService {
         verifiedAt: { not: null },
         consumedAt: null,
         expiresAt: { gt: new Date() },
+        // Una aserción de sesión de firma no vale como aserción de un solo documento (su challenge es del lote).
+        signingSessionId: null,
       },
     });
     if (count !== 1) {
@@ -255,6 +327,7 @@ export class PasskeyCeremonyService {
         verifiedAt: { not: null },
         consumedAt: null,
         expiresAt: { gt: new Date() },
+        signingSessionId: null,
       },
       data: { consumedAt: new Date() },
     });
