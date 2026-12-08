@@ -83,7 +83,7 @@ describe("actionQueue", () => {
     expect(items.map((i) => i.kind)).toEqual(["firmar", "alta", "flujo"]);
     expect(items[0]).toMatchObject({ title: "Firmar Caso s1", href: "/documents/d-s1/firmar", cta: "Firmar" });
     expect(items[1]).toMatchObject({ title: "Revisar alta de Marcos Pérez", href: "/onboarding/o1" });
-    expect(items[2]).toMatchObject({ href: "/operations", detail: "Revisa su estado en Operación." });
+    expect(items[2]).toMatchObject({ href: "/configuracion/operacion", detail: "Revisa su estado en Operación." });
   });
   it("sin nada pendiente la cola queda vacía", () => {
     expect(actionQueue({ sign: [], review: [], broken: [] })).toEqual([]);

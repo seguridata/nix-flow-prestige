@@ -94,7 +94,7 @@ export function actionQueue(input: {
       kind: "flujo",
       title: "Un flujo se detuvo",
       detail: r.lastError ? `Detalle: ${r.lastError}` : "Revisa su estado en Operación.",
-      href: "/operations",
+      href: "/configuracion/operacion",
       cta: "Ver en Operación",
     })),
   ];
