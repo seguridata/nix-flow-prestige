@@ -22,7 +22,7 @@ describe("registerPasskey", () => {
     startRegistration.mockResolvedValue(attestation);
 
     await expect(registerPasskey("  Laptop ")).resolves.toEqual(created);
-    expect(fetchFn.mock.calls[0][0]).toBe("/api/bff/me/passkeys/begin");
+    expect((fetchFn.mock.calls[0] as [string])[0]).toBe("/api/bff/me/passkeys/begin");
     expect(startRegistration).toHaveBeenCalledWith({ optionsJSON: options });
     const [url, init] = fetchFn.mock.calls[1] as [string, RequestInit];
     expect(url).toBe("/api/bff/me/passkeys/finish");
