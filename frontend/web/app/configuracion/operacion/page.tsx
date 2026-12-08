@@ -91,7 +91,7 @@ export default function OperationsPage() {
   return (
     <AppShell title="Operación">
       <div className="mx-auto max-w-5xl">
-        <PageHeader title="Operación" description={description} />
+        <PageHeader back={{ href: "/configuracion", label: "Configuración" }} title="Operación" description={description} />
 
         <section aria-labelledby="atencion">
           <h2 id="atencion" className="mb-3 text-xl font-semibold tracking-tight">

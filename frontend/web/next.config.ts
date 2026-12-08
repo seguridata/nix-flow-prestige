@@ -14,6 +14,14 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: monorepoRoot,
   },
+  // Mi seguridad, Operación y Conexiones viven ahora dentro de Configuración; los enlaces viejos siguen sirviendo.
+  async redirects() {
+    return [
+      { source: "/mi-seguridad", destination: "/configuracion/seguridad", permanent: false },
+      { source: "/operations", destination: "/configuracion/operacion", permanent: false },
+      { source: "/conexiones", destination: "/configuracion/conexiones", permanent: false },
+    ];
+  },
   async headers() {
     return [
       { source: "/:path*", headers: [{ key: "X-Content-Type-Options", value: "nosniff" }] },

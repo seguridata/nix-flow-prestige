@@ -37,7 +37,7 @@ describe("OtpStep", () => {
 
   it("TOTP sin app activada manda a «Mi seguridad»", () => {
     render(<OtpStep {...props({ channel: "TOTP", totpEnrolled: false })} />);
-    expect(screen.getByRole("link", { name: /Mi seguridad/ })).toHaveAttribute("href", "/mi-seguridad");
+    expect(screen.getByRole("link", { name: /Mi seguridad/ })).toHaveAttribute("href", "/configuracion/seguridad");
   });
 
   it("muestra el error del servidor si el código es incorrecto", async () => {

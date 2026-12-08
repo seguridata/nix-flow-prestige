@@ -38,6 +38,7 @@ export default function MiSeguridadPage() {
   return (
     <AppShell title="Mi seguridad">
       <PageHeader
+        back={{ href: "/configuracion", label: "Configuración" }}
         title="Mi seguridad"
         description="Tus passkeys, tu app autenticadora y tus llaves SSH para firmar. Los cambios piden que hayas iniciado sesión hace poco."
       />

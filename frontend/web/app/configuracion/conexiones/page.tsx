@@ -59,6 +59,7 @@ export default function ConexionesPage() {
     <AppShell title="Conexiones">
       <div className="mx-auto max-w-4xl">
         <PageHeader
+          back={{ href: "/configuracion", label: "Configuración" }}
           title="Prestige, desde tu asistente"
           description="Conecta un cliente compatible con MCP para consultar procesos, tareas y solicitudes con tu cuenta corporativa. Cada consulta conserva tus permisos y los de tu organización."
         />

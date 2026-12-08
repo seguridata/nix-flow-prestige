@@ -410,7 +410,7 @@ function SystemBlock({
           <Total label="tareas abiertas" value={summary?.pendingTasks} href="/tasks" />
           <Total label="altas" value={altas} href="/onboarding" />
         </dl>
-        <Link href="/operations" className="rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Link href="/configuracion/operacion" className="rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
           Abrir Operación
         </Link>
       </div>

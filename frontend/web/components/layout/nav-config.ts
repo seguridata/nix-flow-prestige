@@ -37,7 +37,10 @@ export interface NavGroup {
  * Navegación agrupada por lo que la persona quiere hacer, no por módulo técnico.
  * - Trabajo: lo que requiere mi acción hoy.
  * - Documentos: dónde vive el material (archivos, formatos, plantillas).
- * - Configuración: cómo se arma y se vigila el sistema (solo quien lo administra).
+ * - Configuración: cómo se arman los procesos (solo quien los diseña).
+ *
+ * Lo de la cuenta y del sistema (Mi seguridad, Operación, Conexiones) no vive en la barra:
+ * se entra desde el menú del avatar a `/configuracion`, que agrupa todo (ver CONFIG_SECTIONS).
  */
 export const NAV_GROUPS: NavGroup[] = [
   {
@@ -48,7 +51,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/inbox", label: "Por firmar", hint: "Documentos que esperan tu firma o revisión", icon: Inbox },
       { href: "/sent", label: "Enviados", hint: "Seguimiento de lo que enviaste", icon: Send },
       { href: "/tasks", label: "Tareas", hint: "Tareas de los procesos asignadas a ti", icon: ListChecks },
-      { href: "/mi-seguridad" as Route, label: "Mi seguridad", hint: "App autenticadora y llaves SSH", icon: ShieldCheck },
     ],
   },
   {
@@ -98,23 +100,60 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Table2,
         roles: ["admin"],
       },
+    ],
+  },
+];
+
+const PROCESS_ITEMS = NAV_GROUPS.find((g) => g.id === "configuracion")!.items;
+
+/**
+ * Secciones de la página Configuración (`/configuracion`), a la que se entra desde el menú del avatar.
+ * Las herramientas de procesos también siguen en la barra lateral; aquí se ven junto con el resto.
+ */
+export const CONFIG_SECTIONS: NavGroup[] = [
+  {
+    id: "cuenta",
+    label: "Tu cuenta",
+    items: [
       {
-        href: "/operations",
+        href: "/configuracion/seguridad" as Route,
+        label: "Mi seguridad",
+        hint: "Passkeys, app autenticadora y llaves SSH para firmar",
+        icon: ShieldCheck,
+      },
+    ],
+  },
+  { id: "procesos", label: "Procesos y datos", items: PROCESS_ITEMS },
+  {
+    id: "sistema",
+    label: "Sistema",
+    items: [
+      {
+        href: "/configuracion/operacion" as Route,
         label: "Operación",
         hint: "Salud del sistema y envíos con problemas",
         icon: Server,
         roles: ["sender", "rh", "admin"],
       },
-      { href: "/conexiones" as Route, label: "Conexiones", hint: "Integraciones externas", icon: Plug2, roles: ["admin"] },
+      {
+        href: "/configuracion/conexiones" as Route,
+        label: "Conexiones",
+        hint: "Conecta tu asistente con MCP",
+        icon: Plug2,
+        roles: ["admin"],
+      },
     ],
   },
 ];
 
+export function filterByRoles(groups: NavGroup[], roles: string[]): NavGroup[] {
+  return groups
+    .map((g) => ({ ...g, items: g.items.filter((i) => !i.roles || i.roles.some((r) => roles.includes(r))) }))
+    .filter((g) => g.items.length > 0);
+}
+
 export function visibleGroups(roles: string[]): NavGroup[] {
-  return NAV_GROUPS.map((g) => ({
-    ...g,
-    items: g.items.filter((i) => !i.roles || i.roles.some((r) => roles.includes(r))),
-  })).filter((g) => g.items.length > 0);
+  return filterByRoles(NAV_GROUPS, roles);
 }
 
 export function isActive(pathname: string, href: string): boolean {

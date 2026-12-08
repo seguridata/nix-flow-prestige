@@ -110,7 +110,7 @@ export function OtpStep({
       <StepCard title="Código de tu app autenticadora">
         <p className="text-sm text-muted-foreground">
           Esta firma pide el código de tu app autenticadora y aún no la activas.{" "}
-          <a className="font-medium text-foreground underline underline-offset-4" href="/mi-seguridad" target="_blank" rel="noreferrer">
+          <a className="font-medium text-foreground underline underline-offset-4" href="/configuracion/seguridad" target="_blank" rel="noreferrer">
             Actívala en «Mi seguridad»
           </a>{" "}
           y vuelve a esta pantalla.
