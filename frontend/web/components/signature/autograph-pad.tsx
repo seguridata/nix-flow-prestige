@@ -3,17 +3,27 @@
 import { useEffect, useRef } from "react";
 import SignaturePad from "signature_pad";
 import { Button } from "@/components/ui/button";
+import { buildDynamicSignature, type PointerKind } from "@/libs/dynamic-signature";
 
+/**
+ * Lienzo de la firma autógrafa. Entrega el PNG (lo que se estampa) y, si se pide, el trazo dinámico
+ * (`prestige-dynsig/v1`: posición, tiempo y presión de cada punto) como JSON.
+ */
 export function AutographPad({
   onChange,
+  onDynamic,
 }: {
   onChange: (png: Blob | null) => void;
+  onDynamic?: (json: string | null) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const padRef = useRef<SignaturePad | null>(null);
   const onChangeRef = useRef(onChange);
+  const onDynamicRef = useRef(onDynamic);
+  const pointerRef = useRef<PointerKind>("unknown");
   useEffect(() => {
     onChangeRef.current = onChange;
+    onDynamicRef.current = onDynamic;
   });
 
   useEffect(() => {
@@ -33,6 +43,7 @@ export function AutographPad({
       ctx?.setTransform(ratio, 0, 0, ratio, 0, 0);
       padRef.current?.clear();
       onChangeRef.current(null);
+      onDynamicRef.current?.(null);
     }
 
     const pad = new SignaturePad(canvas, {
@@ -41,18 +52,33 @@ export function AutographPad({
       maxWidth: 2.8,
       throttle: 8,
     });
+    const onPointer = (event: PointerEvent) => {
+      const kind = event.pointerType;
+      pointerRef.current = kind === "mouse" || kind === "pen" || kind === "touch" ? kind : "unknown";
+    };
+    canvas.addEventListener("pointerdown", onPointer);
     pad.addEventListener("endStroke", () => {
       if (pad.isEmpty()) {
         onChangeRef.current(null);
+        onDynamicRef.current?.(null);
         return;
       }
       canvas.toBlob((blob) => onChangeRef.current(blob), "image/png");
+      if (onDynamicRef.current) {
+        const data = buildDynamicSignature(
+          pad.toData(),
+          { width: canvas.offsetWidth, height: canvas.offsetHeight, devicePixelRatio: window.devicePixelRatio || 1 },
+          pointerRef.current,
+        );
+        onDynamicRef.current(data ? JSON.stringify(data) : null);
+      }
     });
     padRef.current = pad;
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(canvas);
     return () => {
+      canvas.removeEventListener("pointerdown", onPointer);
       observer.disconnect();
       pad.clear();
       padRef.current = null;
@@ -75,6 +101,7 @@ export function AutographPad({
         onClick={() => {
           padRef.current?.clear();
           onChangeRef.current(null);
+          onDynamicRef.current?.(null);
         }}
       >
         Borrar trazo

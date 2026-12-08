@@ -28,7 +28,7 @@ const flow = (n = 3) => ({
   slaHours: 48,
 });
 const specs = [{ key: 'cotizaciones', label: 'Cotizaciones', required: true, min: 3, max: 4, accept: ['pdf', 'image'], maxSizeMB: 5 }];
-const body = (over: Record<string, unknown> = {}) => ({ name: 'Solicitud de compra', flow: flow(), methods: ['ACCEPT'], kycPolicy: 'NONE', requirePasskey: false, attachmentSpecs: specs, ...over });
+const body = (over: Record<string, unknown> = {}) => ({ name: 'Solicitud de compra', flow: flow(), methods: ['ACCEPT'], otpChannel: 'NONE', requireIdScan: false, requirePasskey: false, attachmentSpecs: specs, ...over });
 
 function setup() {
   const rows = new Map<string, any>();

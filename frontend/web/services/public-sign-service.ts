@@ -1,5 +1,5 @@
 import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import { buildConsentPayload, buildPublicRejectPayload, buildSignPayload } from "@/services/payloads";
+import { buildConsentPayload, buildPublicRejectPayload, buildSignForm, buildSignPayload, type SignPayloadInput } from "@/services/payloads";
 import type { BeginResult } from "@/libs/multilateral-flow";
 
 const BASE = "/api/public-sign";
@@ -22,6 +22,10 @@ export interface PublicLinkContext {
   signerName: string | null;
   requestedByName: string | null;
   requirePasskey: boolean;
+  /** Código antes de firmar: correo o app autenticadora. */
+  otpChannel?: "NONE" | "EMAIL" | "TOTP";
+  /** Pide escanear la INE (evidencia sin validar). */
+  requireIdScan?: boolean;
 }
 
 /** Error HTTP del portal público; conserva el status para mensajes específicos. */
@@ -67,33 +71,13 @@ export function acceptPublicConsent(token: string) {
   }).then(parse);
 }
 
-export function signPublicLink(
-  token: string,
-  body: {
-    method: string;
-    consentAccepted?: boolean;
-    biometricSessionId?: string;
-    passkeyAssertionId?: string;
-    /** MULTILATERAL: el PKCS#7 que firmó el navegador (base64). Nunca viaja junto a un trazo. */
-    multilateralPkcs7?: string;
-  },
-  autograph?: Blob,
-) {
+export function signPublicLink(token: string, body: SignPayloadInput, autograph?: Blob, dynamicSignature?: string | null) {
   const url = `${BASE}/${encodeURIComponent(token)}/sign`;
-  body = buildSignPayload(body);
-  if (autograph) {
-    const form = new FormData();
-    form.append("file", autograph, "trazo.png");
-    form.append("method", body.method);
-    if (body.consentAccepted !== undefined) form.append("consentAccepted", String(body.consentAccepted));
-    if (body.biometricSessionId) form.append("biometricSessionId", body.biometricSessionId);
-    if (body.passkeyAssertionId) form.append("passkeyAssertionId", body.passkeyAssertionId);
-    return fetch(url, { method: "POST", body: form }).then(parse);
-  }
+  if (autograph) return fetch(url, { method: "POST", body: buildSignForm(body, autograph, dynamicSignature) }).then(parse);
   return fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify(buildSignPayload(body)),
   }).then(parse);
 }
 
@@ -101,11 +85,15 @@ export function signPublicLink(
  * Firma multilateral, paso 1 desde el portal: manda SOLO el certificado público (PEM en base64) y recibe el hash
  * que el navegador debe firmar, o `registered`. No consume el enlace. La llave nunca viaja.
  */
-export function beginPublicMultilateral(token: string, certificateB64: string, passkeyAssertionId?: string) {
+export function beginPublicMultilateral(token: string, certificateB64: string, passkeyAssertionId?: string, otpVerificationId?: string) {
   return fetch(`${BASE}/${encodeURIComponent(token)}/multilateral/begin`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ certificate: certificateB64, ...(passkeyAssertionId ? { passkeyAssertionId } : {}) }),
+    body: JSON.stringify({
+      certificate: certificateB64,
+      ...(passkeyAssertionId ? { passkeyAssertionId } : {}),
+      ...(otpVerificationId ? { otpVerificationId } : {}),
+    }),
   }).then(parse<BeginResult>);
 }
 

@@ -13,6 +13,7 @@ const PUBLIC_PREFIXES = [
   "/verificar",
   "/firmar",
   "/api/public-sign/",
+  "/api/public-verify/",
 ];
 
 async function hasValidSession(req: NextRequest): Promise<boolean> {

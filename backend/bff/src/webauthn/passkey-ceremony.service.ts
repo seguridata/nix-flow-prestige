@@ -68,6 +68,8 @@ export class PasskeyCeremonyService {
         signerId: params.signerId,
         nonce,
         challengeHash: options.challenge,
+        // Passkey ligada al documento: el hash con el que se armó el challenge queda junto a la aserción.
+        documentHash: request.document.hash,
         expiresAt: new Date(Date.now() + ASSERTION_TTL_MS),
       },
     });
@@ -173,7 +175,14 @@ export class PasskeyCeremonyService {
     // tanto, esta pierde.
     const claimed = await this.prisma.passkeyAssertion.updateMany({
       where: { id: assertion.id, tenantId: assertion.tenantId, verifiedAt: null, consumedAt: null },
-      data: { verifiedAt: new Date(), credentialId },
+      data: {
+        verifiedAt: new Date(),
+        credentialId,
+        // Aserción cruda: con la llave pública de la credencial cualquiera re-verifica sin el BFF.
+        authenticatorData: Buffer.from(params.response.response.authenticatorData, 'base64url'),
+        clientDataJSON: Buffer.from(params.response.response.clientDataJSON, 'base64url'),
+        signature: Buffer.from(params.response.response.signature, 'base64url'),
+      },
     });
     if (claimed.count !== 1) {
       throw new ConflictException('Esta verificación de passkey ya se resolvió');
@@ -250,5 +259,34 @@ export class PasskeyCeremonyService {
       where: { id: params.assertionId, tenantId: params.tenantId },
     });
     return { credentialId: Buffer.from(row.credentialId!).toString('base64url') };
+  }
+
+  /**
+   * Prueba «passkey ligada al documento» de una aserción ya verificada: todo lo necesario para comprobar, fuera
+   * del BFF, que esta credencial firmó el challenge sha256(documentHash|signatureRequestId|nonce). `null` si la
+   * aserción es anterior a este formato (no guardó los datos crudos).
+   */
+  async documentBoundProof(params: { assertionId: string; tenantId: string }): Promise<Record<string, unknown> | null> {
+    const a = await this.prisma.passkeyAssertion.findUnique({ where: { id: params.assertionId, tenantId: params.tenantId } });
+    if (!a?.credentialId || !a.authenticatorData || !a.clientDataJSON || !a.signature || !a.documentHash) return null;
+    const credential = await this.prisma.passkeyCredential.findUnique({ where: { credentialId: a.credentialId, tenantId: a.tenantId } });
+    if (!credential) return null;
+    const b64u = (b: Uint8Array) => Buffer.from(b).toString('base64url');
+    return {
+      format: 'prestige-passkey-document-bound/v1',
+      challengeRule: 'base64url(sha256(utf8(documentHash + "|" + signatureRequestId + "|" + nonce)))',
+      documentHash: a.documentHash,
+      signatureRequestId: a.signatureRequestId,
+      nonce: a.nonce,
+      challenge: a.challengeHash,
+      rpId: this.config.rpID,
+      origin: this.config.origin,
+      credentialId: b64u(a.credentialId),
+      credentialPublicKeyCose: b64u(credential.publicKey),
+      authenticatorData: b64u(a.authenticatorData),
+      clientDataJSON: b64u(a.clientDataJSON),
+      signature: b64u(a.signature),
+      verifiedAt: a.verifiedAt?.toISOString(),
+    };
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { startAuthentication } from "@simplewebauthn/browser";
@@ -25,6 +25,8 @@ import { splitMethods } from "@/libs/allowed-methods";
 import { runMultilateralSign } from "@/libs/multilateral-flow";
 import { describeRule, remainingAfterSign } from "@/libs/method-rule";
 import type { SignatureMethod } from "@/libs/types";
+import { IdScanStep, OtpStep, SshStep, VideoStep } from "@/components/signature/ceremony-steps";
+import { publicCeremonyApi, type CeremonyApi, type CeremonyStatus } from "@/services/ceremony-service";
 import {
   acceptPublicConsent,
   beginPasskey,
@@ -51,7 +53,22 @@ function publicErrorMessage(e: Error): string {
 }
 
 type Method = Exclude<SigningMethod, "BIOMETRICA">;
-const METHOD_ORDER: Method[] = ["ACCEPT", "PASSKEY", "AUTOGRAFA", "DIGITAL", "MULTILATERAL"];
+const METHOD_ORDER: Method[] = ["ACCEPT", "PASSKEY", "AUTOGRAFA", "DIGITAL", "CERTIFICADO_UNICO", "SSH", "VIDEOFIRMA", "MULTILATERAL"];
+
+/** Estado de los pasos de verificación y de los métodos que piden algo más que un clic. */
+interface CeremonyState {
+  api: CeremonyApi;
+  status: CeremonyStatus | undefined;
+  error: string | null;
+  otpVerificationId: string | null;
+  setOtpVerificationId: (v: string | null) => void;
+  sshSignature: string;
+  setSshSignature: (v: string) => void;
+  videoChallengeId: string | null;
+  setVideoChallengeId: (v: string | null) => void;
+  setDynamicStroke: (v: string | null) => void;
+  refetch: () => void;
+}
 const isMethod = (m: string): m is Method => METHOD_ORDER.includes(m as Method);
 const byOrder = (a: Method, b: Method) => METHOD_ORDER.indexOf(a) - METHOD_ORDER.indexOf(b);
 
@@ -69,6 +86,10 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
   const [stroke, setStroke] = useState<Blob | null>(null);
   const [assertionId, setAssertionId] = useState<string | null>(null);
   const [material, setMaterial] = useState<MultilateralMaterial>(EMPTY_MATERIAL);
+  const [dynamicStroke, setDynamicStroke] = useState<string | null>(null);
+  const [otpVerificationId, setOtpVerificationId] = useState<string | null>(null);
+  const [sshSignature, setSshSignature] = useState("");
+  const [videoChallengeId, setVideoChallengeId] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [rejected, setRejected] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -79,6 +100,17 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     queryFn: () => resolvePublicLink(token),
     retry: false,
   });
+
+  const ceremonyApi = useMemo(() => publicCeremonyApi(token), [token]);
+  const ceremonyQuery = useQuery({
+    queryKey: ["public-ceremony", token],
+    queryFn: () => ceremonyApi.status(),
+    enabled: link.isSuccess && step === "firmar",
+    retry: false,
+  });
+  const ceremonyData = ceremonyQuery.data;
+  const needsOtp = Boolean(ceremonyData && ceremonyData.otpChannel !== "NONE");
+  const needsIdScan = Boolean(ceremonyData?.requireIdScan && !ceremonyData.idScan.captured);
 
   const usable = link.data ? splitFor(link.data).usable : [];
   // Con un solo método posible no hay nada que elegir: queda seleccionado.
@@ -108,12 +140,21 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       const signWith = (multilateralPkcs7?: string) =>
         signPublicLink(
           token,
-          { method: method!, consentAccepted: consent, passkeyAssertionId: assertionId ?? undefined, multilateralPkcs7 },
+          {
+            method: method!,
+            consentAccepted: consent,
+            passkeyAssertionId: assertionId ?? undefined,
+            otpVerificationId: otpVerificationId ?? undefined,
+            multilateralPkcs7,
+            sshSignature: method === "SSH" ? sshSignature : undefined,
+            videoChallengeId: method === "VIDEOFIRMA" ? videoChallengeId ?? undefined : undefined,
+          },
           method === "AUTOGRAFA" ? stroke ?? undefined : undefined,
+          method === "AUTOGRAFA" ? dynamicStroke : undefined,
         );
       if (multilateral) {
         // La llave se queda en el navegador: aquí se firma el hash y solo viaja el PKCS#7.
-        return runMultilateralSign({ material: multilateral, begin: (cert) => beginPublicMultilateral(token, cert, assertionId ?? undefined), sign: signWith });
+        return runMultilateralSign({ material: multilateral, begin: (cert) => beginPublicMultilateral(token, cert, assertionId ?? undefined, otpVerificationId ?? undefined), sign: signWith });
       }
       return signWith();
     },
@@ -123,6 +164,12 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
         // ADR-009 — paso cumplido; quedan otros de la regla: se recarga el enlace con lo que falta.
         setMethod(null);
         setStroke(null);
+        setDynamicStroke(null);
+        setSshSignature("");
+        setVideoChallengeId(null);
+        // El código y la passkey se gastan en cada paso: el siguiente pide unos nuevos.
+        setOtpVerificationId(null);
+        setAssertionId(null);
         toast.success(`Paso registrado. Te falta: ${describeRule(remaining as SignatureMethod[][])}.`);
         void link.refetch();
         return;
@@ -130,7 +177,10 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       setDone(true);
       toast.success("Firma aplicada.");
     },
-    onError: (e: Error) => toast.error(publicErrorMessage(e)),
+    onError: (e: Error) => {
+      toast.error(publicErrorMessage(e));
+      if (e instanceof PublicLinkError && /^OTP_/.test(e.code ?? "")) setOtpVerificationId(null);
+    },
   });
 
   const reject = useMutation({
@@ -242,8 +292,38 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     const ctx = link.data!;
     const { unavailable } = splitFor(ctx);
     const materialReady = method !== "MULTILATERAL" || isMaterialReady(material);
+    const ceremonyMissing = !ceremonyData
+      ? "Cargando los pasos de verificación…"
+      : needsIdScan
+        ? "Escanea tu INE para continuar."
+        : needsOtp && !otpVerificationId
+          ? "Verifica el código para continuar."
+          : method === "SSH" && !sshSignature.includes("BEGIN SSH SIGNATURE")
+            ? "Pega tu firma SSH para continuar."
+            : method === "VIDEOFIRMA" && !videoChallengeId
+              ? "Graba la videofirma para continuar."
+              : null;
     const canSubmit =
-      consent && !!method && (method !== "AUTOGRAFA" || !!stroke) && passkeySatisfied && materialReady && !sign.isPending;
+      consent &&
+      !!method &&
+      (method !== "AUTOGRAFA" || !!stroke) &&
+      passkeySatisfied &&
+      materialReady &&
+      !ceremonyMissing &&
+      !sign.isPending;
+    const ceremony: CeremonyState = {
+      api: ceremonyApi,
+      status: ceremonyData,
+      error: ceremonyQuery.isError ? publicErrorMessage(ceremonyQuery.error as Error) : null,
+      otpVerificationId,
+      setOtpVerificationId,
+      sshSignature,
+      setSshSignature,
+      videoChallengeId,
+      setVideoChallengeId,
+      setDynamicStroke,
+      refetch: () => void ceremonyQuery.refetch(),
+    };
     body =
       step === "revisar" ? (
         <ReviewStep ctx={ctx} onContinue={() => setStep("firmar")} onReject={() => setRejectOpen(true)} />
@@ -266,6 +346,8 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
           verifyingPasskey={verifyPasskey.isPending}
           onVerifyPasskey={() => verifyPasskey.mutate()}
           canSubmit={canSubmit}
+          ceremony={ceremony}
+          ceremonyMissing={method ? ceremonyMissing : null}
           pending={sign.isPending}
           onSubmit={() => sign.mutate()}
           onBack={() => setStep("revisar")}
@@ -419,6 +501,8 @@ function SignStep({
   verifyingPasskey,
   onVerifyPasskey,
   canSubmit,
+  ceremony,
+  ceremonyMissing,
   pending,
   onSubmit,
   onBack,
@@ -441,15 +525,20 @@ function SignStep({
   verifyingPasskey: boolean;
   onVerifyPasskey: () => void;
   canSubmit: boolean;
+  ceremony: CeremonyState;
+  ceremonyMissing: string | null;
   pending: boolean;
   onSubmit: () => void;
   onBack: () => void;
   onReject: () => void;
 }) {
   // Lo que falta para poder firmar, dicho en una frase (el botón solo está apagado por esto).
+  const status = ceremony.status;
   const missing = !method
     ? "Elige cómo firmar."
-    : needsPasskey && !passkeyVerified
+    : ceremonyMissing
+      ? ceremonyMissing
+      : needsPasskey && !passkeyVerified
       ? "Verifica tu passkey para continuar."
       : method === "AUTOGRAFA" && !hasStroke
         ? "Dibuja tu firma para continuar."
@@ -483,8 +572,19 @@ function SignStep({
             >
               {m === "AUTOGRAFA" && method === "AUTOGRAFA" ? (
                 <div className="mt-3">
-                  <AutographPad onChange={setStroke} />
+                  <AutographPad onChange={setStroke} onDynamic={ceremony.setDynamicStroke} />
                 </div>
+              ) : null}
+              {m === "SSH" && method === "SSH" && status?.ssh ? (
+                <SshStep ssh={status.ssh} value={ceremony.sshSignature} onChange={ceremony.setSshSignature} />
+              ) : null}
+              {m === "VIDEOFIRMA" && method === "VIDEOFIRMA" ? (
+                <VideoStep
+                  api={ceremony.api}
+                  available={status?.videoAvailable ?? null}
+                  verifiedId={ceremony.videoChallengeId}
+                  onVerified={ceremony.setVideoChallengeId}
+                />
               ) : null}
               {m === "MULTILATERAL" && method === "MULTILATERAL" ? (
                 <div className="mt-3">
@@ -503,6 +603,25 @@ function SignStep({
           </p>
         ) : null}
       </fieldset>
+
+      {status?.requireIdScan ? (
+        <IdScanStep api={ceremony.api} captured={status.idScan.captured} onCaptured={ceremony.refetch} />
+      ) : null}
+
+      {status && status.otpChannel !== "NONE" ? (
+        <OtpStep
+          api={ceremony.api}
+          status={status}
+          verified={Boolean(ceremony.otpVerificationId)}
+          onVerified={ceremony.setOtpVerificationId}
+        />
+      ) : null}
+
+      {ceremony.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          No se pudieron cargar los pasos de verificación: {ceremony.error}
+        </p>
+      ) : null}
 
       {needsPasskey ? (
         <PasskeyStep

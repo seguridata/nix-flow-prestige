@@ -1,0 +1,109 @@
+import { apiClient } from "./api-client";
+import { PublicLinkError } from "./public-sign-service";
+import type { OtpChannel } from "@/libs/types";
+
+/** Lo que exige la solicitud antes de firmar y lo que ya cumplió el firmante (`GET .../ceremony`). */
+export interface CeremonyStatus {
+  otpChannel: OtpChannel;
+  /** Hay SMTP configurado en el BFF (sin él no se puede mandar el código por correo). */
+  emailOtpAvailable: boolean;
+  /** Solo con TOTP: el usuario ya activó su app autenticadora. */
+  totpEnrolled: boolean | null;
+  requireIdScan: boolean;
+  idScan: { captured: boolean; capturedAt: string | null; validated: boolean };
+  requirePasskey: boolean;
+  /** Método SSH: mensaje exacto a firmar con `ssh-keygen -Y sign`. */
+  ssh: { namespace: string; message: string } | null;
+  /** Método VIDEOFIRMA: hay servicio de transcripción configurado. */
+  videoAvailable: boolean | null;
+}
+
+export interface OtpSent {
+  challengeId: string;
+  sentTo: string;
+  expiresAt: string;
+}
+
+export interface VideoChallenge {
+  challengeId: string;
+  phrase: string;
+  expiresAt: string;
+}
+
+export interface VideoResult {
+  matched: boolean;
+  score: number;
+  threshold: number;
+  transcript: string;
+}
+
+/** Mismas operaciones para el firmante interno (sesión) y el externo (enlace de un solo uso). */
+export interface CeremonyApi {
+  status(): Promise<CeremonyStatus>;
+  sendOtp(): Promise<OtpSent>;
+  verifyOtp(code: string, challengeId?: string): Promise<{ otpVerificationId: string }>;
+  captureId(front: Blob, back: Blob): Promise<{ capturedAt: string; validated: false }>;
+  videoBegin(): Promise<VideoChallenge>;
+  videoUpload(challengeId: string, video: Blob): Promise<VideoResult>;
+}
+
+function idForm(front: Blob, back: Blob) {
+  const form = new FormData();
+  form.append("front", front, "ine-frente");
+  form.append("back", back, "ine-reverso");
+  return form;
+}
+
+function videoForm(challengeId: string, video: Blob) {
+  const form = new FormData();
+  form.append("challengeId", challengeId);
+  form.append("file", video, video.type.includes("mp4") ? "videofirma.mp4" : "videofirma.webm");
+  return form;
+}
+
+export function internalCeremonyApi(requestId: string): CeremonyApi {
+  const base = `/signature-requests/${encodeURIComponent(requestId)}`;
+  return {
+    status: () => apiClient.get<CeremonyStatus>(`${base}/ceremony`),
+    sendOtp: () => apiClient.post<OtpSent>(`${base}/otp/send`, {}),
+    verifyOtp: (code, challengeId) =>
+      apiClient.post<{ otpVerificationId: string }>(`${base}/otp/verify`, { code, ...(challengeId ? { challengeId } : {}) }),
+    captureId: (front, back) => apiClient.post(`${base}/id-capture`, idForm(front, back)),
+    videoBegin: () => apiClient.post<VideoChallenge>(`${base}/video/begin`, {}),
+    videoUpload: (challengeId, video) => apiClient.post<VideoResult>(`${base}/video/upload`, videoForm(challengeId, video)),
+  };
+}
+
+async function parse<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  let json: unknown = {};
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    json = {};
+  }
+  if (!res.ok) {
+    const body = json as { message?: string | string[]; error?: string };
+    const message = Array.isArray(body.message) ? body.message.join(". ") : body.message;
+    throw new PublicLinkError(message ?? `Error ${res.status}`, res.status, typeof body.error === "string" ? body.error : undefined);
+  }
+  return json as T;
+}
+
+export function publicCeremonyApi(token: string): CeremonyApi {
+  const base = `/api/public-sign/${encodeURIComponent(token)}`;
+  const post = <T,>(path: string, body?: BodyInit, json = false) =>
+    fetch(`${base}/${path}`, {
+      method: "POST",
+      ...(json ? { headers: { "content-type": "application/json" } } : {}),
+      body,
+    }).then(parse<T>);
+  return {
+    status: () => fetch(`${base}/ceremony`, { cache: "no-store" }).then(parse<CeremonyStatus>),
+    sendOtp: () => post<OtpSent>("otp/send"),
+    verifyOtp: (code, challengeId) => post("otp/verify", JSON.stringify({ code, ...(challengeId ? { challengeId } : {}) }), true),
+    captureId: (front, back) => post("id-capture", idForm(front, back)),
+    videoBegin: () => post<VideoChallenge>("video/begin"),
+    videoUpload: (challengeId, video) => post<VideoResult>("video/upload", videoForm(challengeId, video)),
+  };
+}

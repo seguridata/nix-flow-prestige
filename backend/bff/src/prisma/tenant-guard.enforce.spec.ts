@@ -211,6 +211,9 @@ describe('TENANT_GUARD=enforce: servicios corregidos no lanzan TenantGuardError'
       undefined as never,
       undefined as never,
       resolverFor(prisma),
+      { consume: vi.fn(), assertUsable: vi.fn() } as never,
+      { assertCaptured: vi.fn() } as never,
+      { record: vi.fn() } as never,
     );
     const priv = svc as unknown as {
       resolveSigners(t: string, s: { signerId: string; email?: string }[]): Promise<{ signerId: string }[]>;
@@ -245,6 +248,19 @@ describe('TENANT_GUARD=enforce: servicios corregidos no lanzan TenantGuardError'
       prisma,
       ...(Array(11).fill(undefined) as [never, never, never, never, never, never, never, never, never, never, never]),
       resolverFor(prisma),
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      { consume: vi.fn(), assertUsable: vi.fn() } as never,
+      { assertCaptured: vi.fn() } as never,
+      { record: vi.fn() } as never,
     );
     // Destinatario inexistente => 400, pero la consulta de membresía ya pasó por la guarda.
     await expect(

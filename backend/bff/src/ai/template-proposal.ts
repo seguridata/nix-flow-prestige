@@ -112,7 +112,8 @@ export function assembleTemplate(
     signatureBoxes: boxes,
     flow: { ...flowIn, variables, steps },
     methods: [],
-    kycPolicy: 'NONE',
+    otpChannel: 'NONE',
+    requireIdScan: false,
     requirePasskey: false,
   };
   const parsed = parseTemplateMeta(input, pageCount);

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { SignatureMethod } from '@prisma/client';
 import { SignatureRequestsService } from './signature-requests.service';
@@ -25,9 +25,9 @@ interface Opts {
   beginResult?: unknown;
   configured?: boolean;
   requirePasskey?: boolean;
-  kycPolicy?: string;
-  /** ¿Hay un alta HABILITADO vigente para el firmante? */
-  kycVerified?: boolean;
+  otpChannel?: 'NONE' | 'EMAIL' | 'TOTP';
+  /** ¿`assertUsable` de OTP acepta la verificación? */
+  otpUsable?: boolean;
   /** ¿`assertUsable` de passkey acepta la aserción? */
   passkeyUsable?: boolean;
   /** ¿Ya hay una aceptación del consentimiento vigente? */
@@ -45,7 +45,8 @@ function makeService(opts: Opts = {}) {
     order: opts.order ?? 'PARALELO',
     expiresAt: null as Date | null,
     requirePasskey: opts.requirePasskey ?? false,
-    kycPolicy: opts.kycPolicy ?? 'NONE',
+    otpChannel: opts.otpChannel ?? 'NONE',
+    requireIdScan: false,
     createdAt: new Date('2026-12-01T00:00:00Z'),
     documentId: 'doc-1',
     requestedBy: null as string | null,
@@ -77,8 +78,7 @@ function makeService(opts: Opts = {}) {
     document: { update: documentUpdate },
     signatureField: { findFirst: async () => null },
     consentAcceptance: { findUnique: async () => (opts.consentOnFile ? { id: 'consent-1' } : null), create: async () => ({}) },
-    onboardingCase: { findFirst: vi.fn(async () => (opts.kycVerified ? { id: 'case-1' } : null)) },
-    envelopeTemplate: { findFirst: async () => ({ order: 'SECUENCIAL', kycPolicy: 'NONE', allowedMethods: ['MULTILATERAL', 'ACCEPT'], requirePasskey: false, slaHours: 72 }) },
+    envelopeTemplate: { findFirst: async () => ({ order: 'SECUENCIAL', otpChannel: 'NONE', requireIdScan: false, allowedMethods: ['MULTILATERAL', 'ACCEPT'], requirePasskey: false, slaHours: 72 }) },
     $queryRaw: vi.fn(async () => {
       order.push('lock');
       return [];
@@ -110,6 +110,12 @@ function makeService(opts: Opts = {}) {
       if (opts.passkeyUsable === false) throw new ConflictException({ error: 'PASSKEY_ASSERTION_INVALID' });
     }),
   };
+  const otp = {
+    consume: vi.fn(async () => undefined),
+    assertUsable: vi.fn(async () => {
+      if (opts.otpUsable === false) throw new ForbiddenException({ error: 'OTP_REQUIRED' });
+    }),
+  };
   const getObject = vi.fn(async () => PDF);
   const storage = { getObject, putObject: vi.fn(async () => ({ objectKey: 'presented/x', enc: {}, sha256: 'h' })) };
   const collab = { audit: vi.fn(async () => ({})), notify: vi.fn(async () => ({})) };
@@ -128,8 +134,13 @@ function makeService(opts: Opts = {}) {
     undefined as never,
     policy as never,
     passkeys as never,
+    undefined as never,
+    undefined as never,
+    otp as never,
+    { assertCaptured: vi.fn() } as never,
+    { record: vi.fn() } as never,
   );
-  return { svc, passkeys, sign, signing, multilateralBegin, getObject, storage, collab, signatureRequestUpdate, documentUpdate, order, transaction };
+  return { svc, otp, passkeys, sign, signing, multilateralBegin, getObject, storage, collab, signatureRequestUpdate, documentUpdate, order, transaction };
 }
 
 const body = (extra: Record<string, unknown> = {}) => ({
@@ -350,15 +361,17 @@ describe('SignatureRequestsService.beginMultilateral', () => {
     expect(passkeys.assertUsable).not.toHaveBeenCalled();
   });
 
-  it('con kycPolicy ONCE y sin alta vigente el begin responde 403 y no llama al servicio', async () => {
-    const { svc, multilateralBegin } = makeService({ kycPolicy: 'ONCE', kycVerified: false });
+  it('con OTP exigido y sin verificación válida el begin responde 403 y no llama al servicio', async () => {
+    const { svc, multilateralBegin } = makeService({ otpChannel: 'EMAIL', otpUsable: false });
     await expect(begin(svc)).rejects.toMatchObject({ status: 403 });
     expect(multilateralBegin).not.toHaveBeenCalled();
   });
 
-  it('con kycPolicy ONCE y alta vigente el begin sigue', async () => {
-    const { svc, multilateralBegin } = makeService({ kycPolicy: 'ONCE', kycVerified: true });
+  it('con OTP exigido el begin solo comprueba la verificación (no la gasta) y sigue', async () => {
+    const { svc, multilateralBegin, otp } = makeService({ otpChannel: 'TOTP' });
     await expect(begin(svc)).resolves.toEqual({ hash: 'ab'.repeat(32) });
+    expect(otp.assertUsable).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'seguridata', signatureRequestId: 'sr-1', channel: 'TOTP' }));
+    expect(otp.consume).not.toHaveBeenCalled();
     expect(multilateralBegin).toHaveBeenCalled();
   });
 

@@ -79,7 +79,7 @@ async function setup(over: { published?: boolean; tenantId?: string; objectKey?:
     signatureBoxes: boxes,
     flow,
     methods: ['ACCEPT'],
-    kycPolicy: 'NONE',
+    otpChannel: 'NONE', requireIdScan: false,
     requirePasskey: false,
     createdBy: 'roberto',
     createdAt: new Date(),

@@ -53,6 +53,19 @@ x-bff-env: &bff-env
   SMTP_PORT: ${SMTP_PORT:-587}
   SMTP_USER: ${SMTP_USER:-}
   SMTP_PASS: ${SMTP_PASS:-}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  # Verificaciones y métodos de firma (backend/bff/src/ceremony). Todo es opcional: lo que falte deja ese
+  # método no disponible con un error claro (503 o 409), nunca simulado. Detalle en MasterPlan/METODOS-DE-FIRMA.md.
+  TOTP_ISSUER: ${TOTP_ISSUER:-Prestige}
+  ONE_TIME_CERT_MINUTES: ${ONE_TIME_CERT_MINUTES:-10}
+  ONE_TIME_CERT_CA_DIR: ${ONE_TIME_CERT_CA_DIR:-}
+  DYNSIG_ESCROW_PUBLIC_KEY: ${DYNSIG_ESCROW_PUBLIC_KEY:-}
+  VIDEOSIGN_STT_URL: ${VIDEOSIGN_STT_URL:-}
+  VIDEOSIGN_STT_MODEL: ${VIDEOSIGN_STT_MODEL:-Systran/faster-whisper-small}
+  VIDEOSIGN_STT_API_KEY: ${VIDEOSIGN_STT_API_KEY:-}
+  VIDEOSIGN_STT_LANGUAGE: ${VIDEOSIGN_STT_LANGUAGE:-es}
+  VIDEOSIGN_STT_TIMEOUT_MS: ${VIDEOSIGN_STT_TIMEOUT_MS:-120000}
+  VIDEOSIGN_MIN_MATCH: ${VIDEOSIGN_MIN_MATCH:-0.8}
   # Firma MULTILATERAL (servicio SeguriSign, backend/bff/src/signing/multilateral): sin las tres primeras el
   # método responde 503 MULTILATERAL_NOT_CONFIGURED. Las credenciales solo viven en prestige.env.
   MULTILATERAL_BASE_URL: ${MULTILATERAL_BASE_URL:-}

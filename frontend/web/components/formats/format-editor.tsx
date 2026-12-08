@@ -21,7 +21,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { WizardSteps, type WizardStep } from "@/components/ui/wizard-steps";
 import { effectiveMin, specProblems, type AttachmentSpec } from "@/libs/attachments";
 import { MultilateralWarningDialog } from "@/components/signature/multilateral-warning-dialog";
-import { ENVELOPE_METHOD_OPTIONS, KYC_OPTIONS } from "@/libs/envelope-template";
+import { ENVELOPE_METHOD_OPTIONS, OTP_OPTIONS } from "@/libs/envelope-template";
+import { VerificationOptions } from "@/components/envelope/verification-options";
 import { useMethodToggle } from "@/libs/use-method-toggle";
 import { emptyFlow, flowProblems, type Flow, type Who } from "@/libs/flow";
 import { placeField, syncFields, unplacedVariables } from "@/libs/format-draft";
@@ -59,6 +60,9 @@ const METHOD_HINT: Record<SignatureMethod, string> = {
   ACCEPT: "Confirma sobre el hash, sin trazo.",
   PASSKEY: "Identidad con la passkey del dispositivo.",
   MULTILATERAL: "Cada firmante usa su propio certificado y llave. Todo o nada: no se combina con otros métodos.",
+  SSH: "Firma el hash del PDF con su llave SSH (ssh-keygen).",
+  CERTIFICADO_UNICO: "Certificado X.509 que se emite solo para esta firma, tras validar con código o passkey.",
+  VIDEOFIRMA: "Lee en cámara una frase aleatoria; se graba, transcribe y sella.",
 };
 
 function whoText(who: Who): string {
@@ -100,7 +104,8 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
   const [boxes, setBoxes] = useState<SignatureBox[]>(initial?.signatureBoxes ?? []);
   const [specs, setSpecs] = useState<AttachmentSpec[]>(initial?.attachmentSpecs ?? []);
   const [methods, setMethods] = useState<SignatureMethod[] | null>((initial?.methods as SignatureMethod[] | undefined) ?? null);
-  const [kycPolicy, setKycPolicy] = useState<FormatDraft["kycPolicy"]>(initial?.kycPolicy ?? "NONE");
+  const [otpChannel, setOtpChannel] = useState<FormatDraft["otpChannel"]>(initial?.otpChannel ?? "NONE");
+  const [requireIdScan, setRequireIdScan] = useState(initial?.requireIdScan ?? false);
   const [requirePasskey, setRequirePasskey] = useState(initial?.requirePasskey ?? false);
   const [dirty, setDirty] = useState(!initial);
   const [pages, setPages] = useState(initial?.pageCount ?? 1);
@@ -211,7 +216,8 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
     flowKey: flowRef?.key,
     flowVersion: flowRef?.version,
     methods: chosenMethods,
-    kycPolicy,
+    otpChannel,
+    requireIdScan,
     requirePasskey,
   });
 
@@ -430,15 +436,17 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
         </ul>
         <MultilateralWarningDialog {...multilateralWarning} />
       </fieldset>
-      <Field label="Verificación de identidad" htmlFor="ed-kyc">
-        <Select id="ed-kyc" value={kycPolicy} onChange={(e) => touch(setKycPolicy)(e.target.value as FormatDraft["kycPolicy"])}>
-          {KYC_OPTIONS.map((k) => (
-            <option key={k.value} value={k.value}>
-              {k.label}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      <VerificationOptions
+        otpChannel={otpChannel}
+        onOtpChannel={touch(setOtpChannel)}
+        requireIdScan={requireIdScan}
+        onRequireIdScan={touch(setRequireIdScan)}
+      />
+      {chosenMethods.includes("CERTIFICADO_UNICO") && otpChannel === "NONE" && !requirePasskey ? (
+        <p role="alert" className="text-sm text-destructive">
+          El certificado de un solo uso se emite después de validar al firmante: pide código o passkey.
+        </p>
+      ) : null}
       <Field label="Exigir passkey" htmlFor="ed-passkey" hint="Se pide la passkey para firmar con cualquier método.">
         <Switch id="ed-passkey" checked={requirePasskey} onCheckedChange={touch(setRequirePasskey)} />
       </Field>
@@ -492,7 +500,7 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
     {
       id: "reglas",
       label: "Verificación",
-      value: `${KYC_OPTIONS.find((k) => k.value === kycPolicy)?.label ?? kycPolicy}${requirePasskey ? " · Exige passkey" : ""}`,
+      value: `${OTP_OPTIONS.find((k) => k.value === otpChannel)?.label ?? otpChannel}${requireIdScan ? " · Pide INE" : ""}${requirePasskey ? " · Exige passkey" : ""}`,
     },
   ];
 

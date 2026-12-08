@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SignerRole } from '@prisma/client';
 
 import { SignatureRequestsService } from './signature-requests.service';
@@ -28,6 +28,9 @@ function makeService(members: { userId: string; name: string | null; email: stri
     undefined as never,
     undefined as never,
     { toId: async (t: string) => t } as never,
+    { consume: vi.fn(), assertUsable: vi.fn() } as never,
+    { assertCaptured: vi.fn() } as never,
+    { record: vi.fn() } as never,
   );
   return (tenantId: string, signers: Signer[]) =>
     (svc as unknown as { resolveSigners: (t: string, s: Signer[]) => Promise<Signer[]> }).resolveSigners(

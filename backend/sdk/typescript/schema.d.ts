@@ -2342,7 +2342,7 @@ export interface components {
             /** @enum {string} */
             role?: "FIRMANTE" | "REVISOR";
             /** @description ADR-009 — pasos Y; en cada paso basta un método. */
-            methods?: ("DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL")[][];
+            methods?: ("DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL" | "SSH" | "CERTIFICADO_UNICO" | "VIDEOFIRMA")[][];
         };
         CreateSignatureRequestDto: {
             documentId: string;
@@ -2351,32 +2351,34 @@ export interface components {
              * @description Requerido salvo que `templateId` traiga sus propios `allowedMethods`.
              * @enum {string}
              */
-            methods?: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
+            methods?: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL" | "SSH" | "CERTIFICADO_UNICO" | "VIDEOFIRMA";
             /** @enum {string} */
             order?: "SECUENCIAL" | "PARALELO";
             slaHours?: number;
             signers: components["schemas"]["SignerInputDto"][];
             /** @description ADR-009 — la misma regla para los firmantes sin regla propia. */
-            signerRule?: ("DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL")[][];
+            signerRule?: ("DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL" | "SSH" | "CERTIFICADO_UNICO" | "VIDEOFIRMA")[][];
             requirePasskey?: boolean;
             /** @enum {string} */
-            kycPolicy?: "NONE" | "ONCE" | "EVERY_SIGN";
+            otpChannel?: "NONE" | "EMAIL" | "TOTP";
+            requireIdScan?: boolean;
         };
         EnvelopeTemplateDto: {
             name: string;
             /** @enum {string} */
             order?: "SECUENCIAL" | "PARALELO";
             /** @enum {string} */
-            kycPolicy?: "NONE" | "ONCE" | "EVERY_SIGN";
+            otpChannel?: "NONE" | "EMAIL" | "TOTP";
+            requireIdScan?: boolean;
             /** @enum {string} */
-            allowedMethods: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
+            allowedMethods: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL" | "SSH" | "CERTIFICADO_UNICO" | "VIDEOFIRMA";
             requirePasskey?: boolean;
             slaHours?: number;
         };
         ConsentAcceptDto: Record<string, never>;
         SignActionDto: {
             /** @enum {string} */
-            method: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
+            method: "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL" | "SSH" | "CERTIFICADO_UNICO" | "VIDEOFIRMA";
             biometricSessionId?: string;
             passkeyAssertionId?: string;
             consentAccepted?: boolean;

@@ -6,7 +6,7 @@ import { useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import { Check, CheckCircle2, CircleDashed, FileText, Fingerprint, KeyRound, PenTool, Plus, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
+import { Check, CircleDashed, FileText, Plus, Trash2, Upload } from "lucide-react";
 import { MultilateralWarningDialog } from "@/components/signature/multilateral-warning-dialog";
 import { useMethodToggle } from "@/libs/use-method-toggle";
 import { toast } from "sonner";
@@ -30,11 +30,14 @@ import { fetchColleagues } from "@/services/directory-service";
 import {
   applyEnvelopeTemplate,
   draftToTemplateBody,
+  describeSla,
   ENVELOPE_METHOD_OPTIONS,
-  KYC_OPTIONS,
-  type KycPolicy,
+  OTP_OPTIONS,
 } from "@/libs/envelope-template";
-import type { Colleague, SignatureMethod } from "@/libs/types";
+import type { Colleague, OtpChannel, SignatureMethod } from "@/libs/types";
+import { METHOD_ICONS } from "@/libs/method-icons";
+import { SlaInput } from "@/components/envelope/sla-input";
+import { VerificationOptions } from "@/components/envelope/verification-options";
 
 const signerSchema = z.object({
   name: z.string().min(2, "Nombre requerido"),
@@ -49,15 +52,6 @@ const formSchema = z.object({
 });
 
 type FormValues = z.infer<typeof formSchema>;
-
-const METHOD_ICONS = {
-  DIGITAL: ShieldCheck,
-  AUTOGRAFA: PenTool,
-  BIOMETRICA: Fingerprint,
-  ACCEPT: CheckCircle2,
-  PASSKEY: KeyRound,
-  MULTILATERAL: Users,
-} as const;
 
 const STEPS = ["Documento", "Firmantes", "Opciones", "Revisar"] as const;
 
@@ -77,7 +71,8 @@ function NewSignatureRequest() {
   const [file, setFile] = useState<File | null>(null);
   const [methods, setMethods] = useState<SignatureMethod[]>(["DIGITAL"]);
   const [requirePasskey, setRequirePasskey] = useState(false);
-  const [kycPolicy, setKycPolicy] = useState<KycPolicy>("NONE");
+  const [otpChannel, setOtpChannel] = useState<OtpChannel>("NONE");
+  const [requireIdScan, setRequireIdScan] = useState(false);
   const [slaHours, setSlaHours] = useState(72);
   const [templateId, setTemplateId] = useState("");
   const [templateName, setTemplateName] = useState("");
@@ -129,7 +124,8 @@ function NewSignatureRequest() {
     const draft = applyEnvelopeTemplate(template);
     setMethods(draft.methods);
     setRequirePasskey(draft.requirePasskey);
-    setKycPolicy(draft.kycPolicy);
+    setOtpChannel(draft.otpChannel);
+    setRequireIdScan(draft.requireIdScan);
     setSlaHours(draft.slaHours);
     form.setValue("sequential", draft.sequential);
   }
@@ -150,7 +146,8 @@ function NewSignatureRequest() {
         draftToTemplateBody(name, {
           methods,
           sequential: form.getValues("sequential"),
-          kycPolicy,
+          otpChannel,
+          requireIdScan,
           requirePasskey,
           slaHours,
         }),
@@ -219,7 +216,8 @@ function NewSignatureRequest() {
         order: values.sequential ? "SECUENCIAL" : "PARALELO",
         slaHours,
         requirePasskey,
-        kycPolicy,
+        otpChannel,
+        requireIdScan,
         ...(sameRule && rulesFor[0] ? { signerRule: rulesFor[0] } : {}),
         signers: values.signers.map((s, i) => ({
           signerId: s.email,
@@ -281,7 +279,7 @@ function NewSignatureRequest() {
       label: "Identidad y plazo",
       step: 2,
       done: true,
-      value: `${KYC_OPTIONS.find((o) => o.value === kycPolicy)?.label ?? ""}${requirePasskey ? " · con passkey" : ""} · ${slaHours} h`,
+      value: `${OTP_OPTIONS.find((o) => o.value === otpChannel)?.label ?? ""}${requireIdScan ? " · con INE" : ""}${requirePasskey ? " · con passkey" : ""} · ${describeSla(slaHours)}`,
     },
   ];
 
@@ -588,21 +586,15 @@ function NewSignatureRequest() {
                 <Switch aria-labelledby="lbl-passkey" checked={requirePasskey} onCheckedChange={setRequirePasskey} />
               </div>
 
-              <fieldset className="space-y-3">
-                <legend className="text-sm font-medium">Verificación de identidad (KYC)</legend>
-                <p className="text-sm text-muted-foreground">Exige una verificación de identidad (INE + prueba de vida) vigente antes de firmar.</p>
-                <div className="flex flex-wrap gap-2">
-                  {KYC_OPTIONS.map(({ value, label }) => (
-                    <Button key={value} type="button" size="sm" aria-pressed={kycPolicy === value} variant={kycPolicy === value ? "default" : "outline"} onClick={() => setKycPolicy(value)}>
-                      {kycPolicy === value ? <Check /> : null}
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-              </fieldset>
+              <VerificationOptions
+                otpChannel={otpChannel}
+                onOtpChannel={setOtpChannel}
+                requireIdScan={requireIdScan}
+                onRequireIdScan={setRequireIdScan}
+              />
 
-              <Field label="Plazo para firmar (horas)" htmlFor="sla" className="max-w-40">
-                <Input id="sla" type="number" min={1} max={2160} className="tabular-nums" value={slaHours} onChange={(event) => setSlaHours(Number(event.target.value) || 1)} />
+              <Field label="Plazo para firmar" htmlFor="sla" hint="En horas o en días, hasta 365 días.">
+                <SlaInput id="sla" hours={slaHours} onChange={setSlaHours} />
               </Field>
 
               <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-4">

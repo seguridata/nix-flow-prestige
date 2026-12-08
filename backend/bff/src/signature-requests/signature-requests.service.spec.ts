@@ -34,7 +34,8 @@ interface FakeRequestRow {
   requestedByName?: string;
   expiresAt?: Date | null;
   requirePasskey: boolean;
-  kycPolicy: 'NONE';
+  otpChannel: 'NONE';
+  requireIdScan: false;
   createdAt: Date;
 }
 
@@ -300,6 +301,9 @@ function makeService(
     undefined as never,
     documents as never,
     { toId: async (t: string) => t } as never,
+    { consume: vi.fn(), assertUsable: vi.fn() } as never,
+    { assertCaptured: vi.fn() } as never,
+    { record: vi.fn() } as never,
   );
   return { service, requests, signers, doc, manifests, calls, realtime, evidence, workflow, signing, storage, collab, mail, documents };
 }
@@ -319,7 +323,7 @@ function baseRequest(overrides: Partial<FakeRequestRow> = {}): FakeRequestRow {
     requestedByName: 'María González',
     expiresAt: null,
     requirePasskey: false,
-    kycPolicy: 'NONE',
+    otpChannel: 'NONE', requireIdScan: false,
     createdAt: new Date('2026-01-01T00:00:00Z'),
     ...overrides,
   };

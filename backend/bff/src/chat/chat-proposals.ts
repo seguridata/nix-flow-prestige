@@ -99,7 +99,7 @@ export function validateProposal(raw: unknown): { proposal?: DraftProposal; erro
   }
   // Formato: la misma validación que al crear uno a mano (sin campos ni cajas: faltan el PDF y las posiciones).
   const parsed = parseTemplateMeta(
-    { name, description, category: null, fields: [], signatureBoxes: [], flow: checked.flow, methods: [], kycPolicy: 'NONE', requirePasskey: false },
+    { name, description, category: null, fields: [], signatureBoxes: [], flow: checked.flow, methods: [], otpChannel: 'NONE', requireIdScan: false, requirePasskey: false },
     1,
   );
   if (!parsed.meta) return { errors: parsed.errors };

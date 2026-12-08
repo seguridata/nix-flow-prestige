@@ -15,6 +15,6 @@ describe('UpdateTemplateDto con el ValidationPipe global', () => {
     const flow = { variables: [{ key: 'dato_1', label: 'N', type: 'text', required: true }], steps: [{ id: 'a', label: 'x', who: { type: 'initiator' }, role: 'FIRMANTE' }], order: 'SECUENCIAL', slaHours: 72 };
     const out = (await pipe.transform({ name: 'Solicitud', fields: [field], flow }, { type: 'body', metatype: UpdateTemplateDto })) as { fields: unknown[] };
     expect(Array.isArray(out.fields[0])).toBe(false);
-    expect(parseTemplateMeta({ ...out, methods: ['AUTOGRAFA'], kycPolicy: 'NONE', requirePasskey: false }, 1).errors).toEqual([]);
+    expect(parseTemplateMeta({ ...out, methods: ['AUTOGRAFA'], otpChannel: 'NONE', requireIdScan: false, requirePasskey: false }, 1).errors).toEqual([]);
   });
 });

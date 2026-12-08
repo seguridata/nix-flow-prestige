@@ -131,7 +131,10 @@ function makeService() {
   return { svc: new PasskeyCeremonyService(prisma, collab, config), audits, findManyArgs, credentials };
 }
 
-const RESPONSE = { id: Buffer.from('cred-1').toString('base64url') } as never;
+const RESPONSE = {
+  id: Buffer.from('cred-1').toString('base64url'),
+  response: { authenticatorData: 'YXV0aA', clientDataJSON: 'Y2Q', signature: 'c2ln' },
+} as never;
 
 describe('PasskeyCeremonyService', () => {
   it('no crea ni resuelve una ceremonia de otro tenant', async () => {

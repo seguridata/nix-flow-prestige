@@ -1,6 +1,7 @@
 import { ApiError, apiClient } from "./api-client";
 import type { AttachmentSpec } from "@/libs/attachments";
 import type { Flow, FlowStep, VarType } from "@/libs/flow";
+import type { OtpChannel, SignatureMethod } from "@/libs/types";
 
 export type { AttachmentSpec } from "@/libs/attachments";
 
@@ -33,7 +34,7 @@ export interface SignatureBox {
   h: number;
 }
 
-export type MethodName = "DIGITAL" | "AUTOGRAFA" | "BIOMETRICA" | "ACCEPT" | "PASSKEY" | "MULTILATERAL";
+export type MethodName = SignatureMethod;
 
 export interface FormatSummary {
   id: string;
@@ -66,7 +67,8 @@ export interface FormatDetail {
   flowKey: string | null;
   flowVersion: number | null;
   methods: MethodName[];
-  kycPolicy: "NONE" | "ONCE" | "EVERY_SIGN";
+  otpChannel: OtpChannel;
+  requireIdScan: boolean;
   requirePasskey: boolean;
 }
 
@@ -82,7 +84,8 @@ export interface FormatDraft {
   flowKey?: string;
   flowVersion?: number;
   methods: MethodName[];
-  kycPolicy: "NONE" | "ONCE" | "EVERY_SIGN";
+  otpChannel: OtpChannel;
+  requireIdScan: boolean;
   requirePasskey: boolean;
 }
 

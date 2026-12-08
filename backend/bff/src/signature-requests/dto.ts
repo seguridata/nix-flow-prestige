@@ -22,10 +22,12 @@ import { Transform, Type } from 'class-transformer';
 import { PageQueryDto } from '../common/pagination';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 
-const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY', 'MULTILATERAL'] as const;
+const METHODS = ['DIGITAL', 'AUTOGRAFA', 'BIOMETRICA', 'ACCEPT', 'PASSKEY', 'MULTILATERAL', 'SSH', 'CERTIFICADO_UNICO', 'VIDEOFIRMA'] as const;
 const ORDERS = ['SECUENCIAL', 'PARALELO'] as const;
 const ROLES = ['FIRMANTE', 'REVISOR'] as const;
-const KYC_POLICIES = ['NONE', 'ONCE', 'EVERY_SIGN'] as const;
+const OTP_CHANNELS = ['NONE', 'EMAIL', 'TOTP'] as const;
+/** Límite para firmar: hasta 365 días (la UI lo pide en horas o en días y lo manda en horas). */
+export const MAX_SLA_HOURS = 8760;
 
 /** Regla Y/O (ADR-009): 1-6 pasos, cada uno con 1-6 métodos conocidos. El resto lo valida el servicio. */
 const IsMethodRule = () =>
@@ -82,7 +84,7 @@ export class CreateSignatureRequestDto {
   @IsOptional() @IsIn(ORDERS)
   order?: (typeof ORDERS)[number];
 
-  @IsOptional() @IsInt() @Min(1) @Max(2160)
+  @IsOptional() @IsInt() @Min(1) @Max(MAX_SLA_HOURS)
   slaHours?: number;
 
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => SignerInputDto)
@@ -95,8 +97,13 @@ export class CreateSignatureRequestDto {
   @IsOptional() @Transform(toBool) @IsBoolean()
   requirePasskey?: boolean;
 
-  @IsOptional() @IsIn(KYC_POLICIES)
-  kycPolicy?: (typeof KYC_POLICIES)[number];
+  /** Candado de código antes de cada paso de firma: por correo o de app autenticadora (TOTP). */
+  @IsOptional() @IsIn(OTP_CHANNELS)
+  otpChannel?: (typeof OTP_CHANNELS)[number];
+
+  /** Exige escanear la INE (frente y reverso) antes de firmar; se guarda como evidencia sin validar. */
+  @IsOptional() @Transform(toBool) @IsBoolean()
+  requireIdScan?: boolean;
 }
 
 /** Cuerpo de `POST /signature-requests/:id/actions/sign` (multipart o JSON). El firmante sale del token. */
@@ -119,6 +126,37 @@ export class SignActionDto {
    */
   @IsOptional() @IsString() @MaxLength(22_000) @IsBase64()
   multilateralPkcs7?: string;
+
+  /** Candado OTP: verificación ya resuelta en `.../otp/verify`, pendiente de gastar. */
+  @IsOptional() @IsString() @MaxLength(200)
+  otpVerificationId?: string;
+
+  /** SSH: contenido completo del archivo `.sig` de `ssh-keygen -Y sign`. */
+  @IsOptional() @IsString() @MaxLength(20_000)
+  sshSignature?: string;
+
+  /** VIDEOFIRMA: reto de frase ya grabado y verificado. */
+  @IsOptional() @IsString() @MaxLength(200)
+  videoChallengeId?: string;
+
+  /** AUTÓGRAFA: trazo dinámico (`prestige-dynsig/v1`) en JSON, junto al PNG. */
+  @IsOptional() @IsString() @MaxLength(900_000)
+  dynamicSignature?: string;
+}
+
+/** Código OTP tecleado por el firmante. `challengeId` solo para el código por correo. */
+export class OtpVerifyDto {
+  @IsString() @Matches(/^\d{6}$/, { message: 'El código son 6 dígitos' })
+  code!: string;
+
+  @IsOptional() @IsString() @MaxLength(200)
+  challengeId?: string;
+}
+
+/** Video de la videofirma (multipart: campo `file`) y el reto de frase al que responde. */
+export class VideoUploadDto {
+  @IsString() @MinLength(1) @MaxLength(200)
+  challengeId!: string;
 }
 
 /** Cuerpo de `POST .../multilateral/begin`: solo el certificado PÚBLICO del firmante (PEM en base64). */
@@ -129,6 +167,10 @@ export class MultilateralBeginDto {
   /** Obligatorio si la solicitud exige passkey: se comprueba sin gastarla (se gasta al firmar). */
   @IsOptional() @IsString() @MaxLength(200)
   passkeyAssertionId?: string;
+
+  /** Obligatorio si la solicitud exige OTP: se comprueba sin gastarla (se gasta al firmar). */
+  @IsOptional() @IsString() @MaxLength(200)
+  otpVerificationId?: string;
 
   /** Acepta el consentimiento versionado; sin él debe existir una aceptación previa (no se pide el hash sin consentimiento). */
   @IsOptional() @Transform(toBool) @IsBoolean()
@@ -148,6 +190,10 @@ export function toSignPayload(body: SignActionDto) {
     passkeyAssertionId: body.passkeyAssertionId,
     consentAccepted: body.consentAccepted,
     multilateral: multilateralFrom(body),
+    otpVerificationId: body.otpVerificationId,
+    sshSignature: body.sshSignature,
+    videoChallengeId: body.videoChallengeId,
+    dynamicSignature: body.dynamicSignature,
   };
 }
 
@@ -202,7 +248,7 @@ export class ListSignatureRequestsQueryDto extends PageQueryDto {
   @IsOptional() @IsString() @MaxLength(200) requestedBy?: string;
 }
 
-/** Sprint 5 — plantilla de envelope: defaults reutilizables de order/kycPolicy/métodos. */
+/** Sprint 5 — plantilla de envelope: defaults reutilizables de orden, candados y métodos. */
 export class EnvelopeTemplateDto {
   @IsString() @MinLength(1) @MaxLength(160)
   name!: string;
@@ -210,8 +256,11 @@ export class EnvelopeTemplateDto {
   @IsOptional() @IsIn(ORDERS)
   order?: (typeof ORDERS)[number];
 
-  @IsOptional() @IsIn(KYC_POLICIES)
-  kycPolicy?: (typeof KYC_POLICIES)[number];
+  @IsOptional() @IsIn(OTP_CHANNELS)
+  otpChannel?: (typeof OTP_CHANNELS)[number];
+
+  @IsOptional() @Transform(toBool) @IsBoolean()
+  requireIdScan?: boolean;
 
   @IsArray() @ArrayMinSize(1) @IsIn(METHODS, { each: true })
   allowedMethods!: (typeof METHODS)[number][];
@@ -219,6 +268,6 @@ export class EnvelopeTemplateDto {
   @IsOptional() @Transform(toBool) @IsBoolean()
   requirePasskey?: boolean;
 
-  @IsOptional() @IsInt() @Min(1) @Max(2160)
+  @IsOptional() @IsInt() @Min(1) @Max(MAX_SLA_HOURS)
   slaHours?: number;
 }
