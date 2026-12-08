@@ -47,7 +47,7 @@ describe('Process configuration authorization and sender response over HTTP', ()
     app = await NestFactory.create(ProcessAuthorizationFixture, { logger: false });
     const reflector = new Reflector();
     app.useGlobalGuards(new JwtAuthGuard(reflector), new TenantContextGuard(reflector, {
-      tenantMembership: { findMany: async () => [{ tenant: { id: 'acme-uuid', slug: 'acme', active: true } }] },
+      tenantMembership: { findMany: async () => [{ roles: ['admin', 'sender', 'signer'], tenant: { id: 'acme-uuid', slug: 'acme', active: true } }] },
     } as never), new RolesGuard(reflector));
     await app.listen(0, '127.0.0.1'); base = await app.getUrl();
   });

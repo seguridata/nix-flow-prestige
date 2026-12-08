@@ -20,7 +20,12 @@ x-bff-env: &bff-env
   DATABASE_URL: ${DATABASE_URL:?}
   # RLS (ver backend/bff/prisma/rls/README.md): la app usa el rol restringido en DATABASE_URL; las migraciones, el rol dueño.
   MIGRATE_DATABASE_URL: ${MIGRATE_DATABASE_URL:-}
-  RLS_ENABLED: ${RLS_ENABLED:-false}
+  RLS_ENABLED: ${RLS_ENABLED:-true}
+  # Guarda ADR-004: `enforce` rechaza consultas sin tenant (es el valor por defecto del código; `log` solo para diagnóstico).
+  TENANT_GUARD: ${TENANT_GUARD:-enforce}
+  # AAD de tenant obligatorio en el cifrado de documentos. Antes de ponerlo en true, verificar que no quedan objetos sin
+  # AAD: `node dist/prisma/scripts/backfill-storage-aad.js` (ver su cabecera).
+  STORAGE_REQUIRE_TENANT_AAD: ${STORAGE_REQUIRE_TENANT_AAD:-false}
   KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:?}
   # Alta de usuarios desde onboarding (opcional: sin estas variables el alta solo reserva el usuario).
   # La cuenta de servicio se crea con provision-onboarding-admin.sh; la contraseña inicial es temporal.
