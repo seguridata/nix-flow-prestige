@@ -36,6 +36,7 @@ const SIGN_KEYS = [
   "consentAccepted",
   "multilateralPkcs7",
   "otpVerificationId",
+  "signingSessionId",
   "sshSignature",
   "videoChallengeId",
 ];
@@ -132,6 +133,9 @@ describe("contratos de payload hacia el BFF", () => {
   it("sign AUTOGRAFA multipart: PNG, trazo dinámico y verificación OTP", () => {
     const form = buildSignForm({ method: "AUTOGRAFA", consentAccepted: true, otpVerificationId: "o1" }, new Blob(["png"]), '{"format":"prestige-dynsig/v1"}');
     expect([...form.keys()].sort()).toEqual(["consentAccepted", "dynamicSignature", "file", "method", "otpVerificationId"]);
+    const withSession = buildSignForm({ method: "AUTOGRAFA", consentAccepted: true, signingSessionId: "ss-1" }, new Blob(["png"]));
+    expect(withSession.get("signingSessionId")).toBe("ss-1");
+    expect(onlyAllowed(buildSignPayload({ method: "ACCEPT", signingSessionId: "ss-1" }), SIGN_KEYS)).toEqual([]);
     expect(form.get("dynamicSignature")).toBe('{"format":"prestige-dynsig/v1"}');
   });
 

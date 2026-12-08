@@ -572,8 +572,11 @@ model PasskeyAssertion {
   expiresAt          DateTime
   verifiedAt         DateTime?
   consumedAt         DateTime?
+  /// Sesión de firma: la aserción cubre el lote (challenge del manifiesto), no un solo documento.
+  signingSessionId   String?
 
   @@index([signatureRequestId, signerId, consumedAt])
+  @@index([signingSessionId])
 }
 
 /// Sprint 3 — challenge efímero del registro de una passkey interna
@@ -939,8 +942,40 @@ model SignerOtpChallenge {
   verifiedAt         DateTime?
   consumedAt         DateTime?
   createdAt          DateTime   @default(now())
+  /// Sesión de firma: el código vale para todas las solicitudes del lote mientras la sesión esté vigente.
+  signingSessionId   String?
 
   @@index([tenantId, signatureRequestId, signerId])
+  @@index([tenantId, signerId, createdAt])
+  @@index([signingSessionId])
+}
+
+/// Sesión de firma: el firmante verifica passkey y código UNA vez para un lote fijo de solicitudes (1..N) y firma
+/// cada documento (y cada paso de su regla) sin repetir la autenticación mientras la sesión esté vigente.
+/// El lote es inmutable: `items` guarda solicitud + hash del PDF congelado de cada documento y `manifestHash` los amarra.
+model SigningSession {
+  id                 String       @id @default(uuid())
+  tenantId           String
+  /// Firmante ACTUANTE (actorId del usuario interno o signerId del enlace).
+  signerId           String
+  /// [{ signatureRequestId, documentId, documentHash, filename }] en orden canónico (por signatureRequestId).
+  items              Json
+  /// sha256 hex de las líneas `signatureRequestId:documentHash` del lote, unidas con \n.
+  manifestHash       String
+  /// Candados que exige alguna solicitud del lote (se calculan al crear la sesión).
+  requirePasskey     Boolean      @default(false)
+  otpChannels        OtpChannel[] @default([])
+  requireIdScan      Boolean      @default(false)
+  /// Aserción de passkey del lote (PasskeyAssertion.signingSessionId) ya verificada.
+  passkeyAssertionId String?
+  passkeyVerifiedAt  DateTime?
+  /// Hasta cuándo sirve la sesión para firmar. Las verificaciones no la extienden.
+  expiresAt          DateTime
+  /// Cerrada por el firmante o al quedar firmado todo el lote.
+  closedAt           DateTime?
+  createdAt          DateTime     @default(now())
+
+  @@index([tenantId, signerId, createdAt])
 }
 
 /// TOTP (RFC 6238) de un usuario interno. El secreto va cifrado con la llave maestra y el tenant como AAD.

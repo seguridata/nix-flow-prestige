@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 
 export type CeremonyProofKind =
   | 'PASSKEY_DOCUMENT_BOUND'
+  | 'PASSKEY_SESSION_BOUND'
   | 'OTP'
   | 'SSH_SIGNATURE'
   | 'DYNAMIC_SIGNATURE'

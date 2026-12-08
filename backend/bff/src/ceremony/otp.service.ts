@@ -24,12 +24,20 @@ export const OTP_MAX_ATTEMPTS = 5;
 export const OTP_RESEND_GAP_MS = 60_000;
 /** Envíos por firmante y solicitud en una hora. */
 export const OTP_MAX_SENDS_PER_HOUR = 5;
+/** Tope global por firmante y hora (todas sus solicitudes y sesiones): frena abrir sesiones solo para mandar correos. */
+export const OTP_MAX_SENDS_PER_SIGNER_HOUR = 15;
 
 export interface OtpScope {
   tenantId: string;
   signatureRequestId: string;
   /** Firmante ACTUANTE (usuario de la sesión o firmante del enlace). */
   signerId: string;
+  /**
+   * Sesión de firma: el código se emite para el lote y vale hasta que la sesión venza (`verifiedUntil`). Sin sesión,
+   * el reto es de una sola solicitud y se gasta al firmar. Un reto de sesión nunca sirve fuera de ella, ni al revés.
+   */
+  signingSessionId?: string;
+  verifiedUntil?: Date;
 }
 
 function codeHash(challengeId: string, code: string): string {
@@ -83,7 +91,9 @@ export class OtpService {
     }
     const hourAgo = new Date(Date.now() - 3600_000);
     const recent = await this.prisma.signerOtpChallenge.findMany({
-      where: { tenantId: scope.tenantId, signatureRequestId: scope.signatureRequestId, signerId: scope.signerId, channel: 'EMAIL', createdAt: { gte: hourAgo } },
+      where: scope.signingSessionId
+        ? { tenantId: scope.tenantId, signerId: scope.signerId, channel: 'EMAIL', signingSessionId: scope.signingSessionId, createdAt: { gte: hourAgo } }
+        : { tenantId: scope.tenantId, signatureRequestId: scope.signatureRequestId, signerId: scope.signerId, channel: 'EMAIL', createdAt: { gte: hourAgo } },
       orderBy: { createdAt: 'desc' },
       select: { createdAt: true },
     });
@@ -92,6 +102,12 @@ export class OtpService {
       throw new HttpException({ error: 'OTP_RESEND_TOO_SOON', message: `Espera ${wait} s para pedir otro código`, retryAfterSeconds: wait }, HttpStatus.TOO_MANY_REQUESTS);
     }
     if (recent.length >= OTP_MAX_SENDS_PER_HOUR) {
+      throw new HttpException({ error: 'OTP_SEND_LIMIT', message: 'Pediste demasiados códigos; intenta en una hora' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const allRecent = await this.prisma.signerOtpChallenge.count({
+      where: { tenantId: scope.tenantId, signerId: scope.signerId, channel: 'EMAIL', createdAt: { gte: hourAgo } },
+    });
+    if (allRecent >= OTP_MAX_SENDS_PER_SIGNER_HOUR) {
       throw new HttpException({ error: 'OTP_SEND_LIMIT', message: 'Pediste demasiados códigos; intenta en una hora' }, HttpStatus.TOO_MANY_REQUESTS);
     }
 
@@ -105,6 +121,7 @@ export class OtpService {
         channel: 'EMAIL',
         sentTo: email.toLowerCase(),
         expiresAt,
+        signingSessionId: scope.signingSessionId ?? null,
       },
     });
     await this.prisma.signerOtpChallenge.updateMany({
@@ -128,7 +145,7 @@ export class OtpService {
       signatureRequestId: scope.signatureRequestId,
       actorId: scope.signerId,
       action: 'OTP_SENT',
-      payload: { channel: 'EMAIL', sentTo: maskEmail(email) },
+      payload: { channel: 'EMAIL', sentTo: maskEmail(email), ...(scope.signingSessionId ? { signingSessionId: scope.signingSessionId } : {}) },
       tenantId: scope.tenantId,
     });
     return { challengeId: row.id, sentTo: maskEmail(email), expiresAt };
@@ -136,7 +153,13 @@ export class OtpService {
 
   async verifyEmailCode(scope: OtpScope & { challengeId: string; code: string }) {
     const row = await this.prisma.signerOtpChallenge.findFirst({
-      where: { id: scope.challengeId, tenantId: scope.tenantId, signatureRequestId: scope.signatureRequestId, signerId: scope.signerId, channel: 'EMAIL' },
+      where: {
+        id: scope.challengeId,
+        tenantId: scope.tenantId,
+        signerId: scope.signerId,
+        channel: 'EMAIL',
+        ...(scope.signingSessionId ? { signingSessionId: scope.signingSessionId } : { signatureRequestId: scope.signatureRequestId, signingSessionId: null }),
+      },
     });
     if (!row || !row.codeHash) throw new NotFoundException('Código no encontrado; pide uno nuevo');
     if (row.verifiedAt || row.consumedAt) throw new ConflictException('Este código ya se usó');
@@ -157,10 +180,16 @@ export class OtpService {
     }
     const claimed = await this.prisma.signerOtpChallenge.updateMany({
       where: { id: row.id, tenantId: scope.tenantId, verifiedAt: null, consumedAt: null },
-      data: { verifiedAt: new Date(), expiresAt: new Date(Date.now() + OTP_VERIFIED_TTL_MS) },
+      data: { verifiedAt: new Date(), expiresAt: this.verifiedExpiry(scope) },
     });
     if (claimed.count !== 1) throw new ConflictException('Este código ya se usó');
-    await this.collab.audit({ signatureRequestId: scope.signatureRequestId, actorId: scope.signerId, action: 'OTP_VERIFIED', payload: { channel: 'EMAIL' }, tenantId: scope.tenantId });
+    await this.collab.audit({
+      signatureRequestId: scope.signatureRequestId,
+      actorId: scope.signerId,
+      action: 'OTP_VERIFIED',
+      payload: { channel: 'EMAIL', ...(scope.signingSessionId ? { signingSessionId: scope.signingSessionId } : {}) },
+      tenantId: scope.tenantId,
+    });
     return { otpVerificationId: row.id };
   }
 
@@ -174,11 +203,24 @@ export class OtpService {
         signerId: scope.signerId,
         channel: 'TOTP',
         verifiedAt: new Date(),
-        expiresAt: new Date(Date.now() + OTP_VERIFIED_TTL_MS),
+        expiresAt: this.verifiedExpiry(scope),
+        signingSessionId: scope.signingSessionId ?? null,
       },
     });
-    await this.collab.audit({ signatureRequestId: scope.signatureRequestId, actorId: scope.signerId, action: 'OTP_VERIFIED', payload: { channel: 'TOTP' }, tenantId: scope.tenantId });
+    await this.collab.audit({
+      signatureRequestId: scope.signatureRequestId,
+      actorId: scope.signerId,
+      action: 'OTP_VERIFIED',
+      payload: { channel: 'TOTP', ...(scope.signingSessionId ? { signingSessionId: scope.signingSessionId } : {}) },
+      tenantId: scope.tenantId,
+    });
     return { otpVerificationId: row.id };
+  }
+
+  /** Sin sesión: 10 min. Con sesión: lo que dure la sesión. */
+  private verifiedExpiry(scope: Pick<OtpScope, 'signingSessionId' | 'verifiedUntil'>): Date {
+    if (scope.signingSessionId && scope.verifiedUntil) return scope.verifiedUntil;
+    return new Date(Date.now() + OTP_VERIFIED_TTL_MS);
   }
 
   private usableWhere(scope: OtpScope & { otpVerificationId: string; channel: OtpChannel }) {
@@ -191,7 +233,38 @@ export class OtpService {
       verifiedAt: { not: null },
       consumedAt: null,
       expiresAt: { gt: new Date() },
+      // Un código de sesión de firma solo se usa a través de la sesión.
+      signingSessionId: null,
     };
+  }
+
+  /**
+   * Sesión de firma: ¿hay un código verificado y vigente de este canal para la sesión? No lo gasta: vale para todas
+   * las solicitudes del lote hasta que la sesión venza o se cierre. Devuelve cuándo se verificó (para la evidencia).
+   */
+  async sessionVerification(p: { tenantId: string; signerId: string; signingSessionId: string; channel: OtpChannel }): Promise<{ id: string; verifiedAt: Date } | null> {
+    const row = await this.prisma.signerOtpChallenge.findFirst({
+      where: {
+        tenantId: p.tenantId,
+        signerId: p.signerId,
+        signingSessionId: p.signingSessionId,
+        channel: p.channel,
+        verifiedAt: { not: null },
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { verifiedAt: 'desc' },
+      select: { id: true, verifiedAt: true },
+    });
+    return row?.verifiedAt ? { id: row.id, verifiedAt: row.verifiedAt } : null;
+  }
+
+  /** Cierra los códigos de una sesión (al cerrarla): ya no sirven para firmar. */
+  async closeSession(p: { tenantId: string; signingSessionId: string }): Promise<void> {
+    await this.prisma.signerOtpChallenge.updateMany({
+      where: { tenantId: p.tenantId, signingSessionId: p.signingSessionId, consumedAt: null },
+      data: { consumedAt: new Date() },
+    });
   }
 
   /** Comprueba sin gastar (lo usa el `begin` de MULTILATERAL para no tocar el servicio remoto sin el candado). */
