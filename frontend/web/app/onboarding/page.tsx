@@ -5,12 +5,14 @@ import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, CircleCheck, CircleX, UserPlus, UserRoundCheck } from "lucide-react";
+import { ChevronRight, CircleCheck, CircleX, MoreHorizontal, Pencil, Search, Trash2, UserPlus, UserRoundCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatusBadge } from "@/components/documents/status-badge";
+import { DeleteOnboardingDialog, EditOnboardingDialog, canDeleteOnboarding } from "@/components/onboarding/edit-onboarding-dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -27,12 +29,17 @@ const KIND_TEXT: Record<string, string> = { EMPLEADO: "Empleado", PROVEEDOR: "Pr
 
 export default function OnboardingListPage() {
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<OnboardingCaseView | null>(null);
+  const [deleting, setDeleting] = useState<OnboardingCaseView | null>(null);
   const list = useQuery({
     queryKey: ["onboarding"],
     queryFn: () => apiClient.get<OnboardingCaseView[]>("/onboarding"),
   });
-  const groups = groupOnboarding(list.data);
+  const visible = filterOnboarding(list.data ?? [], search);
+  const groups = groupOnboarding(visible);
   const empty = list.isSuccess && (list.data?.length ?? 0) === 0;
+  const rowActions: RowActions = { onEdit: setEditing, onDelete: setDeleting };
 
   return (
     <AppShell title="Altas de identidad">
@@ -90,20 +97,65 @@ export default function OnboardingListPage() {
             }
           />
         ) : (
-          <div className="space-y-9">
-            <Group title="Requieren tu decisión" rows={groups.action} emphasis />
-            <Group title="En captura" rows={groups.capture} />
-            <Group title="Cerradas" rows={groups.closed} />
-          </div>
+          <>
+            {(list.data?.length ?? 0) > 5 ? (
+              <div className="relative mb-6 max-w-sm">
+                <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  type="search"
+                  aria-label="Buscar altas"
+                  className="pl-9"
+                  placeholder="Nombre, correo, usuario, CURP o RFC"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+            ) : null}
+            {visible.length === 0 ? (
+              <EmptyState icon={<Search />} title="Ninguna alta coincide" description="Prueba con otra parte del nombre, el correo o el usuario." />
+            ) : (
+              <div className="space-y-9">
+                <Group title="Requieren tu decisión" rows={groups.action} actions={rowActions} emphasis />
+                <Group title="En captura" rows={groups.capture} actions={rowActions} />
+                <Group title="Cerradas" rows={groups.closed} actions={rowActions} />
+              </div>
+            )}
+          </>
         )}
       </div>
 
       <NewCaseDialog open={open} onOpenChange={setOpen} />
+      {editing ? <EditOnboardingDialog key={editing.id} row={editing} open onOpenChange={(o) => !o && setEditing(null)} /> : null}
+      {deleting ? <DeleteOnboardingDialog key={deleting.id} row={deleting} open onOpenChange={(o) => !o && setDeleting(null)} /> : null}
     </AppShell>
   );
 }
 
-function Group({ title, rows, emphasis = false }: { title: string; rows: OnboardingCaseView[]; emphasis?: boolean }) {
+interface RowActions {
+  onEdit: (row: OnboardingCaseView) => void;
+  onDelete: (row: OnboardingCaseView) => void;
+}
+
+const fold = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Búsqueda local por nombre, correo, usuario, CURP o RFC, sin distinguir mayúsculas ni acentos. */
+function filterOnboarding(rows: OnboardingCaseView[], q: string): OnboardingCaseView[] {
+  const needle = fold(q.trim());
+  if (!needle) return rows;
+  return rows.filter((r) => [r.fullName, r.email, r.username, r.curp, r.rfc].some((v) => v && fold(v).includes(needle)));
+}
+
+function Group({
+  title,
+  rows,
+  actions,
+  emphasis = false,
+}: {
+  title: string;
+  rows: OnboardingCaseView[];
+  actions: RowActions;
+  emphasis?: boolean;
+}) {
   if (rows.length === 0) return null;
   return (
     <section aria-label={title}>
@@ -113,7 +165,7 @@ function Group({ title, rows, emphasis = false }: { title: string; rows: Onboard
       </h2>
       <ul className={emphasis ? "space-y-3" : "divide-y divide-border overflow-hidden rounded-lg border border-border bg-background"}>
         {rows.map((row) => (
-          <CaseRow key={row.id} row={row} emphasis={emphasis} />
+          <CaseRow key={row.id} row={row} emphasis={emphasis} actions={actions} />
         ))}
       </ul>
     </section>
@@ -127,18 +179,24 @@ function rowCta(row: OnboardingCaseView): string {
   return hasConsent(row) ? "Continuar captura" : "Registrar consentimiento";
 }
 
-function CaseRow({ row, emphasis }: { row: OnboardingCaseView; emphasis: boolean }) {
+function CaseRow({ row, emphasis, actions }: { row: OnboardingCaseView; emphasis: boolean; actions: RowActions }) {
   const steps = onboardingSteps(row);
   const done = steps.filter((s) => s.state === "done").length;
   const next = nextAction(row);
   const closed = isClosed(row);
+  const deletable = canDeleteOnboarding(row);
   return (
-    <li>
+    <li
+      className={cn(
+        "flex items-stretch bg-background",
+        emphasis && "overflow-hidden rounded-lg border-2 border-foreground shadow-subtle",
+      )}
+    >
       <Link
         href={`/onboarding/${row.id}` as Route}
         className={cn(
-          "group flex flex-col gap-3 bg-background outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-4",
-          emphasis ? "rounded-lg border-2 border-foreground p-4 shadow-subtle sm:p-5" : "min-h-16 px-4 py-3.5 focus-visible:ring-inset",
+          "group flex min-w-0 flex-1 flex-col gap-3 outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-4",
+          emphasis ? "p-4 sm:p-5" : "min-h-16 px-4 py-3.5",
         )}
       >
         <div className="min-w-0 flex-1">
@@ -178,6 +236,30 @@ function CaseRow({ row, emphasis }: { row: OnboardingCaseView; emphasis: boolean
           <ChevronRight />
         </span>
       </Link>
+      {!closed || deletable ? (
+        <div className="flex items-center pr-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label={`Más acciones del alta de ${row.fullName}`}
+              className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted"
+            >
+              <MoreHorizontal className="size-4" aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {!closed ? (
+                <DropdownMenuItem className="min-h-11" onSelect={() => actions.onEdit(row)}>
+                  <Pencil /> Editar datos
+                </DropdownMenuItem>
+              ) : null}
+              {deletable ? (
+                <DropdownMenuItem destructive className="min-h-11" onSelect={() => actions.onDelete(row)}>
+                  <Trash2 /> Eliminar alta
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      ) : null}
     </li>
   );
 }

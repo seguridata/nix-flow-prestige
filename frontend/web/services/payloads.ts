@@ -49,6 +49,26 @@ export function buildOnboardingCreatePayload(form: {
   return out;
 }
 
+type OnboardingEditable = { kind: string; fullName: string; email: string; curp?: string | null; rfc?: string | null };
+
+/**
+ * DTO: backend/bff/src/onboarding/dto.ts (UpdateOnboardingDto). Solo viaja lo que cambió respecto a `before`;
+ * CURP o RFC vacíos viajan como "" para borrarlos.
+ */
+export function buildOnboardingUpdatePayload(before: OnboardingEditable, form: OnboardingEditable) {
+  const out: { kind?: "EMPLEADO" | "PROVEEDOR" | "CLIENTE"; fullName?: string; email?: string; curp?: string; rfc?: string } = {};
+  const fullName = form.fullName.trim().replace(/\s+/g, " ");
+  const email = form.email.trim().toLowerCase();
+  const curp = (form.curp ?? "").trim().toUpperCase();
+  const rfc = (form.rfc ?? "").trim().toUpperCase();
+  if (form.kind !== before.kind) out.kind = form.kind as "EMPLEADO" | "PROVEEDOR" | "CLIENTE";
+  if (fullName !== before.fullName) out.fullName = fullName;
+  if (email !== before.email.toLowerCase()) out.email = email;
+  if (curp !== (before.curp ?? "")) out.curp = curp;
+  if (rfc !== (before.rfc ?? "")) out.rfc = rfc;
+  return out;
+}
+
 /** DTO: backend/bff/src/onboarding/dto.ts (OnboardingActionDto: notes, approve). */
 export function buildOnboardingActionPayload(opts: { notes?: string; approve?: boolean } = {}) {
   return {
