@@ -50,7 +50,7 @@ export class McpAuthGuard implements CanActivate {
     }));
     const membership = memberships.find(m => m.tenant.active && (m.tenant.slug === requested || m.tenant.id === requested));
     if (!membership || !membership.roles.some(r => identity.roles.includes(r) && ['admin', 'sender', 'signer', 'platform_admin'].includes(r))) throw new ForbiddenException('Sin membresía activa en ese tenant');
-    req.user = { sub: payload.sub!, actorId: identity.actorId, tenantId: membership.tenant.slug, roles: membership.roles.filter(r => identity.roles.includes(r)), raw: payload } satisfies AuthenticatedUser;
+    req.user = { sub: payload.sub!, actorId: identity.actorId, tenantId: membership.tenant.slug, tenantUuid: membership.tenant.id, roles: membership.roles.filter(r => identity.roles.includes(r)), raw: payload } satisfies AuthenticatedUser;
     res.removeHeader('WWW-Authenticate');
     return true;
   }

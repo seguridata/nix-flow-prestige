@@ -15,6 +15,7 @@ import type { Server, Socket } from 'socket.io';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { assertAudience } from '../auth/jwt-auth.guard';
+import { resolveTenantMembership } from '../auth/tenant-membership';
 
 const corsOrigins = (process.env.CORS_ORIGINS ?? 'http://localhost:3001')
   .split(',')
@@ -251,10 +252,20 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
       const { payload } = await jwtVerify(token, jwks, { issuer });
       assertAudience(payload as { aud?: string | string[]; azp?: string });
       // Sin claim `tenant` no hay aislamiento posible: se rechaza (sin default).
-      const tenantId = typeof payload.tenant === 'string' ? payload.tenant.trim() : '';
-      if (!tenantId) throw new Error('token sin claim tenant');
+      const claim = typeof payload.tenant === 'string' ? payload.tenant.trim() : '';
+      if (!claim) throw new Error('token sin claim tenant');
+      const actorId = (payload.preferred_username as string) ?? payload.sub ?? '';
+      // Igual que en HTTP (`TenantContextGuard`): el claim o el tenant pedido en el handshake solo valen con una
+      // membresía activa en un tenant activo. Sin esto, un usuario dado de baja seguía recibiendo eventos en vivo.
+      const asked = typeof client.handshake.auth?.tenantId === 'string' ? client.handshake.auth.tenantId.trim() : '';
+      const requested = asked || claim;
+      const resolved = await resolveTenantMembership(this.prisma as never, [actorId, payload.sub ?? ''], requested, []);
+      let tenantId: string;
+      if (resolved) tenantId = resolved.slug;
+      else if (resolved === null && process.env.ALLOW_UNMAPPED_TENANT === 'true' && process.env.NODE_ENV !== 'production' && requested === claim) tenantId = claim;
+      else throw new Error('sin membresía activa en ese tenant');
       this.socketUsers.set(client.id, {
-        actorId: (payload.preferred_username as string) ?? payload.sub ?? '',
+        actorId,
         name: payload.name as string | undefined,
         tenantId,
       });

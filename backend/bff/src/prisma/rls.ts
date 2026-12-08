@@ -26,6 +26,8 @@ interface Scope {
 }
 interface Ctx {
   tenant?: string;
+  /** UUID del tenant de la petición (lo guardan `TenantMembership` y `Policy`); solo si la entrada lo conoce. */
+  tenantUuid?: string;
   scope?: Scope;
 }
 
@@ -37,13 +39,19 @@ const log = new Logger('Rls');
 export const rlsEnabled = (): boolean => process.env.RLS_ENABLED === 'true';
 
 /** Corre `fn` con el tenant de la petición (lo usan los puntos de entrada que ya saben quién es el tenant). */
-export function runWithTenant<T>(tenant: string, fn: () => Promise<T>): Promise<T> {
-  return store.run({ ...store.getStore(), tenant }, async () => await fn());
+export function runWithTenant<T>(tenant: string, fn: () => Promise<T>, tenantUuid?: string): Promise<T> {
+  return store.run(ctxFor(tenant, tenantUuid), async () => await fn());
+}
+
+/** Contexto nuevo para un tenant: el UUID previo solo se conserva si sigue siendo el mismo tenant. */
+function ctxFor(tenant: string, tenantUuid?: string): Ctx {
+  const prev = store.getStore();
+  return { ...prev, tenant, tenantUuid: tenantUuid ?? (prev?.tenant === tenant ? prev.tenantUuid : undefined) };
 }
 
 /** Fija el tenant para el resto de la petición actual (guarda de autenticación). */
-export function enterTenant(tenant: string): void {
-  store.enterWith({ ...store.getStore(), tenant });
+export function enterTenant(tenant: string, tenantUuid?: string): void {
+  store.enterWith(ctxFor(tenant, tenantUuid));
 }
 
 export const currentTenant = (): string | undefined => store.getStore()?.tenant;
@@ -112,13 +120,17 @@ const UUID_TENANT_MODELS: ReadonlySet<string> = new Set(['TenantMembership', 'Po
 
 const BYPASS = 'bypass';
 /** Lo que se fija: `bypass` dentro de `runAsSystem`; si no, el tenant (o nada: falla cerrado). */
-function desired(argsTenant: string | undefined, model?: string): string | undefined {
+export function desired(argsTenant: string | undefined, model?: string): string | undefined {
   if (inSystemContext()) return BYPASS;
-  const request = store.getStore()?.tenant;
+  const ctx = store.getStore();
+  const request = ctx?.tenant;
   // La petición ya sabe su tenant (el de la sesión): una consulta que pida otro es un intento de cruzar tenants, aunque
-  // el código la haya armado bien. TenantMembership y Policy guardan el UUID del tenant, no el slug: se exceptúan.
-  if (request && argsTenant && argsTenant !== request && !(model && UUID_TENANT_MODELS.has(model))) {
-    throw new Error('RLS: la consulta pide un tenant distinto al de la petición');
+  // el código la haya armado bien. TenantMembership y Policy guardan el UUID del tenant, no el slug: ahí se compara con
+  // el UUID de la petición cuando la entrada lo conoce (las rutas autenticadas siempre).
+  if (request && argsTenant) {
+    const uuidModel = model !== undefined && UUID_TENANT_MODELS.has(model);
+    const expected = uuidModel ? ctx?.tenantUuid : request;
+    if (expected && argsTenant !== expected) throw new Error('RLS: la consulta pide un tenant distinto al de la petición');
   }
   return argsTenant ?? request;
 }
@@ -238,6 +250,6 @@ export async function assertRlsEffective(client: Pick<PrismaClient, '$queryRaw'>
 }
 
 /** Igual que `runWithTenant` pero síncrona: para envolver la suscripción de un observable (interceptores). */
-export function withTenant<T>(tenant: string, fn: () => T): T {
-  return store.run({ ...store.getStore(), tenant }, fn);
+export function withTenant<T>(tenant: string, fn: () => T, tenantUuid?: string): T {
+  return store.run(ctxFor(tenant, tenantUuid), fn);
 }

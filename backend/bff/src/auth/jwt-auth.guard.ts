@@ -22,6 +22,8 @@ export interface AuthenticatedUser {
   /** Identidad de negocio: hoy = preferred_username (los usuarios del realm son maria/carlos/roberto). */
   actorId: string;
   tenantId: string;
+  /** UUID del `Tenant` elegido (lo fija `TenantContextGuard`); `TenantMembership` y `Policy` lo guardan en `tenantId`. */
+  tenantUuid?: string;
   roles: string[];
   /** `auth_time` del token (epoch s): cuándo se autenticó el usuario. Para `A-11` step-up. */
   authTime?: number;

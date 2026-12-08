@@ -12,6 +12,9 @@ data:
   S3_BUCKET: prestige-docs
   KEYCLOAK_ISSUER: https://auth.example.com/realms/prestige
   DEFAULT_TENANT_SLUG: ""          # vacío: no se crea ningún tenant por defecto en producción
+  RLS_ENABLED: "true"              # DATABASE_URL con el rol restringido prestige_app (ver backend/bff/prisma/rls/README.md)
+  TENANT_GUARD: enforce
+  STORAGE_REQUIRE_TENANT_AAD: "true"   # tras verificar con backfill-storage-aad que no quedan objetos sin AAD
   AI_RPM_PER_TENANT: "10"
   AI_MONTHLY_PER_TENANT: "300"
   TEMPORAL_MAX_CONCURRENT_ACTIVITIES: "20"

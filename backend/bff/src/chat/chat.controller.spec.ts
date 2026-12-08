@@ -29,7 +29,7 @@ describe('ChatController HTTP, DTOs and guards', () => {
     app = await NestFactory.create(HttpTestModule, { logger: false });
     const reflector = new Reflector();
     app.useGlobalGuards(new JwtAuthGuard(reflector), new TenantContextGuard(reflector, {
-      tenantMembership: { findMany: async () => [{ tenantId: 'tenant-uuid', tenant: { id: 'tenant-uuid', slug: 'acme', active: true } }] },
+      tenantMembership: { findMany: async () => [{ tenantId: 'tenant-uuid', roles: ['admin', 'sender', 'signer'], tenant: { id: 'tenant-uuid', slug: 'acme', active: true } }] },
     } as never), new RolesGuard(reflector));
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } }));
     await app.listen(0, '127.0.0.1');
