@@ -18,12 +18,17 @@ describe("toggleMethod", () => {
     expect(toggleMethod(current, "MULTILATERAL", false)).toEqual({ methods: current, needsConfirmation: true });
   });
 
-  it("MULTILATERAL confirmada deja solo MULTILATERAL", () => {
-    expect(toggleMethod(["DIGITAL", "ACCEPT"], "MULTILATERAL", true)).toEqual({ methods: ["MULTILATERAL"], needsConfirmation: false });
+  it("MULTILATERAL confirmada se suma a los métodos compatibles y quita los PAdES", () => {
+    expect(toggleMethod(["DIGITAL", "ACCEPT"], "MULTILATERAL", true)).toEqual({ methods: ["ACCEPT", "MULTILATERAL"], needsConfirmation: false });
+    expect(toggleMethod(["AUTOGRAFA", "CERTIFICADO_UNICO", "PASSKEY"], "MULTILATERAL", true)).toEqual({
+      methods: ["AUTOGRAFA", "PASSKEY", "MULTILATERAL"],
+      needsConfirmation: false,
+    });
   });
 
-  it("elegir otro método estando MULTILATERAL la quita y deja solo el nuevo", () => {
-    expect(toggleMethod(["MULTILATERAL"], "ACCEPT", false)).toEqual({ methods: ["ACCEPT"], needsConfirmation: false });
+  it("con MULTILATERAL elegida, un método compatible se suma y uno PAdES la reemplaza", () => {
+    expect(toggleMethod(["MULTILATERAL"], "ACCEPT", false)).toEqual({ methods: ["MULTILATERAL", "ACCEPT"], needsConfirmation: false });
+    expect(toggleMethod(["MULTILATERAL", "ACCEPT"], "DIGITAL", false)).toEqual({ methods: ["ACCEPT", "DIGITAL"], needsConfirmation: false });
   });
 
   it("deseleccionar MULTILATERAL no pide confirmación", () => {
@@ -47,6 +52,7 @@ describe("toggleMethod", () => {
   it("el aviso explica la implicación", () => {
     expect(MULTILATERAL_WARNING.title).toMatch(/firma avanzada/i);
     expect(MULTILATERAL_WARNING.body).toMatch(/certificado propio/i);
-    expect(MULTILATERAL_WARNING.body).toMatch(/otros métodos/i);
+    expect(MULTILATERAL_WARNING.body).toMatch(/firma digital/i);
+    expect(MULTILATERAL_WARNING.body).toMatch(/autógrafas deben estamparse antes/i);
   });
 });

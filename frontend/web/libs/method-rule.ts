@@ -1,4 +1,8 @@
+import { MULTILATERAL_INCOMPATIBLE } from "@/libs/multilateral-methods";
 import type { SignatureMethod } from "@/libs/types";
+
+/** Métodos tras los cuales ya no se puede estampar una autógrafa (el BFF aplica lo mismo). */
+const LOCKS_PDF: readonly SignatureMethod[] = [...MULTILATERAL_INCOMPATIBLE, "MULTILATERAL"];
 
 /**
  * Regla Y/O de un firmante (ADR-009): pasos que debe cumplir TODOS; en cada paso basta uno de sus métodos.
@@ -38,25 +42,30 @@ export function cleanRule(rule: MethodRule | null | undefined, authorized: reado
 }
 
 /**
- * Error de una regla antes de mandarla (el BFF valida lo mismo). Fase 1: la firma avanzada (MULTILATERAL) va sola; un método no se
- * repite entre pasos; la biometría no va en reglas de varios pasos.
+ * Error de una regla antes de mandarla (el BFF valida lo mismo): un método no se repite entre pasos; la firma
+ * avanzada (MULTILATERAL) no va con métodos PAdES; la biometría no va en reglas de varios pasos.
  */
 export function ruleProblem(rule: MethodRule | null): string | null {
   if (!rule) return null;
   const all = rule.flat();
   if (new Set(all).size !== all.length) return "Un método no puede estar en dos pasos.";
-  if (all.includes("MULTILATERAL") && all.length > 1) return "La firma avanzada no se combina con otros métodos.";
+  if (all.includes("MULTILATERAL") && all.some((m) => MULTILATERAL_INCOMPATIBLE.includes(m))) {
+    return "La firma avanzada no se combina con la firma digital ni con el certificado de un solo uso.";
+  }
   if (rule.length > 1 && all.includes("BIOMETRICA")) return "La biométrica no puede ser parte de una regla de varios pasos.";
   return null;
 }
 
-/** En orden secuencial: ¿alguien debe firmar con autógrafa después de alguien que debe firmar digital? */
+/**
+ * En orden secuencial: ¿alguien debe firmar con autógrafa después de alguien que debe firmar digital o con firma
+ * avanzada? (tras ellas ya no se puede estampar)
+ */
 export function sequentialConflict(rules: (MethodRule | null)[]): number | null {
-  let digitalBefore = false;
+  let lockedBefore = false;
   for (const [index, rule] of rules.entries()) {
     if (!rule) continue;
-    if (digitalBefore && rule.some((step) => step.every((m) => m === "AUTOGRAFA"))) return index;
-    if (rule.some((step) => step.length === 1 && step[0] === "DIGITAL")) digitalBefore = true;
+    if (lockedBefore && rule.some((step) => step.every((m) => m === "AUTOGRAFA"))) return index;
+    if (rule.some((step) => step.length > 0 && step.every((m) => LOCKS_PDF.includes(m)))) lockedBefore = true;
   }
   return null;
 }

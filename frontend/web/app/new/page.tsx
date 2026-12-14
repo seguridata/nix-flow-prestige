@@ -107,7 +107,7 @@ function NewSignatureRequest() {
     form.setValue(`signers.${index}.email`, c.email ?? "", { shouldValidate: true, shouldDirty: true });
   };
 
-  // MULTILATERAL es todo o nada: al elegirla se avisa y, si se acepta, queda sola.
+  // MULTILATERAL se elige con aviso y quita los métodos PAdES (no se combinan con ella).
   const { toggle: toggleMethod, warning: multilateralWarning } = useMethodToggle(methods, setMethods);
 
   // Desde Plantillas, «Usar» llega con ?plantilla=<id>: se aplica una sola vez cuando carga la lista.

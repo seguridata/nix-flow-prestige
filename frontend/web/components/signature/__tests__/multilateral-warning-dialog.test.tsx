@@ -50,18 +50,18 @@ describe("useMethodToggle + MultilateralWarningDialog", () => {
     expect(methods()).toBe("DIGITAL,ACCEPT");
   });
 
-  it("aceptar deja solo Multilateral", async () => {
+  it("aceptar suma firma avanzada a los métodos compatibles y quita la digital", async () => {
     render(<Harness initial={["DIGITAL", "ACCEPT"]} />);
     fireEvent.click(screen.getByRole("button", { name: "Firma avanzada" }));
     fireEvent.click(screen.getByRole("button", { name: "Sí, usar firma avanzada" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(methods()).toBe("MULTILATERAL");
+    expect(methods()).toBe("ACCEPT,MULTILATERAL");
   });
 
-  it("estando Multilateral, elegir otro método la reemplaza sin avisar", () => {
+  it("estando firma avanzada, un método compatible se suma sin avisar", () => {
     render(<Harness initial={["MULTILATERAL"]} />);
     fireEvent.click(screen.getByRole("button", { name: "Acepto" }));
-    expect(methods()).toBe("ACCEPT");
+    expect(methods()).toBe("MULTILATERAL,ACCEPT");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
