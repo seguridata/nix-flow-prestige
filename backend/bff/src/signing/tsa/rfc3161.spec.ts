@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import forge from 'node-forge';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { X509Certificate } from 'node:crypto';
+import { afterEach } from 'vitest';
 import { requestTimestamp, verifyTimestampToken } from './rfc3161';
 
 /**
@@ -24,6 +26,10 @@ distinguished_name = dn
 prompt = no
 [ dn ]
 CN = Prestige TSA de pruebas
+[ ca_ext ]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
 [ tsa_ext ]
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature
@@ -47,20 +53,39 @@ ess_cert_id_alg = sha256
 crypto_device = builtin
 `;
 
-/** TSA RFC 3161 local: recibe un TimeStampReq por HTTP y responde con `openssl ts -reply`. */
-async function startLocalTsa(): Promise<{ url: string; close: () => Promise<void> }> {
+interface LocalTsa {
+  url: string;
+  /** PEM de la raíz que emitió el certificado de la TSA. */
+  rootPem: string;
+  close: () => Promise<void>;
+}
+
+/**
+ * TSA RFC 3161 local: recibe un TimeStampReq por HTTP y responde con `openssl ts -reply`. Su certificado lo emite una
+ * raíz propia y efímera (como una TSA real de un PSC); `basicAuth` exige ese `usuario:contraseña`.
+ */
+async function startLocalTsa(opts: { basicAuth?: string } = {}): Promise<LocalTsa> {
   const dir = mkdtempSync(join(tmpdir(), 'prestige-tsa-'));
   writeFileSync(join(dir, 'tsa.cnf'), TSA_CNF);
   writeFileSync(join(dir, 'serial'), '01\n');
-  execFileSync(
-    'openssl',
-    ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'tsa.key', '-out', 'tsa.crt',
-      '-days', '2', '-config', 'tsa.cnf', '-extensions', 'tsa_ext'],
-    { cwd: dir, stdio: 'ignore' },
-  );
+  const run = (args: string[]) => execFileSync('openssl', args, { cwd: dir, stdio: 'ignore' });
+  run(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'root.key', '-out', 'root.crt', '-days', '2',
+    '-subj', '/CN=Raiz de pruebas Prestige', '-config', 'tsa.cnf', '-extensions', 'ca_ext']);
+  run(['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'tsa.key', '-out', 'tsa.csr', '-config', 'tsa.cnf']);
+  run(['x509', '-req', '-in', 'tsa.csr', '-CA', 'root.crt', '-CAkey', 'root.key', '-CAcreateserial', '-out', 'tsa.crt',
+    '-days', '2', '-extfile', 'tsa.cnf', '-extensions', 'tsa_ext']);
+  // El token lleva la hoja y la raíz (como una TSA que publica su cadena).
+  writeFileSync(join(dir, 'chain.pem'), readFileSync(join(dir, 'root.crt')));
+  writeFileSync(join(dir, 'tsa.cnf'), TSA_CNF.replace('ess_cert_id_chain = no', 'ess_cert_id_chain = no\ncerts = ./chain.pem'));
+  const rootPem = readFileSync(join(dir, 'root.crt'), 'utf8');
 
   let seq = 0;
   const server: Server = createServer((req, res) => {
+    if (opts.basicAuth && req.headers.authorization !== `Basic ${Buffer.from(opts.basicAuth).toString('base64')}`) {
+      res.writeHead(401);
+      res.end();
+      return;
+    }
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
@@ -83,6 +108,7 @@ async function startLocalTsa(): Promise<{ url: string; close: () => Promise<void
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}/tsr`,
+    rootPem,
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => {
@@ -95,10 +121,11 @@ async function startLocalTsa(): Promise<{ url: string; close: () => Promise<void
 
 let TSA = process.env.TSA_TEST_URL?.trim() ?? '';
 let closeTsa: (() => Promise<void>) | undefined;
+let local: LocalTsa | undefined;
 
 beforeAll(async () => {
   if (!TSA) {
-    const local = await startLocalTsa();
+    local = await startLocalTsa();
     TSA = local.url;
     closeTsa = local.close;
   }
@@ -106,6 +133,11 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeTsa?.();
+});
+
+const TSA_ENV = ['TSA_URL', 'TSA_USERNAME', 'TSA_PASSWORD', 'TSA_POLICY_OID', 'TSA_TRUST_PEM_FILE'] as const;
+afterEach(() => {
+  for (const k of TSA_ENV) delete process.env[k];
 });
 
 describe('RFC 3161 — sello de tiempo real', () => {
@@ -164,5 +196,65 @@ describe('RFC 3161 — sello de tiempo real', () => {
     const check = verifyTimestampToken(forgedToken, hash);
     expect(check.valid).toBe(false);
     expect(check.signatureVerified).toBe(false);
+  }, 20_000);
+});
+
+describe.skipIf(Boolean(process.env.TSA_TEST_URL?.trim()))('RFC 3161 — TSA propia (autenticación, política, nonce y confianza)', () => {
+  const hashOf = (label: string) => createHash('sha256').update(`${label}-${Date.now()}`).digest();
+  const pemFile = (pem: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'prestige-tsa-trust-'));
+    const file = join(dir, 'trust.pem');
+    writeFileSync(file, pem);
+    return file;
+  };
+
+  it('con la raíz de la TSA en TSA_TRUST_PEM_FILE el sello queda con cadena de confianza', async () => {
+    process.env.TSA_URL = TSA;
+    process.env.TSA_TRUST_PEM_FILE = pemFile(local!.rootPem);
+    const hash = hashOf('confianza');
+    const result = await requestTimestamp(hash);
+    expect(result?.info.nonce).toMatch(/^[0-9a-f]+$/);
+    const check = verifyTimestampToken(result!.token, hash);
+    expect(check).toMatchObject({ valid: true, signatureVerified: true, trustedChain: true });
+    // Sin lista de confianza la firma sigue siendo válida, pero no se sabe de quién es.
+    expect(verifyTimestampToken(result!.token, hash, []).trustedChain).toBe(false);
+  }, 20_000);
+
+  it('rechaza un sello cuya TSA no encadena a la raíz configurada', async () => {
+    const other = await startLocalTsa();
+    try {
+      process.env.TSA_URL = other.url;
+      process.env.TSA_TRUST_PEM_FILE = pemFile(local!.rootPem);
+      await expect(requestTimestamp(hashOf('ajena'))).rejects.toThrow(/no encadena/);
+      const result = await (async () => {
+        delete process.env.TSA_TRUST_PEM_FILE;
+        return requestTimestamp(hashOf('ajena-2'));
+      })();
+      expect(verifyTimestampToken(result!.token, result!.info.hashedMessage, [new X509Certificate(local!.rootPem)]).trustedChain).toBe(false);
+    } finally {
+      await other.close();
+    }
+  }, 30_000);
+
+  it('manda autenticación básica cuando la TSA la exige', async () => {
+    const guarded = await startLocalTsa({ basicAuth: 'prestige:clave-de-prueba' });
+    try {
+      process.env.TSA_URL = guarded.url;
+      await expect(requestTimestamp(hashOf('sin-auth'))).rejects.toThrow(/401/);
+      process.env.TSA_USERNAME = 'prestige';
+      process.env.TSA_PASSWORD = 'clave-de-prueba';
+      await expect(requestTimestamp(hashOf('con-auth'))).resolves.toMatchObject({ tsaUrl: guarded.url });
+    } finally {
+      await guarded.close();
+    }
+  }, 30_000);
+
+  it('pide la política configurada y rechaza un sello con otra', async () => {
+    process.env.TSA_URL = TSA;
+    process.env.TSA_POLICY_OID = '1.3.6.1.4.1.99999.1';
+    await expect(requestTimestamp(hashOf('politica'))).resolves.toMatchObject({ info: { policy: '1.3.6.1.4.1.99999.1' } });
+    // La TSA de pruebas solo conoce su política: openssl rechaza otra (PKIStatus 2) y la petición falla.
+    process.env.TSA_POLICY_OID = '1.3.6.1.4.1.99999.7';
+    await expect(requestTimestamp(hashOf('politica-ajena'))).rejects.toThrow();
   }, 20_000);
 });
