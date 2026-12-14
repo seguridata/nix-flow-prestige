@@ -3,7 +3,7 @@
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { MULTILATERAL_WARNING } from "@/libs/multilateral-methods";
 
-/** Aviso al elegir la firma multilateral (todo o nada). Cerrarlo sin aceptar equivale a cancelar. */
+/** Aviso al elegir la firma avanzada (todo o nada). Cerrarlo sin aceptar equivale a cancelar. */
 export function MultilateralWarningDialog({
   open,
   onConfirm,

@@ -2,11 +2,11 @@ import type { SignatureMethod } from "@/libs/types";
 
 /** Aviso que se muestra al elegir MULTILATERAL en cualquier pantalla que defina el tipo de firma. */
 export const MULTILATERAL_WARNING = {
-  title: "Firma multilateral",
+  title: "Firma avanzada",
   body:
     "Todos los firmantes de esta solicitud firmarán con su certificado propio (certificado, llave y contraseña) " +
     "y no se podrán combinar otros métodos de firma. Se quitarán los demás métodos que hayas elegido. ¿Deseas continuar?",
-  confirm: "Sí, usar firma multilateral",
+  confirm: "Sí, usar firma avanzada",
   cancel: "Cancelar",
 } as const;
 

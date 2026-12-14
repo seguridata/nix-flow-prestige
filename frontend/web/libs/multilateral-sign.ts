@@ -1,5 +1,5 @@
 /**
- * Firma multilateral EN EL NAVEGADOR: abre la llave del firmante, comprueba que corresponde al certificado y firma
+ * Firma avanzada EN EL NAVEGADOR: abre la llave del firmante, comprueba que corresponde al certificado y firma
  * el hash que dictó el servicio, y devuelve el PKCS#7 desprendido (RFC 5652) en base64. La llave y la contraseña
  * nunca salen de aquí: al BFF solo viaja el PKCS#7.
  *

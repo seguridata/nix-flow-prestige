@@ -50,7 +50,7 @@ const METHOD_INFO: Record<
     icon: CheckCircle2,
   },
   MULTILATERAL: {
-    label: "Multilateral",
+    label: "Avanzada",
     description: "Firmas con tu propio certificado y llave (PEM). Todos los firmantes de la solicitud firman así.",
     icon: Users,
   },

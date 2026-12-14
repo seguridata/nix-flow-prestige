@@ -82,7 +82,7 @@ export function signPublicLink(token: string, body: SignPayloadInput, autograph?
 }
 
 /**
- * Firma multilateral, paso 1 desde el portal: manda SOLO el certificado público (PEM en base64) y recibe el hash
+ * Firma avanzada, paso 1 desde el portal: manda SOLO el certificado público (PEM en base64) y recibe el hash
  * que el navegador debe firmar, o `registered`. No consume el enlace. La llave nunca viaja.
  */
 export function beginPublicMultilateral(

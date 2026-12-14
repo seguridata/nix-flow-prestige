@@ -40,7 +40,7 @@ import {
 
 /** Mensajes en español por código HTTP del portal público. */
 function publicErrorMessage(e: Error): string {
-  // Los errores de la firma multilateral ya traen su mensaje en español y no son «ya firmaste».
+  // Los errores de la firma avanzada ya traen su mensaje en español y no son «ya firmaste».
   if (e instanceof PublicLinkError && /^(MULTILATERAL_|INVALID_(CERTIFICATE|SIGNATURE))/.test(e.code ?? "")) return e.message;
   const status = e instanceof PublicLinkError ? e.status : 0;
   if (status === 410) return "Este enlace ya se utilizó o expiró. Solicita uno nuevo al remitente.";

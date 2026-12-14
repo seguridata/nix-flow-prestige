@@ -34,7 +34,7 @@ export const ENVELOPE_METHOD_OPTIONS: { value: SignatureMethod; label: string }[
   { value: "SSH", label: "Llave SSH" },
   { value: "VIDEOFIRMA", label: "Videofirma" },
   // Siempre al final: nunca es la primera opción (todo o nada, ver `libs/multilateral-methods.ts`).
-  { value: "MULTILATERAL", label: "Multilateral" },
+  { value: "MULTILATERAL", label: "Avanzada" },
 ];
 
 export const OTP_OPTIONS: { value: OtpChannel; label: string; hint: string }[] = [

@@ -21,7 +21,7 @@ function tokenOf(response: Buffer): Buffer {
 
 /**
  * Prueba `NOM151_CONSTANCIA` para el manifiesto a partir de la evidencia `NOM2016` que entrega SeguriSign al cerrar
- * el proceso multilateral. La constancia es un sello RFC 3161 con política NOM-151 sobre el SHA-256 del PDF firmado:
+ * el proceso de firma avanzada. La constancia es un sello RFC 3161 con política NOM-151 sobre el SHA-256 del PDF firmado:
  * solo se acepta si sella EXACTAMENTE ese PDF y su firma CMS verifica; si no, se devuelve el motivo y no se guarda.
  */
 export function nom151Proof(

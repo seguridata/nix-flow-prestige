@@ -71,7 +71,7 @@ export function signRequest(
 }
 
 /**
- * Firma multilateral, paso 1: manda SOLO el certificado público (PEM en base64) y recibe el hash que el navegador
+ * Firma avanzada, paso 1: manda SOLO el certificado público (PEM en base64) y recibe el hash que el navegador
  * debe firmar, o `registered` si el servicio ya tiene la firma de este firmante. La llave nunca viaja.
  */
 export function beginMultilateral(

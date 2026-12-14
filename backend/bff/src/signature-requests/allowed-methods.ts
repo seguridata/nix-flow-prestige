@@ -10,7 +10,7 @@ export function assertMultilateralExclusive(methods: readonly SignatureMethod[])
   if (methods.includes('MULTILATERAL') && methods.some((m) => m !== 'MULTILATERAL')) {
     throw new BadRequestException({
       error: 'MULTILATERAL_EXCLUSIVE',
-      message: 'La firma multilateral no se puede combinar con otros métodos de firma en la misma solicitud',
+      message: 'La firma avanzada no se puede combinar con otros métodos de firma en la misma solicitud',
     });
   }
 }

@@ -42,9 +42,9 @@ function loadConfig(): Config | null {
 }
 
 const unavailable = () =>
-  new BadGatewayException({ error: 'MULTILATERAL_UNAVAILABLE', message: 'El servicio de firma multilateral no está disponible' });
+  new BadGatewayException({ error: 'MULTILATERAL_UNAVAILABLE', message: 'El servicio de firma avanzada no está disponible' });
 const rejected = () =>
-  new BadGatewayException({ error: 'MULTILATERAL_REJECTED', message: 'El servicio de firma multilateral rechazó la operación' });
+  new BadGatewayException({ error: 'MULTILATERAL_REJECTED', message: 'El servicio de firma avanzada rechazó la operación' });
 
 /** Fecha de caducidad del JWT (`exp`, en segundos); sin `exp` usa un TTL corto. */
 function expiryOf(jwt: string): number {
@@ -58,7 +58,7 @@ function expiryOf(jwt: string): number {
 }
 
 /**
- * Cliente del servicio de firma multilateral (pasos 1, 2, 3, 5, 6 y 7 de la colección; el 4, firmar el hash, lo hace
+ * Cliente del servicio de firma avanzada (pasos 1, 2, 3, 5, 6 y 7 de la colección; el 4, firmar el hash, lo hace
  * el navegador).
  * Nunca registra ni propaga URLs, credenciales ni el cuerpo de las respuestas: las
  * credenciales viajan en la query del login (así lo exige el servicio) y esa URL no
@@ -121,7 +121,7 @@ export class MultilateralClient {
     if (!this.config) {
       throw new ServiceUnavailableException({
         error: 'MULTILATERAL_NOT_CONFIGURED',
-        message: 'La firma multilateral no está configurada',
+        message: 'La firma avanzada no está configurada',
       });
     }
     return this.config;

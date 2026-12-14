@@ -93,7 +93,7 @@ export interface ReconcileResult {
   signatureHash?: string;
   certificate?: SignedCertificate;
   reason?: string;
-  /** Pruebas para el manifiesto al completar (p. ej. la constancia NOM-151 de la firma multilateral). */
+  /** Pruebas para el manifiesto al completar (p. ej. la constancia NOM-151 de la firma avanzada). */
   proofs?: SignProof[];
 }
 

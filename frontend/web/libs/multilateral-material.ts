@@ -1,4 +1,4 @@
-/** Material de firma de la firma multilateral: certificado y llave en PEM, y la contraseña de la llave. */
+/** Material de firma de la firma avanzada: certificado y llave en PEM, y la contraseña de la llave. */
 export interface MultilateralMaterial {
   certificatePem: string;
   privateKeyPem: string;

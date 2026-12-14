@@ -39,7 +39,7 @@ const METHOD: Record<string, string> = {
   BIOMETRICA: "Biométrica",
   ACCEPT: "Acepto",
   PASSKEY: "Passkey",
-  MULTILATERAL: "Multilateral",
+  MULTILATERAL: "Avanzada",
   SSH: "Llave SSH",
   CERTIFICADO_UNICO: "Certificado de un solo uso",
   VIDEOFIRMA: "Videofirma",

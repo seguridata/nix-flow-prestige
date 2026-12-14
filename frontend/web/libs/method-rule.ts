@@ -12,7 +12,7 @@ export const METHOD_LABELS: Record<SignatureMethod, string> = {
   BIOMETRICA: "Biométrica",
   ACCEPT: "Acepto",
   PASSKEY: "Passkey",
-  MULTILATERAL: "Multilateral",
+  MULTILATERAL: "Avanzada",
   SSH: "Llave SSH",
   CERTIFICADO_UNICO: "Certificado de un solo uso",
   VIDEOFIRMA: "Videofirma",
@@ -45,7 +45,7 @@ export function ruleProblem(rule: MethodRule | null): string | null {
   if (!rule) return null;
   const all = rule.flat();
   if (new Set(all).size !== all.length) return "Un método no puede estar en dos pasos.";
-  if (all.includes("MULTILATERAL") && all.length > 1) return "La firma multilateral no se combina con otros métodos.";
+  if (all.includes("MULTILATERAL") && all.length > 1) return "La firma avanzada no se combina con otros métodos.";
   if (rule.length > 1 && all.includes("BIOMETRICA")) return "La biométrica no puede ser parte de una regla de varios pasos.";
   return null;
 }

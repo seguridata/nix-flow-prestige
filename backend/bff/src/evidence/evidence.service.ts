@@ -753,7 +753,7 @@ export class EvidenceService {
         files.push({ path: `videofirma/${safe(p.signerId)}.${ext(String(data.videoMime ?? ''))}`, content: bytes });
       }
     }
-    // Constancia NOM-151 de la firma multilateral: también como archivo .tsr (TimeStampResp DER) para verificarla
+    // Constancia NOM-151 de la firma avanzada: también como archivo .tsr (TimeStampResp DER) para verificarla
     // con herramientas externas (`openssl ts -reply -in constancia.tsr -text`).
     const constancias = await this.prisma.signatureCeremonyProof.findMany({
       where: { tenantId, signatureRequestId: m.signatureRequestId, kind: 'NOM151_CONSTANCIA' },
