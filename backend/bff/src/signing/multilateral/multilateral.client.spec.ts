@@ -22,7 +22,7 @@ function stubFetch(handler: Handler) {
 }
 
 const PDF_EVIDENCE = { sequence: '1', data: Buffer.from('%PDF-1.7 firmado').toString('base64'), evidenceType: 'PDF', base64: false, info: '' };
-const NOM_EVIDENCE = { sequence: '1', data: Buffer.from('constancia').toString('base64'), evidenceType: 'NOM2016', base64: false, info: '' };
+const NOM_EVIDENCE = { sequence: '1', data: Buffer.from([0x30, 0x03, 0x02, 0x01, 0x00]).toString('base64'), evidenceType: 'NOM2016', base64: false, info: '' };
 
 /** Servicio simulado con las formas que devolvió el servicio real (ver `multilateral-responses.ts`). */
 function happyService(overrides: Record<string, Handler> = {}) {
@@ -186,7 +186,8 @@ describe('MultilateralClient', () => {
     const fetchMock = happyService();
     const out = await new MultilateralClient().finalize('ml-1');
     expect(out.signedPdf?.toString()).toBe('%PDF-1.7 firmado');
-    happyService({ '/multilateral/finalize/': () => json(200, [NOM_EVIDENCE]) });
+    expect(out.nom151?.equals(Buffer.from([0x30, 0x03, 0x02, 0x01, 0x00]))).toBe(true);
+    happyService({ '/multilateral/finalize/': () => json(200, [{ ...NOM_EVIDENCE, data: Buffer.from('no es DER').toString('base64') }]) });
     expect(await new MultilateralClient().finalize('ml-1')).toEqual({});
     happyService({ '/multilateral/finalize/': () => json(200, [{ ...PDF_EVIDENCE, data: Buffer.from('no es pdf').toString('base64') }]) });
     expect(await new MultilateralClient().finalize('ml-1')).toEqual({});

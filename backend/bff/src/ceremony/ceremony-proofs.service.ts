@@ -9,7 +9,8 @@ export type CeremonyProofKind =
   | 'SSH_SIGNATURE'
   | 'DYNAMIC_SIGNATURE'
   | 'ONE_TIME_CERTIFICATE'
-  | 'VIDEO_SIGNATURE';
+  | 'VIDEO_SIGNATURE'
+  | 'NOM151_CONSTANCIA';
 
 /**
  * Pruebas de ceremonia que entran al manifiesto de evidencia (sección `ceremonies`). Se escriben dentro de la

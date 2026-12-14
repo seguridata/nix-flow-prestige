@@ -4,7 +4,8 @@ import { parseCertificate } from './multilateral/certificate-info';
 import { MultilateralClient } from './multilateral/multilateral.client';
 import { MultilateralLedger, type RegisteredSignature } from './multilateral/multilateral.ledger';
 import { verifyDetachedPkcs7 } from './multilateral/pkcs7-verify';
-import type { ReconcileResult, SignCommand, SignResult, SignerAdapter, SignedCertificate } from './signer-adapter';
+import { nom151Proof } from './multilateral/nom151';
+import type { ReconcileResult, SignCommand, SignProof, SignResult, SignerAdapter, SignedCertificate } from './signer-adapter';
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
@@ -127,8 +128,8 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     if (!command.isLastSigner) return base;
 
     // Sin el PDF firmado del servicio no hay nada que guardar: la firma no se da por concluida, se deja pendiente.
-    const signedPdf = await this.signedPdf(signature.processId);
-    if (signedPdf) return { ...base, signedPdf };
+    const closed = await this.closeProcess(signature.processId);
+    if (closed) return { ...base, signedPdf: closed.signedPdf, ...(closed.proofs.length ? { proofs: closed.proofs } : {}) };
     this.log.warn(`El proceso ${signature.processId} no entregó el PDF firmado; queda pendiente de reconciliar`);
     return {
       ...base,
@@ -143,8 +144,14 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     if (state === 'FAILED') return { status: 'failed', reason: 'El proceso multilateral falló' };
 
     // Sin finalizar se reintenta el cierre; ya cerrado, `finalize` devuelve de nuevo el PDF firmado.
-    const finalized = await this.signedPdf(pendingRef);
-    return finalized ? completed(finalized) : { status: 'pending' };
+    const closed = await this.closeProcess(pendingRef);
+    if (!closed) return { status: 'pending' };
+    return {
+      status: 'completed',
+      signedPdf: closed.signedPdf,
+      signatureHash: sha256(closed.signedPdf),
+      ...(closed.proofs.length ? { proofs: closed.proofs } : {}),
+    };
   }
 
   /** Verifica el PKCS#7 contra el hash pedido y lo registra en el servicio. */
@@ -208,20 +215,30 @@ export class MultilateralSignerAdapter implements SignerAdapter {
   }
 
   /**
-   * Finaliza el proceso y devuelve el PDF firmado. `finalize` es repetible: sobre un proceso ya cerrado devuelve las
-   * mismas evidencias, así que un reintento tras un fallo vuelve a traer el PDF. Un fallo HTTP queda pendiente.
+   * Finaliza el proceso y devuelve el PDF firmado y, si viene y verifica, la constancia NOM-151 como prueba.
+   * `finalize` es repetible: sobre un proceso ya cerrado devuelve las mismas evidencias, así que un reintento tras un
+   * fallo vuelve a traerlas. Un fallo HTTP o un cierre sin PDF quedan pendientes. Una constancia ausente o que no
+   * verifica no detiene la firma (el PDF ya trae las firmas): se registra en el log y no se guarda.
    */
-  private async signedPdf(processId: string): Promise<Buffer | undefined> {
+  private async closeProcess(processId: string): Promise<{ signedPdf: Buffer; proofs: SignProof[] } | undefined> {
+    let finalized: { signedPdf?: Buffer; nom151?: Buffer };
     try {
-      const { signedPdf } = await this.client.finalize(processId);
-      return signedPdf;
+      finalized = await this.client.finalize(processId);
     } catch (error) {
       if (!(error instanceof HttpException)) throw error;
       return undefined;
     }
+    const { signedPdf, nom151 } = finalized;
+    if (!signedPdf) return undefined;
+    if (!nom151) {
+      this.log.warn(`El proceso ${processId} cerró sin constancia NOM-151`);
+      return { signedPdf, proofs: [] };
+    }
+    const outcome = nom151Proof(nom151, createHash('sha256').update(signedPdf).digest(), processId);
+    if ('rejected' in outcome) {
+      this.log.warn(`Constancia NOM-151 del proceso ${processId} descartada: ${outcome.rejected}`);
+      return { signedPdf, proofs: [] };
+    }
+    return { signedPdf, proofs: [outcome.proof] };
   }
-}
-
-function completed(signedPdf: Buffer): ReconcileResult {
-  return { status: 'completed', signedPdf, signatureHash: sha256(signedPdf) };
 }

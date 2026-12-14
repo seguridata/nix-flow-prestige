@@ -63,21 +63,26 @@ export function parseUpdate(body: unknown): void {
   }
 }
 
-/** Busca la evidencia `PDF` del arreglo que devuelve `finalize`. */
-function pdfFrom(body: unknown): Buffer | undefined {
+/** Bytes de la primera evidencia `type` del arreglo que devuelve `finalize` que pase `accept`. */
+function evidence(body: unknown, type: string, accept: (bytes: Buffer) => boolean): Buffer | undefined {
   if (!Array.isArray(body)) return undefined;
   for (const item of body) {
-    const evidence = obj(item);
-    if (evidence.evidenceType !== 'PDF' || typeof evidence.data !== 'string' || !evidence.data) continue;
-    const bytes = Buffer.from(evidence.data, 'base64');
-    if (bytes.subarray(0, 5).toString('latin1') === '%PDF-') return bytes;
+    const e = obj(item);
+    if (e.evidenceType !== type || typeof e.data !== 'string' || !e.data) continue;
+    const bytes = Buffer.from(e.data, 'base64');
+    if (accept(bytes)) return bytes;
   }
   return undefined;
 }
 
-export function parseFinalize(body: unknown): { signedPdf?: Buffer } {
-  const signedPdf = pdfFrom(body);
-  return signedPdf ? { signedPdf } : {};
+/**
+ * `signedPdf`: el PDF con las firmas incrustadas. `nom151`: la constancia NOM-151 (evidencia `NOM2016`), un
+ * TimeStampResp RFC 3161 en DER cuyo hash sellado es el SHA-256 de ese PDF.
+ */
+export function parseFinalize(body: unknown): { signedPdf?: Buffer; nom151?: Buffer } {
+  const signedPdf = evidence(body, 'PDF', (b) => b.subarray(0, 5).toString('latin1') === '%PDF-');
+  const nom151 = evidence(body, 'NOM2016', (b) => b[0] === 0x30);
+  return { ...(signedPdf ? { signedPdf } : {}), ...(nom151 ? { nom151 } : {}) };
 }
 
 export function parseStatus(body: unknown): { state: MultilateralState } {
