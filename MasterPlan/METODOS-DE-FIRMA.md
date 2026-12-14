@@ -38,7 +38,7 @@ y el tope de 5 correos por hora se alcanzaba rápido. Ahora se verifican **una v
   la solicitud con el mismo hash de PDF y tiene verificado lo que la solicitud exige. No gasta nada.
 - **Pantallas.** La firma de un documento abre la sesión para ese documento y los demás que el firmante tenga
   pendientes en su turno, y la reutiliza al pasar al siguiente. `/inbox/firmar` firma varios juntos con el mismo
-  método (Acepto, Passkey, Autógrafa, Firma digital, Certificado de un solo uso); SSH, videofirma, multilateral y
+  método (Acepto, Passkey, Autógrafa, Firma digital, Certificado de un solo uso); SSH, videofirma, firma avanzada y
   biométrica se firman en su pantalla porque piden algo distinto por documento. El portal externo usa una sesión para
   la solicitud del enlace (todos los pasos de la regla con una verificación).
 - **Rutas.** Internas: `POST /signing-sessions`, `GET /signing-sessions/:id`, `.../passkey/begin|finish`,

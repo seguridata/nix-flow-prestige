@@ -119,7 +119,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     }
 
     const base: SignResult = {
-      algorithm: 'SHA256withRSA · PKCS#7 desprendido (firma multilateral)',
+      algorithm: 'SHA256withRSA · PKCS#7 desprendido (firma avanzada)',
       provider: 'seguridata-multilateral',
       signatureHash: signature.signatureHash,
       certificate: signature.certificate,
