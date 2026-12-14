@@ -103,11 +103,11 @@ export class MultilateralClient {
   }
 
   /**
-   * Cierra el proceso (queda `CLOSED`) y devuelve el PDF con las firmas incrustadas. El `false` final cierra con
+   * Cierra el proceso (queda `CLOSED`) y devuelve el PDF con las firmas incrustadas y la constancia NOM-151. El `false` final cierra con
    * constancia NOM-151; con `true` el servicio solo devuelve una vista previa con sello de tiempo y NO cierra.
    * OJO: el servicio cierra aunque falten firmas, así que solo se llama tras la del último firmante.
    */
-  async finalize(processId: string): Promise<{ signedPdf?: Buffer }> {
+  async finalize(processId: string): Promise<{ signedPdf?: Buffer; nom151?: Buffer }> {
     const body = await this.call('finalizar', 'GET', `/multilateral/finalize/${encodeURIComponent(processId)}/false`);
     return parseFinalize(body);
   }

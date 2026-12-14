@@ -25,6 +25,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { EvidenceService } from '../evidence/evidence.service';
 import { WorkflowService } from '../workflow/workflow.service';
 import { SigningRouter } from '../signing/signing.router';
+import type { SignProof } from '../signing/signer-adapter';
 import type { MultilateralBeginResult } from '../signing/multilateral.adapter';
 import { PdfStampService } from '../signing/pdf-stamp.service';
 import { requestTimestamp } from '../signing/tsa/rfc3161';
@@ -1542,7 +1543,7 @@ export class SignatureRequestsService {
   async finalizePending(
     signatureRequestId: string,
     signerId: string,
-    r: { status: 'completed' | 'failed'; signatureHash?: string; signedPdf?: Buffer; reason?: string },
+    r: { status: 'completed' | 'failed'; signatureHash?: string; signedPdf?: Buffer; reason?: string; proofs?: SignProof[] },
     tenantId: string,
   ) {
     const request = await this.prisma.signatureRequest.findUnique({
@@ -1604,6 +1605,9 @@ export class SignatureRequestsService {
         where: { id: signer.id },
         data: { status: 'FIRMADO', signedAt: new Date(), pendingRef: null, pendingSince: null },
       });
+      for (const proof of r.proofs ?? []) {
+        await this.proofs.record(tx, { tenantId: request.tenantId, signatureRequestId, signerId: signer.signerId, ...proof });
+      }
       const signersNow = await tx.signer.findMany({ where: { signatureRequestId } });
       const allSigned = signersNow.every((s) => s.status === 'FIRMADO');
       return tx.signatureRequest.update({

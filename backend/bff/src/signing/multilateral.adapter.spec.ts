@@ -265,6 +265,14 @@ describe('MultilateralSignerAdapter.sign', () => {
     expect(result.signedPdf?.equals(SIGNED_PDF)).toBe(true);
   });
 
+  it('una constancia NOM-151 que no sella el PDF no se guarda, pero la firma se completa', async () => {
+    const client = fakeClient({ finalize: vi.fn(async () => ({ signedPdf: SIGNED_PDF, nom151: Buffer.from('no es una constancia') })) });
+    const result = await adapter(client, memoryLedger({ begun: {} })).adapter.sign(sign({ isLastSigner: true }));
+    expect(result.signedPdf?.equals(SIGNED_PDF)).toBe(true);
+    expect(result.pending).toBeFalsy();
+    expect(result.proofs).toBeUndefined();
+  });
+
   it('el resultado no contiene llave ni contraseña (el BFF nunca las recibe)', async () => {
     const { adapter: a } = adapter(fakeClient(), memoryLedger({ begun: {} }));
     const text = JSON.stringify(await a.sign(sign()));

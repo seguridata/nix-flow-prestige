@@ -59,7 +59,7 @@ export interface SignCommand {
 
 /** Prueba de ceremonia que el orquestador guarda en la transacción de la firma y entra al manifiesto. */
 export interface SignProof {
-  kind: 'SSH_SIGNATURE' | 'DYNAMIC_SIGNATURE' | 'ONE_TIME_CERTIFICATE' | 'VIDEO_SIGNATURE';
+  kind: 'SSH_SIGNATURE' | 'DYNAMIC_SIGNATURE' | 'ONE_TIME_CERTIFICATE' | 'VIDEO_SIGNATURE' | 'NOM151_CONSTANCIA';
   data: Record<string, unknown>;
   objectKey?: string;
   enc?: unknown;
@@ -93,6 +93,8 @@ export interface ReconcileResult {
   signatureHash?: string;
   certificate?: SignedCertificate;
   reason?: string;
+  /** Pruebas para el manifiesto al completar (p. ej. la constancia NOM-151 de la firma multilateral). */
+  proofs?: SignProof[];
 }
 
 export interface VerifyResult {

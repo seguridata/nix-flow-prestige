@@ -10,6 +10,7 @@ import { StorageService, assertTenantKey } from '../storage/storage.service';
 import type { EncMeta } from '../storage/object-crypto';
 import { ManifestSigner } from './manifest-signer';
 import { requestTimestamp, verifyTimestampToken } from '../signing/tsa/rfc3161';
+import { nom151Proof } from '../signing/multilateral/nom151';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { cloudEvent, EVENT_TYPES } from '../webhooks/cloud-events';
 import { AuditChainService } from '../collaboration/audit-chain.service';
@@ -399,7 +400,7 @@ export class EvidenceService {
   }
 
   /** Re-verifica criptográficamente las pruebas que lo permiten. Devuelve los motivos de falla. */
-  private async verifyCeremonies(entries: CeremonyEntry[], documentHash: string): Promise<string[]> {
+  private async verifyCeremonies(entries: CeremonyEntry[], documentHash: string, presentedHash?: string): Promise<string[]> {
     const problems: string[] = [];
     for (const e of entries) {
       if (e.kind === 'PASSKEY_DOCUMENT_BOUND') {
@@ -424,6 +425,16 @@ export class EvidenceService {
         if (e.data.documentHash !== documentHash) problems.push(`Videofirma de ${e.signerId}: no es de este documento`);
         if (ts?.token && !verifyTimestampToken(Buffer.from(ts.token, 'base64'), binding).valid) {
           problems.push(`Videofirma de ${e.signerId}: el sello RFC 3161 no cubre documento|video|frase`);
+        }
+      } else if (e.kind === 'NOM151_CONSTANCIA') {
+        // La constancia sella el PDF firmado que entregó el servicio multilateral, que es la copia presentada.
+        const sealed = String(e.data.sealedSha256 ?? '');
+        const check = /^[0-9a-f]{64}$/i.test(sealed)
+          ? nom151Proof(Buffer.from(String(e.data.constancia ?? ''), 'base64'), Buffer.from(sealed, 'hex'), String(e.data.multilateralProcessId ?? ''))
+          : { rejected: 'sin hash sellado' };
+        if ('rejected' in check) problems.push(`Constancia NOM-151: ${check.rejected}`);
+        else if (presentedHash && sealed.toLowerCase() !== presentedHash.toLowerCase()) {
+          problems.push('Constancia NOM-151: no sella la copia presentada de este documento');
         }
       }
     }
@@ -595,7 +606,7 @@ export class EvidenceService {
     const ceremonyEntries = (manifest.ceremonies as unknown as CeremonyEntry[] | null) ?? [];
     let ceremoniesOk: boolean | 'sin-ceremonias' = ceremonyEntries.length ? true : 'sin-ceremonias';
     if (ceremonyEntries.length) {
-      const problems = await this.verifyCeremonies(ceremonyEntries, manifest.originalHash);
+      const problems = await this.verifyCeremonies(ceremonyEntries, manifest.originalHash, manifest.presentedHash);
       if (problems.length) {
         ceremoniesOk = false;
         mismatches.push(...problems);
@@ -741,6 +752,17 @@ export class EvidenceService {
       if (p.kind === 'VIDEO_SIGNATURE') {
         files.push({ path: `videofirma/${safe(p.signerId)}.${ext(String(data.videoMime ?? ''))}`, content: bytes });
       }
+    }
+    // Constancia NOM-151 de la firma multilateral: también como archivo .tsr (TimeStampResp DER) para verificarla
+    // con herramientas externas (`openssl ts -reply -in constancia.tsr -text`).
+    const constancias = await this.prisma.signatureCeremonyProof.findMany({
+      where: { tenantId, signatureRequestId: m.signatureRequestId, kind: 'NOM151_CONSTANCIA' },
+      orderBy: { createdAt: 'asc' },
+    });
+    for (const p of constancias) {
+      const data = (p.data ?? {}) as Record<string, unknown>;
+      if (typeof data.constancia !== 'string') continue;
+      files.push({ path: `nom151/constancia-${safe(String(data.multilateralProcessId ?? p.id))}.tsr`, content: Buffer.from(data.constancia, 'base64') });
     }
 
     // ADR-008 — anexos del expediente: nombre, tamaño y hash de cada uno (los bytes se bajan por GET /documents/:id/content).
