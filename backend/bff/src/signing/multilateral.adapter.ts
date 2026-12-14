@@ -21,6 +21,8 @@ export interface MultilateralBeginCommand {
   certificatePem: string;
   /** Proceso remoto de la solicitud, si ya existe. */
   multilateralProcessId?: string;
+  /** Firmantes de la solicitud: el servicio lo pide al crear el proceso remoto. */
+  totalSigners: number;
   /** Carga el PDF actual; solo se invoca si hay que crear el proceso remoto. */
   loadPdf: () => Promise<Buffer>;
 }
@@ -79,7 +81,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     if (processId) {
       await this.assertOpen(processId);
     } else {
-      const created = (await this.client.createProcess(`${command.documentId}.pdf`, await command.loadPdf())).processId;
+      const created = (await this.client.createProcess(`${command.documentId}.pdf`, await command.loadPdf(), command.totalSigners)).processId;
       // Apenas existe se anota fuera de la transacción; si otra petición se adelantó, se usa su proceso.
       processId = await this.ledger.recordProcess(command.signatureRequestId, command.tenantId, created);
     }
@@ -137,11 +139,10 @@ export class MultilateralSignerAdapter implements SignerAdapter {
   }
 
   async reconcile(pendingRef: string, _command: SignCommand): Promise<ReconcileResult> {
-    const { state, signedPdf } = await this.client.status(pendingRef);
+    const { state } = await this.client.status(pendingRef);
     if (state === 'FAILED') return { status: 'failed', reason: 'El proceso multilateral falló' };
-    if (state === 'COMPLETED') return signedPdf ? completed(signedPdf) : { status: 'pending' };
 
-    // Sigue sin finalizar: se reintenta el cierre.
+    // Sin finalizar se reintenta el cierre; ya cerrado, `finalize` devuelve de nuevo el PDF firmado.
     const finalized = await this.signedPdf(pendingRef);
     return finalized ? completed(finalized) : { status: 'pending' };
   }
@@ -166,8 +167,9 @@ export class MultilateralSignerAdapter implements SignerAdapter {
 
     try {
       await this.client.registerSignature(begun.processId, {
-        // La colección muestra el serial como número decimal; X509 lo entrega en hexadecimal.
-        serial: BigInt(`0x${begun.certificate.serialNumber}`).toString(10),
+        // Serial del certificado en hexadecimal: el servicio lo acepta así (probado con un certificado del SAT de
+        // 20 bytes); en decimal ese mismo serial mide 48 dígitos y lo rechaza por longitud.
+        serial: begun.certificate.serialNumber.toUpperCase(),
         pkcs7,
         name: 'Firma.pdf',
       });
@@ -206,23 +208,17 @@ export class MultilateralSignerAdapter implements SignerAdapter {
   }
 
   /**
-   * Finaliza el proceso y devuelve el PDF firmado. Si `finalize` falla o no lo trae (por ejemplo porque ya se
-   * había finalizado en un intento anterior), se consulta el estado: un proceso COMPLETED puede traerlo.
+   * Finaliza el proceso y devuelve el PDF firmado. `finalize` es repetible: sobre un proceso ya cerrado devuelve las
+   * mismas evidencias, así que un reintento tras un fallo vuelve a traer el PDF. Un fallo HTTP queda pendiente.
    */
   private async signedPdf(processId: string): Promise<Buffer | undefined> {
     try {
       const { signedPdf } = await this.client.finalize(processId);
-      if (signedPdf) return signedPdf;
+      return signedPdf;
     } catch (error) {
       if (!(error instanceof HttpException)) throw error;
+      return undefined;
     }
-    try {
-      const status = await this.client.status(processId);
-      if (status.state === 'COMPLETED') return status.signedPdf;
-    } catch (error) {
-      if (!(error instanceof HttpException)) throw error;
-    }
-    return undefined;
   }
 }
 

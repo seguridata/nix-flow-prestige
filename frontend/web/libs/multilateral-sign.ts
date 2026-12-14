@@ -30,7 +30,7 @@ export interface MultilateralSigner {
   /** El certificado PEM tal cual, en base64: lo único que se manda a `multilateral/begin`. */
   certificatePemBase64: string;
   /** Firma el hash y devuelve el PKCS#7 desprendido en base64. */
-  signHash(hashHex: string, now?: Date): string;
+  signHash(hashHex: string): string;
 }
 
 const MAX_PEM_CHARS = 16_384;
@@ -39,9 +39,6 @@ const HEX_SHA256 = /^[0-9a-fA-F]{64}$/;
 const OID = {
   signedData: "1.2.840.113549.1.7.2",
   data: "1.2.840.113549.1.7.1",
-  contentType: "1.2.840.113549.1.9.3",
-  messageDigest: "1.2.840.113549.1.9.4",
-  signingTime: "1.2.840.113549.1.9.5",
   sha256: "2.16.840.1.101.3.4.2.1",
   rsa: "1.2.840.113549.1.1.1",
 };
@@ -99,7 +96,6 @@ export async function prepareMultilateralSigner(input: PrepareInput): Promise<Mu
   const int = (n: number): Node => asn1.create(Class.UNIVERSAL, Type.INTEGER, false, asn1.integerToDer(n).getBytes());
   const octets = (b: string): Node => asn1.create(Class.UNIVERSAL, Type.OCTETSTRING, false, b);
   const tagged = (tag: number, c: Node[]): Node => asn1.create(Class.CONTEXT_SPECIFIC, tag, true, c);
-  const attribute = (t: string, v: Node): Node => seq([oid(t), set([v])]);
   const der = (n: Node): string => asn1.toDer(n).getBytes();
   const algorithm = (id: string): Node => seq([oid(id), nul()]);
 
@@ -111,26 +107,21 @@ export async function prepareMultilateralSigner(input: PrepareInput): Promise<Mu
     // Solo el bloque CERTIFICATE: un .pem combinado (llave + certificado) nunca debe viajar completo al BFF.
     certificatePemBase64: forge.util.encode64(forge.pem.encode({ type: "CERTIFICATE", body: certificateDer })),
 
-    signHash(hashHex: string, signedAt: Date = new Date()): string {
+    signHash(hashHex: string): string {
       if (!HEX_SHA256.test(hashHex)) throw new Error("El hash a firmar no es válido.");
 
-      // PKCS#7 desprendido cuyo messageDigest es EXACTAMENTE el hash dado. Orden DER de un SET OF: por codificación.
-      const attrs = [
-        attribute(OID.contentType, oid(OID.data)),
-        attribute(OID.signingTime, asn1.create(Class.UNIVERSAL, Type.UTCTIME, false, asn1.dateToUtcTime(signedAt))),
-        attribute(OID.messageDigest, octets(forge.util.hexToBytes(hashHex.toLowerCase()))),
-      ].sort((a, b) => (der(a) < der(b) ? -1 : der(a) > der(b) ? 1 : 0));
-
-      // La firma cubre el DER de los atributos como SET (RFC 5652 §5.4).
-      const md = forge.md.sha256.create();
-      md.update(der(set(attrs)));
-      const signature = privateKey.sign(md);
+      // Sin atributos firmados: la firma RSA (PKCS#1 v1.5) va directamente sobre el hash que dictó el servicio. Es la
+      // forma que acepta el servicio multilateral; con atributos responde «La firma no coincide con la esperada».
+      const digest = {
+        algorithm: "sha256",
+        digest: () => forge.util.createBuffer(forge.util.hexToBytes(hashHex.toLowerCase())),
+      } as unknown as forge.md.MessageDigest;
+      const signature = privateKey.sign(digest);
 
       const signerInfo = seq([
         int(1),
         seq([tbs[offset + 2]!, tbs[offset]!]),
         algorithm(OID.sha256),
-        tagged(0, attrs),
         algorithm(OID.rsa),
         octets(signature),
       ]);
@@ -149,5 +140,5 @@ export async function prepareMultilateralSigner(input: PrepareInput): Promise<Mu
 /** Conveniencia: abre y valida la llave y firma un hash ya conocido. */
 export async function signMultilateralHash(input: SignHashInput): Promise<string> {
   const signer = await prepareMultilateralSigner(input);
-  return signer.signHash(input.hashHex, input.now);
+  return signer.signHash(input.hashHex);
 }

@@ -14,7 +14,6 @@ const CERT_DER = new X509Certificate(owner.certificatePem).raw;
 const HASH = Buffer.from('cd'.repeat(32), 'hex');
 const PDF = Buffer.from('%PDF-1.7 original');
 const SIGNED_PDF = Buffer.from('%PDF-1.7 firmado por todos');
-const SERIAL_DECIMAL = BigInt('0x01a2b3c4d5').toString(10);
 const TTL_MS = 15 * 60_000;
 
 const pkcs7For = (over: Partial<Parameters<typeof buildClientPkcs7>[0]> = {}) =>
@@ -70,6 +69,7 @@ const begin = (over: Partial<MultilateralBeginCommand> = {}): MultilateralBeginC
   signerId: 'maria',
   documentId: 'doc-1',
   certificatePem: owner.certificatePem,
+  totalSigners: 2,
   loadPdf: async () => PDF,
   ...over,
 });
@@ -109,7 +109,7 @@ describe('MultilateralSignerAdapter.begin', () => {
     ledger.recordProcess.mockImplementation(async (_r, _t, p) => (order.push('record'), p));
     const out = await new MultilateralSignerAdapter(client, ledger).begin(begin());
     expect(order).toEqual(['create', 'record', 'hash']);
-    expect(client.createProcess).toHaveBeenCalledWith('doc-1.pdf', PDF);
+    expect(client.createProcess).toHaveBeenCalledWith('doc-1.pdf', PDF, 2);
     expect(ledger.recordProcess).toHaveBeenCalledWith('sr-1', 'seguridata', 'ml-nuevo');
     expect(client.getHash).toHaveBeenCalledWith('ml-nuevo', CERT_DER);
     expect(out).toEqual({ hash: HASH.toString('hex') });
@@ -220,11 +220,11 @@ describe('MultilateralSignerAdapter.sign', () => {
     expect(client.registerSignature).not.toHaveBeenCalled();
   });
 
-  it('un PKCS#7 válido se registra con el serial decimal y se anota como REGISTERED', async () => {
+  it('un PKCS#7 válido se registra con el serial en hexadecimal y se anota como REGISTERED', async () => {
     const pkcs7 = pkcs7For();
     const { adapter: a, client, ledger } = adapter(fakeClient(), memoryLedger({ begun: {} }));
     const result = await a.sign(sign({ multilateral: { pkcs7 } }));
-    expect(client.registerSignature).toHaveBeenCalledWith('ml-9', { serial: SERIAL_DECIMAL, pkcs7, name: 'Firma.pdf' });
+    expect(client.registerSignature).toHaveBeenCalledWith('ml-9', { serial: '01A2B3C4D5', pkcs7, name: 'Firma.pdf' });
     expect(ledger.recordRegistered).toHaveBeenCalledWith(
       expect.objectContaining({ signatureRequestId: 'sr-1', signerId: 'maria', processId: 'ml-9', pkcs7: pkcs7.toString('base64'), signatureHash: createHash('sha256').update(pkcs7).digest('hex') }),
     );
@@ -290,12 +290,10 @@ describe('MultilateralSignerAdapter — reintentos y cierre', () => {
     expect(result.pending).toBeFalsy();
   });
 
-  it('último firmante ya registrado y proceso finalizado: devuelve el PDF del estado, no un 409', async () => {
-    const client = fakeClient({
-      finalize: vi.fn(async () => { throw new BadGatewayException({ error: 'MULTILATERAL_REJECTED' }); }),
-      status: vi.fn(async () => ({ state: 'COMPLETED' as const, signedPdf: SIGNED_PDF })),
-    });
+  it('último firmante ya registrado y proceso ya cerrado: finalize repetido devuelve el PDF, no un 409', async () => {
+    const client = fakeClient({ status: vi.fn(async () => ({ state: 'COMPLETED' as const })) });
     const result = await adapter(client, memoryLedger({ registered: REGISTERED })).adapter.sign(sign({ multilateral: {}, isLastSigner: true }));
+    expect(client.finalize).toHaveBeenCalledWith('ml-9');
     expect(result.signedPdf?.equals(SIGNED_PDF)).toBe(true);
   });
 
@@ -314,19 +312,24 @@ describe('MultilateralSignerAdapter — reintentos y cierre', () => {
     expect(result.pendingRef).toBe('ml-9');
   });
 
-  it('reconcile: COMPLETED con PDF completa; COMPLETED sin PDF o PENDING sin cierre siguen pending; FAILED falla', async () => {
-    const done = fakeClient({ status: vi.fn(async () => ({ state: 'COMPLETED' as const, signedPdf: SIGNED_PDF })) });
+  it('reconcile: COMPLETED o PENDING piden el PDF a finalize; sin PDF sigue pending; FAILED falla', async () => {
+    const done = fakeClient({ status: vi.fn(async () => ({ state: 'COMPLETED' as const })) });
     const completed = await adapter(done).adapter.reconcile('ml-1', sign());
+    expect(done.finalize).toHaveBeenCalledWith('ml-1');
     expect(completed).toMatchObject({ status: 'completed', signatureHash: createHash('sha256').update(SIGNED_PDF).digest('hex') });
 
-    const noPdf = fakeClient({ status: vi.fn(async () => ({ state: 'COMPLETED' as const })) });
+    const open = fakeClient({ status: vi.fn(async () => ({ state: 'PENDING' as const })) });
+    expect((await adapter(open).adapter.reconcile('ml-1', sign())).status).toBe('completed');
+
+    const noPdf = fakeClient({ status: vi.fn(async () => ({ state: 'COMPLETED' as const })), finalize: vi.fn(async () => ({})) });
     expect((await adapter(noPdf).adapter.reconcile('ml-1', sign())).status).toBe('pending');
 
-    const open = fakeClient({ status: vi.fn(async () => ({ state: 'PENDING' as const })), finalize: vi.fn(async () => ({})) });
-    expect((await adapter(open).adapter.reconcile('ml-1', sign())).status).toBe('pending');
+    const down = fakeClient({ finalize: vi.fn(async () => { throw new BadGatewayException({ error: 'MULTILATERAL_UNAVAILABLE' }); }) });
+    expect((await adapter(down).adapter.reconcile('ml-1', sign())).status).toBe('pending');
 
     const failed = fakeClient({ status: vi.fn(async () => ({ state: 'FAILED' as const })) });
     expect((await adapter(failed).adapter.reconcile('ml-1', sign())).status).toBe('failed');
+    expect(failed.finalize).not.toHaveBeenCalled();
   });
 
   it('capabilities.configured refleja la configuración del cliente', () => {

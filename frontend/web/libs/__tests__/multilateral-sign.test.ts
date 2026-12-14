@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { X509Certificate, createVerify, generateKeyPairSync } from "node:crypto";
+import { X509Certificate, constants, generateKeyPairSync, publicDecrypt } from "node:crypto";
 import forge from "node-forge";
 import { describe, expect, it } from "vitest";
 
@@ -53,23 +53,27 @@ const { asn1 } = forge;
 type Node = forge.asn1.Asn1;
 const kids = (n: Node | undefined): Node[] => (Array.isArray(n?.value) ? (n!.value as Node[]) : []);
 
-/** Verificación independiente: estructura RFC 5652, digest del atributo y firma RSA-SHA256 con `node:crypto`. */
+const SHA256_DIGEST_INFO_PREFIX = Buffer.from("3031300d060960864801650304020105000420", "hex");
+
+/**
+ * Verificación independiente con `node:crypto`: estructura RFC 5652 SIN atributos firmados (la forma que acepta el
+ * servicio multilateral) y firma RSA PKCS#1 v1.5 cuyo DigestInfo es SHA-256 del hash.
+ */
 function inspect(pkcs7B64: string, certificatePem: string) {
   const root = asn1.fromDer(forge.util.createBuffer(Buffer.from(pkcs7B64, "base64").toString("binary")));
   const signedData = kids(kids(root)[1])[0]!;
   const fields = kids(signedData);
-  const signerInfo = kids(fields[fields.length - 1])[0]!;
-  const [, , , signedAttrs, , signature] = kids(signerInfo);
-  const attrs = kids(signedAttrs);
-  const digestAttr = attrs.find((a) => asn1.derToOid(kids(a)[0]!.value as string) === "1.2.840.113549.1.9.4")!;
-  const digest = Buffer.from(String(kids(kids(digestAttr)[1])[0]!.value), "binary");
-  const signedBytes = Buffer.from(asn1.toDer(asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SET, true, attrs)).getBytes(), "binary");
-  const valid = createVerify("sha256")
-    .update(signedBytes)
-    .verify(new X509Certificate(certificatePem).publicKey, Buffer.from(String(signature!.value), "binary"));
+  const signerInfo = kids(kids(fields[fields.length - 1])[0]!);
+  const signature = signerInfo[signerInfo.length - 1]!;
+  const recovered = publicDecrypt(
+    { key: new X509Certificate(certificatePem).publicKey, padding: constants.RSA_PKCS1_PADDING },
+    Buffer.from(String(signature.value), "binary"),
+  );
+  const valid = recovered.length === 51 && recovered.subarray(0, 19).equals(SHA256_DIGEST_INFO_PREFIX);
+  const digest = recovered.subarray(19);
   const embedded = fields.find((f) => f.tagClass === asn1.Class.CONTEXT_SPECIFIC && f.type === 0);
   const embeddedDer = embedded ? Buffer.from(asn1.toDer(kids(embedded)[0]!).getBytes(), "binary") : undefined;
-  return { digest, valid, embeddedDer };
+  return { digest, valid, embeddedDer, signerInfoFields: signerInfo.length };
 }
 
 describe("signMultilateralHash — llaves", () => {
@@ -94,7 +98,12 @@ describe("signMultilateralHash — resultado", () => {
     expect(out.embeddedDer!.equals(new X509Certificate(fx.certificatePem).raw)).toBe(true);
   });
 
-  it("es determinista para la misma llave, hash y hora", async () => {
+  it("no lleva atributos firmados: la firma va directa sobre el hash", async () => {
+    const out = inspect(await signMultilateralHash(input()), fx.certificatePem);
+    expect(out.signerInfoFields).toBe(5); // version, sid, digestAlgorithm, signatureAlgorithm, signature
+  });
+
+  it("es determinista para la misma llave y hash", async () => {
     expect(await signMultilateralHash(input())).toBe(await signMultilateralHash(input()));
   });
 
@@ -167,8 +176,8 @@ describe("prepareMultilateralSigner — validar antes de pedir el hash", () => {
 
   it("firma con la llave ya abierta y se puede usar más de una vez (reintento con otro hash)", async () => {
     const signer = await prepare({ privateKeyPem: fx.encrypted("aes-256-cbc"), password: PASSWORD });
-    const first = inspect(signer.signHash(HASH, NOW), fx.certificatePem);
-    const second = inspect(signer.signHash("cd".repeat(32), NOW), fx.certificatePem);
+    const first = inspect(signer.signHash(HASH), fx.certificatePem);
+    const second = inspect(signer.signHash("cd".repeat(32)), fx.certificatePem);
     expect(first.valid && second.valid).toBe(true);
     expect(first.digest.equals(Buffer.from(HASH, "hex"))).toBe(true);
     expect(second.digest.equals(Buffer.from("cd".repeat(32), "hex"))).toBe(true);
@@ -188,6 +197,6 @@ describe("prepareMultilateralSigner — validar antes de pedir el hash", () => {
 
   it("un hash inválido se rechaza al firmar", async () => {
     const signer = await prepare();
-    expect(() => signer.signHash("ab".repeat(20), NOW)).toThrow(/hash/i);
+    expect(() => signer.signHash("ab".repeat(20))).toThrow(/hash/i);
   });
 });

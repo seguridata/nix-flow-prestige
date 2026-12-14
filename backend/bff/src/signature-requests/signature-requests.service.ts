@@ -965,6 +965,7 @@ export class SignatureRequestsService {
       documentId: request.documentId,
       certificatePem: Buffer.from(body.certificate, 'base64').toString('utf8'),
       multilateralProcessId: request.multilateralProcessId ?? undefined,
+      totalSigners: request.signers.length,
       // Solo si hay que crear el proceso remoto: la copia presentada (con firmas previas) o, si no hay, el canónico.
       loadPdf: () => {
         const presented = request.document.presentedObjectKey;
