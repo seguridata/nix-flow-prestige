@@ -1,5 +1,5 @@
 /**
- * Firma multilateral EN EL NAVEGADOR: abre la llave del firmante, comprueba que corresponde al certificado y firma
+ * Firma avanzada EN EL NAVEGADOR: abre la llave del firmante, comprueba que corresponde al certificado y firma
  * el hash que dictó el servicio, y devuelve el PKCS#7 desprendido (RFC 5652) en base64. La llave y la contraseña
  * nunca salen de aquí: al BFF solo viaja el PKCS#7.
  *
@@ -111,7 +111,7 @@ export async function prepareMultilateralSigner(input: PrepareInput): Promise<Mu
       if (!HEX_SHA256.test(hashHex)) throw new Error("El hash a firmar no es válido.");
 
       // Sin atributos firmados: la firma RSA (PKCS#1 v1.5) va directamente sobre el hash que dictó el servicio. Es la
-      // forma que acepta el servicio multilateral; con atributos responde «La firma no coincide con la esperada».
+      // forma que acepta el servicio de firma avanzada; con atributos responde «La firma no coincide con la esperada».
       const digest = {
         algorithm: "sha256",
         digest: () => forge.util.createBuffer(forge.util.hexToBytes(hashHex.toLowerCase())),

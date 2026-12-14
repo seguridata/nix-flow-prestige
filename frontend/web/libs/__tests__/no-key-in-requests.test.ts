@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
- * La firma multilateral se hace en el navegador y al BFF solo viaja el PKCS#7. Barrido estático: ningún archivo de
+ * La firma avanzada se hace en el navegador y al BFF solo viaja el PKCS#7. Barrido estático: ningún archivo de
  * producción de la web debe nombrar campos de llave, contraseña o certificado como cuerpo de una petición.
  */
 const ROOT = join(__dirname, "..", "..");

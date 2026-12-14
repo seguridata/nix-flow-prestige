@@ -89,7 +89,7 @@ function makeService(opts: Opts = {}) {
   const sign = vi.fn(async () => {
     order.push('sign');
     return {
-      algorithm: 'SHA256withRSA · PKCS#7 desprendido (firma multilateral)',
+      algorithm: 'SHA256withRSA · PKCS#7 desprendido (firma avanzada)',
       provider: 'seguridata-multilateral',
       // No-hex a propósito: evita pedir un sello RFC 3161 real (red) desde la prueba.
       signatureHash: 'sin-formato-hex',

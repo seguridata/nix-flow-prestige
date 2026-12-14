@@ -33,7 +33,7 @@ export type MultilateralBeginResult = { registered: true } | { hash: string };
 const conflict = (error: string, message: string) => new ConflictException({ error, message });
 
 /**
- * MULTILATERAL — firma digital con certificado propio del firmante contra el servicio multilateral de SeguriData.
+ * MULTILATERAL — firma digital con certificado propio del firmante contra el servicio de firma avanzada de SeguriData.
  * La firma la hace el NAVEGADOR: la llave y la contraseña nunca llegan al BFF. El flujo son dos llamadas:
  *  1. `begin`: el navegador manda su certificado público; el BFF pide el hash al servicio y lo devuelve.
  *  2. `sign`: el navegador firma ese hash y manda el PKCS#7; el BFF comprueba que corresponde al hash que él pidió y
@@ -55,7 +55,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
 
   capabilities() {
     return this.client.isConfigured()
-      ? { configured: true, reason: 'Firma con certificado propio del firmante contra el servicio multilateral de SeguriData.' }
+      ? { configured: true, reason: 'Firma con certificado propio del firmante contra el servicio de firma avanzada de SeguriData.' }
       : { configured: false, reason: 'Falta configurar MULTILATERAL_BASE_URL, MULTILATERAL_USER y MULTILATERAL_PASSWORD.' };
   }
 
@@ -113,13 +113,13 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     const prior = await this.ledger.registered(command.signatureRequestId, command.signerId, command.tenantId);
     if (prior) {
       signature = prior;
-      this.log.log(`Firma multilateral de ${command.signerId} ya registrada (proceso ${prior.processId}); se retoma`);
+      this.log.log(`Firma avanzada de ${command.signerId} ya registrada (proceso ${prior.processId}); se retoma`);
     } else {
       signature = await this.register(command);
     }
 
     const base: SignResult = {
-      algorithm: 'SHA256withRSA · PKCS#7 desprendido (firma multilateral)',
+      algorithm: 'SHA256withRSA · PKCS#7 desprendido (firma avanzada)',
       provider: 'seguridata-multilateral',
       signatureHash: signature.signatureHash,
       certificate: signature.certificate,
@@ -135,13 +135,13 @@ export class MultilateralSignerAdapter implements SignerAdapter {
       ...base,
       pending: true,
       pendingRef: signature.processId,
-      detail: 'Firma registrada; falta el PDF firmado del proceso multilateral',
+      detail: 'Firma registrada; falta el PDF firmado del proceso de firma avanzada',
     };
   }
 
   async reconcile(pendingRef: string, _command: SignCommand): Promise<ReconcileResult> {
     const { state } = await this.client.status(pendingRef);
-    if (state === 'FAILED') return { status: 'failed', reason: 'El proceso multilateral falló' };
+    if (state === 'FAILED') return { status: 'failed', reason: 'El proceso de firma avanzada falló' };
 
     // Sin finalizar se reintenta el cierre; ya cerrado, `finalize` devuelve de nuevo el PDF firmado.
     const closed = await this.closeProcess(pendingRef);
@@ -196,7 +196,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
       certificate: begun.certificate,
     };
     await this.ledger.recordRegistered({ signatureRequestId: command.signatureRequestId, signerId: command.signerId, tenantId: command.tenantId, ...signature });
-    this.log.log(`Firma multilateral registrada por ${command.signerId} (proceso ${begun.processId})`);
+    this.log.log(`Firma avanzada registrada por ${command.signerId} (proceso ${begun.processId})`);
     return signature;
   }
 
@@ -206,11 +206,11 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     if (state === 'FAILED') {
       throw conflict(
         'MULTILATERAL_PROCESS_FAILED',
-        'El proceso de firma multilateral de esta solicitud falló; pide a quien envió el documento que lo revise',
+        'El proceso de firma avanzada de esta solicitud falló; pide a quien envió el documento que lo revise',
       );
     }
     if (state === 'COMPLETED') {
-      throw conflict('MULTILATERAL_PROCESS_CLOSED', 'El proceso de firma multilateral de esta solicitud ya terminó y no admite más firmas');
+      throw conflict('MULTILATERAL_PROCESS_CLOSED', 'El proceso de firma avanzada de esta solicitud ya terminó y no admite más firmas');
     }
   }
 

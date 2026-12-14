@@ -1,5 +1,5 @@
 /**
- * ÚNICO lugar que interpreta las respuestas del servicio multilateral.
+ * ÚNICO lugar que interpreta las respuestas del servicio de firma avanzada.
  *
  * Formas confirmadas contra el servicio real (feb.seguridata.com/ssignrest16, dic 2026):
  *  - login (`POST /user`): `{ userName, email, enabled, token: "Bearer <jwt>" }`.

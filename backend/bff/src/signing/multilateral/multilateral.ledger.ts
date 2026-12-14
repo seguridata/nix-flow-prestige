@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { SignedCertificate } from '../signer-adapter';
 
-/** Firma que el servicio multilateral YA tiene registrada. */
+/** Firma que el servicio de firma avanzada YA tiene registrada. */
 export interface RegisteredSignature {
   processId: string;
   /** SHA-256 (hex) del PKCS#7: el `signatureHash` de la evidencia. */
@@ -30,7 +30,7 @@ const whereOf = ({ signatureRequestId, signerId, tenantId }: Key) => ({ signatur
 const asJson = (certificate: SignedCertificate) => certificate as unknown as Prisma.InputJsonValue;
 
 /**
- * Libro durable de lo que el servicio multilateral YA tiene (proceso, hash pedido y firma registrada). Usa el
+ * Libro durable de lo que el servicio de firma avanzada YA tiene (proceso, hash pedido y firma registrada). Usa el
  * `PrismaService` directo (no la transacción de firma): así lo escrito sobrevive a un rollback local y un reintento
  * no registra la firma otra vez ni pierde el proceso remoto. Solo guarda datos públicos: nunca llave ni contraseña.
  */

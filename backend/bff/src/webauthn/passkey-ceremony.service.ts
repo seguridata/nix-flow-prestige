@@ -287,7 +287,7 @@ export class PasskeyCeremonyService {
    */
   /**
    * Comprueba, SIN gastarla, que la aserción sigue siendo utilizable (verificada, vigente y de este firmante, solicitud
-   * y tenant). Lo usa `begin` de la firma multilateral para no tocar el servicio remoto sin passkey; el gasto real
+   * y tenant). Lo usa `begin` de la firma avanzada para no tocar el servicio remoto sin passkey; el gasto real
    * ocurre en `consume` al firmar.
    */
   async assertUsable(params: { assertionId: string; tenantId: string; signatureRequestId: string; signerId: string }): Promise<void> {

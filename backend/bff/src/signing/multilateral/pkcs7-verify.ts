@@ -23,7 +23,7 @@ const children = (node: Node | undefined): Node[] => (Array.isArray(node?.value)
 const SHA256_DIGEST_INFO_PREFIX = Buffer.from('3031300d060960864801650304020105000420', 'hex');
 
 /**
- * Verifica un PKCS#7 desprendido (RFC 5652) armado en el navegador, en la forma que acepta el servicio multilateral:
+ * Verifica un PKCS#7 desprendido (RFC 5652) armado en el navegador, en la forma que acepta el servicio de firma avanzada:
  * SIN atributos firmados, con la firma RSA PKCS#1 v1.5 directamente sobre el hash que el BFF pidió al servicio. El
  * firmante debe ser el del certificado esperado y la firma debe verificar con su llave pública. (Con atributos
  * firmados el servicio responde «La firma no coincide con la esperada», así que aquí también se rechaza.)

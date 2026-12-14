@@ -9,7 +9,7 @@ import { type MultilateralMaterial, needsPassword, readPemFile } from "@/libs/mu
 type Slot = "certificatePem" | "privateKeyPem";
 
 /**
- * Certificado, llave privada (PEM) y contraseña de la firma multilateral. Los archivos se leen en el
+ * Certificado, llave privada (PEM) y contraseña de la firma avanzada. Los archivos se leen en el
  * navegador y el estado es del padre, que lo limpia al enviar, al cerrar y ante error.
  */
 export function MultilateralFields({

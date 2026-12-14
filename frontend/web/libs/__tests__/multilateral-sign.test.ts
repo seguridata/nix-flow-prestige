@@ -57,7 +57,7 @@ const SHA256_DIGEST_INFO_PREFIX = Buffer.from("3031300d0609608648016503040201050
 
 /**
  * Verificación independiente con `node:crypto`: estructura RFC 5652 SIN atributos firmados (la forma que acepta el
- * servicio multilateral) y firma RSA PKCS#1 v1.5 cuyo DigestInfo es SHA-256 del hash.
+ * servicio de firma avanzada) y firma RSA PKCS#1 v1.5 cuyo DigestInfo es SHA-256 del hash.
  */
 function inspect(pkcs7B64: string, certificatePem: string) {
   const root = asn1.fromDer(forge.util.createBuffer(Buffer.from(pkcs7B64, "base64").toString("binary")));

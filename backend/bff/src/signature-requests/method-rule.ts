@@ -42,7 +42,7 @@ export function validateRule(rule: MethodRule, requestMethods: readonly Signatur
   });
   // Fase 1: MULTILATERAL es todo o nada también dentro de la regla.
   if (seen.has('MULTILATERAL') && (clean.length > 1 || clean[0]!.length > 1)) {
-    throw ruleError('MULTILATERAL_EXCLUSIVE', 'La firma multilateral no se puede combinar con otros métodos en la regla de un firmante');
+    throw ruleError('MULTILATERAL_EXCLUSIVE', 'La firma avanzada no se puede combinar con otros métodos en la regla de un firmante');
   }
   if (clean.length > 1 && clean.some((step) => step.some((m) => ASYNC_METHODS.includes(m)))) {
     throw ruleError('INVALID_METHOD_RULE', `La biometría no puede ser parte de una regla de varios pasos (${who})`);

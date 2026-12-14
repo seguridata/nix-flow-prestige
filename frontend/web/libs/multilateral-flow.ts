@@ -13,7 +13,7 @@ export function isHashStale(error: unknown): boolean {
 }
 
 /**
- * Firma multilateral completa en el navegador, en este orden:
+ * Firma avanzada completa en el navegador, en este orden:
  *  1. abre y valida la llave y el certificado (un error local se rechaza antes de pedir nada al servidor);
  *  2. `begin`: manda solo el certificado PÚBLICO y recibe el hash (o `registered`);
  *  3. firma el hash en local y manda `sign(pkcs7)`.
