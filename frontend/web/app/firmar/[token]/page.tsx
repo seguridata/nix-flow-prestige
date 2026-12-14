@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { AutographPad } from "@/components/signature/autograph-pad";
+import { BrandHeader, BrandSupport } from "@/components/signature/brand-header";
 import { MultilateralFields } from "@/components/signature/multilateral-fields";
 import { EMPTY_MATERIAL, type MultilateralMaterial, isMaterialReady } from "@/libs/multilateral-material";
 import {
@@ -349,17 +350,13 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pb-10 pt-5">
-      <header className="mb-6 flex items-center gap-2.5 border-b border-border pb-4">
-        <img src="/brand/seguridata-logo.png" alt="" className="size-8 rounded-md object-contain" width={32} height={32} />
-        <span className="flex flex-col leading-none">
-          <span className="text-[17px] font-semibold tracking-tight">Prestige</span>
-          <span className="mt-0.5 text-xs text-muted-foreground">por SeguriData</span>
-        </span>
-      </header>
+      <BrandHeader branding={link.data?.branding} />
 
       {showSteps ? <SigningSteps current={stepIndex} className="mb-6" /> : null}
 
       {body}
+
+      <BrandSupport branding={link.data?.branding} />
 
       <Dialog open={rejectOpen} onOpenChange={(o) => !reject.isPending && setRejectOpen(o)}>
         <DialogContent>

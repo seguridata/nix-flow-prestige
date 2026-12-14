@@ -11,6 +11,7 @@ import { IdempotencyInterceptor } from './common/idempotency.interceptor';
 import { genReqId, ignoreHealthLog, logCustomProps } from './common/log-context';
 import { PrismaModule } from './prisma/prisma.module';
 import { TenantQuotasModule } from './tenant-quotas/tenant-quotas.module';
+import { TenantBrandingModule } from './tenant-branding/tenant-branding.module';
 import { RedisModule } from './redis/redis.module';
 import { AuthModule } from './auth/auth.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -77,6 +78,7 @@ class ThrottleGuardModule {}
     ScheduleModule.forRoot(),
     PrismaModule,
     TenantQuotasModule,
+    TenantBrandingModule,
     RedisModule,
     StorageModule,
     AuthModule,

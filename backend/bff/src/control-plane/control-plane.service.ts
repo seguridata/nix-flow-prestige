@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditChainService } from '../collaboration/audit-chain.service';
 import { TenantQuotaService } from '../tenant-quotas/tenant-quota.service';
 import { parseTenantQuotas, TENANT_QUOTAS_KEY } from '../tenant-quotas/tenant-quotas';
+import { parseTenantBranding, TENANT_BRANDING_KEY } from '../tenant-branding/tenant-branding';
 import { finishPage, pageArgs, prismaPage, type PageQueryDto } from '../common/pagination';
 
 /** Operador de plataforma: rol de realm explícito, nunca inferido del tenant. */
@@ -300,6 +301,7 @@ export class ControlPlaneService implements OnModuleInit {
 
   async setPolicy(tenantIdOrSlug: string, key: string, value: unknown, updatedBy?: string) {
     if (key === TENANT_QUOTAS_KEY) parseTenantQuotas(value);
+    if (key === TENANT_BRANDING_KEY) value = parseTenantBranding(value);
     const tenantId = await this.resolveTenantId(tenantIdOrSlug);
     const existing = await this.prisma.policy.findUnique({ where: { tenantId_key: { tenantId, key } } });
     return this.prisma.policy.upsert({

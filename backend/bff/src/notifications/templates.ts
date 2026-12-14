@@ -31,11 +31,31 @@ function subj(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').trim();
 }
 
-function shell(title: string, bodyHtml: string, cta?: { label: string; url: string }): string {
+/** Marca del tenant en el correo: nombre y colores (sin logo: los clientes de correo bloquean imágenes embebidas). */
+export interface MailBrand {
+  displayName: string;
+  primaryColor: string;
+  accentColor: string;
+  source: 'tenant' | 'default';
+}
+
+function shell(title: string, bodyHtml: string, cta?: { label: string; url: string }, brand?: MailBrand): string {
+  // Colores ya validados como #RRGGBB al guardar la política; se vuelven a filtrar aquí por defensa en profundidad.
+  const hex = (c: string | undefined, fallback: string) => (c && /^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback);
+  const primary = hex(brand?.primaryColor, BRAND.carbon);
+  const accent = hex(brand?.accentColor, BRAND.green);
+  const header =
+    brand?.source === 'tenant'
+      ? `<span style="color:#fff;font-size:16px;font-weight:700;letter-spacing:.3px">${esc(brand.displayName)}</span>
+          <span style="color:${accent};font-size:16px;font-weight:700"> ·</span>
+          <span style="color:#c9c9c9;font-size:12px"> firma con Prestige</span>`
+      : `<span style="color:#fff;font-size:16px;font-weight:700;letter-spacing:.5px">PRESTIGE</span>
+          <span style="color:${BRAND.green};font-size:16px;font-weight:700"> ·</span>
+          <span style="color:#c9c9c9;font-size:12px"> SeguriData</span>`;
   const url = cta ? esc(cta.url) : '';
   const button = cta
     ? `<tr><td style="padding:8px 0 4px">
-         <a href="${url}" style="display:inline-block;background:${BRAND.carbon};color:#fff;
+         <a href="${url}" style="display:inline-block;background:${primary};color:#fff;
             text-decoration:none;padding:12px 22px;border-radius:6px;font-weight:600;font-size:14px">
            ${esc(cta.label)}
          </a></td></tr>
@@ -49,10 +69,8 @@ function shell(title: string, bodyHtml: string, cta?: { label: string; url: stri
     <tr><td align="center">
       <table role="presentation" width="560" cellpadding="0" cellspacing="0"
              style="background:#fff;border:1px solid #e3e3e3;border-radius:10px;overflow:hidden">
-        <tr><td style="background:${BRAND.carbon};padding:18px 28px">
-          <span style="color:#fff;font-size:16px;font-weight:700;letter-spacing:.5px">PRESTIGE</span>
-          <span style="color:${BRAND.green};font-size:16px;font-weight:700"> ·</span>
-          <span style="color:#c9c9c9;font-size:12px"> SeguriData</span>
+        <tr><td style="background:${primary};padding:18px 28px">
+          ${header}
         </td></tr>
         <tr><td style="padding:28px">
           <h1 style="margin:0 0 12px;font-size:19px">${title}</h1>
@@ -76,7 +94,7 @@ export interface Rendered {
 }
 
 export const templates = {
-  signInvite(p: { signerName?: string; requesterName?: string; documentTitle: string; url: string }): Rendered {
+  signInvite(p: { signerName?: string; requesterName?: string; documentTitle: string; url: string; brand?: MailBrand }): Rendered {
     return {
       subject: subj(`Tienes un documento por firmar: ${p.documentTitle}`),
       html: shell(
@@ -87,11 +105,12 @@ export const templates = {
          <tr><td style="padding-top:8px">Abre el enlace personal de un solo uso para revisar el
            documento, aceptar el consentimiento y firmar.</td></tr>`,
         { label: 'Revisar y firmar', url: p.url },
+        p.brand,
       ),
     };
   },
 
-  reminder(p: { signerName?: string; documentTitle: string; url: string }): Rendered {
+  reminder(p: { signerName?: string; documentTitle: string; url: string; brand?: MailBrand }): Rendered {
     return {
       subject: subj(`Recordatorio de firma: ${p.documentTitle}`),
       html: shell(
@@ -100,11 +119,12 @@ export const templates = {
          <tr><td style="padding-top:8px">Sigue pendiente tu firma de
            <strong>${esc(p.documentTitle)}</strong>. Puedes completarla desde tu enlace personal.</td></tr>`,
         { label: 'Firmar ahora', url: p.url },
+        p.brand,
       ),
     };
   },
 
-  escalation(p: { requesterName?: string; signerLabel: string; documentTitle: string; url: string }): Rendered {
+  escalation(p: { requesterName?: string; signerLabel: string; documentTitle: string; url: string; brand?: MailBrand }): Rendered {
     return {
       subject: subj(`Escalamiento: la firma de ${p.signerLabel} venció su SLA (${p.documentTitle})`),
       html: shell(
@@ -114,11 +134,12 @@ export const templates = {
            <strong>${esc(p.documentTitle)}</strong> superó su plazo (SLA). La tarea quedó marcada como
            escalada y con prioridad alta en la bandeja.</td></tr>`,
         { label: 'Ver la solicitud', url: p.url },
+        p.brand,
       ),
     };
   },
 
-  completed(p: { name?: string; documentTitle: string; url: string; copyUrl?: string }): Rendered {
+  completed(p: { name?: string; documentTitle: string; url: string; copyUrl?: string; brand?: MailBrand }): Rendered {
     // Con `copyUrl`, el botón principal es la copia firmada y la evidencia queda
     // como enlace secundario. `copyUrl` suele ser LINK_PLACEHOLDER (secreto cifrado en la bandeja).
     const evidence = p.copyUrl
@@ -139,6 +160,7 @@ export const templates = {
         p.copyUrl
           ? { label: 'Descargar copia firmada', url: p.copyUrl }
           : { label: 'Descargar evidencia', url: p.url },
+        p.brand,
       ),
     };
   },

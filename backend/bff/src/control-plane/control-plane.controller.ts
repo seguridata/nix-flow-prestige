@@ -21,6 +21,7 @@ import { ControlPlaneService, isPlatformAdmin } from './control-plane.service';
 import { SloService } from './slo.service';
 import { TenantQuotaService } from '../tenant-quotas/tenant-quota.service';
 import { TENANT_QUOTAS_KEY } from '../tenant-quotas/tenant-quotas';
+import { TenantBrandingService } from '../tenant-branding/tenant-branding.service';
 
 const SLUG = /^[a-z0-9-]{3,40}$/;
 const PRINCIPAL = /^[A-Za-z0-9._@+-]{1,120}$/;
@@ -71,6 +72,7 @@ export class ControlPlaneController {
     private readonly cp: ControlPlaneService,
     private readonly slo: SloService,
     private readonly quotaService: TenantQuotaService,
+    private readonly brandingService: TenantBrandingService,
   ) {}
 
   /** Solo operador de plataforma (rol `platform_admin`). */
@@ -150,6 +152,13 @@ export class ControlPlaneController {
       throw new ForbiddenException('Solo el operador de la plataforma cambia las cuotas del tenant');
     }
     return this.cp.setPolicy(tenant, body.key, body.value, user.actorId);
+  }
+
+  /** Marca del tenant para el portal del firmante y los correos (la de Prestige si no tiene). */
+  @Get('tenants/:tenant/branding')
+  async branding(@Param('tenant') tenant: string, @CurrentUser() user: AuthenticatedUser) {
+    await this.cp.assertOwnTenant(tenant, user);
+    return this.brandingService.get(tenant);
   }
 
   /** Cuotas del tenant y su uso actual (miembros activos, solicitudes del mes y bytes guardados). */
