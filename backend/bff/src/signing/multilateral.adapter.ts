@@ -4,7 +4,8 @@ import { parseCertificate } from './multilateral/certificate-info';
 import { MultilateralClient } from './multilateral/multilateral.client';
 import { MultilateralLedger, type RegisteredSignature } from './multilateral/multilateral.ledger';
 import { verifyDetachedPkcs7 } from './multilateral/pkcs7-verify';
-import type { ReconcileResult, SignCommand, SignResult, SignerAdapter, SignedCertificate } from './signer-adapter';
+import { nom151Proof } from './multilateral/nom151';
+import type { ReconcileResult, SignCommand, SignProof, SignResult, SignerAdapter, SignedCertificate } from './signer-adapter';
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
@@ -21,6 +22,8 @@ export interface MultilateralBeginCommand {
   certificatePem: string;
   /** Proceso remoto de la solicitud, si ya existe. */
   multilateralProcessId?: string;
+  /** Firmantes de la solicitud: el servicio lo pide al crear el proceso remoto. */
+  totalSigners: number;
   /** Carga el PDF actual; solo se invoca si hay que crear el proceso remoto. */
   loadPdf: () => Promise<Buffer>;
 }
@@ -79,7 +82,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     if (processId) {
       await this.assertOpen(processId);
     } else {
-      const created = (await this.client.createProcess(`${command.documentId}.pdf`, await command.loadPdf())).processId;
+      const created = (await this.client.createProcess(`${command.documentId}.pdf`, await command.loadPdf(), command.totalSigners)).processId;
       // Apenas existe se anota fuera de la transacción; si otra petición se adelantó, se usa su proceso.
       processId = await this.ledger.recordProcess(command.signatureRequestId, command.tenantId, created);
     }
@@ -116,7 +119,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     }
 
     const base: SignResult = {
-      algorithm: 'SHA256withRSA · PKCS#7 desprendido (firma multilateral)',
+      algorithm: 'SHA256withRSA · PKCS#7 desprendido (firma avanzada)',
       provider: 'seguridata-multilateral',
       signatureHash: signature.signatureHash,
       certificate: signature.certificate,
@@ -125,8 +128,8 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     if (!command.isLastSigner) return base;
 
     // Sin el PDF firmado del servicio no hay nada que guardar: la firma no se da por concluida, se deja pendiente.
-    const signedPdf = await this.signedPdf(signature.processId);
-    if (signedPdf) return { ...base, signedPdf };
+    const closed = await this.closeProcess(signature.processId);
+    if (closed) return { ...base, signedPdf: closed.signedPdf, ...(closed.proofs.length ? { proofs: closed.proofs } : {}) };
     this.log.warn(`El proceso ${signature.processId} no entregó el PDF firmado; queda pendiente de reconciliar`);
     return {
       ...base,
@@ -137,13 +140,18 @@ export class MultilateralSignerAdapter implements SignerAdapter {
   }
 
   async reconcile(pendingRef: string, _command: SignCommand): Promise<ReconcileResult> {
-    const { state, signedPdf } = await this.client.status(pendingRef);
+    const { state } = await this.client.status(pendingRef);
     if (state === 'FAILED') return { status: 'failed', reason: 'El proceso multilateral falló' };
-    if (state === 'COMPLETED') return signedPdf ? completed(signedPdf) : { status: 'pending' };
 
-    // Sigue sin finalizar: se reintenta el cierre.
-    const finalized = await this.signedPdf(pendingRef);
-    return finalized ? completed(finalized) : { status: 'pending' };
+    // Sin finalizar se reintenta el cierre; ya cerrado, `finalize` devuelve de nuevo el PDF firmado.
+    const closed = await this.closeProcess(pendingRef);
+    if (!closed) return { status: 'pending' };
+    return {
+      status: 'completed',
+      signedPdf: closed.signedPdf,
+      signatureHash: sha256(closed.signedPdf),
+      ...(closed.proofs.length ? { proofs: closed.proofs } : {}),
+    };
   }
 
   /** Verifica el PKCS#7 contra el hash pedido y lo registra en el servicio. */
@@ -166,8 +174,9 @@ export class MultilateralSignerAdapter implements SignerAdapter {
 
     try {
       await this.client.registerSignature(begun.processId, {
-        // La colección muestra el serial como número decimal; X509 lo entrega en hexadecimal.
-        serial: BigInt(`0x${begun.certificate.serialNumber}`).toString(10),
+        // Serial del certificado en hexadecimal: el servicio lo acepta así (probado con un certificado del SAT de
+        // 20 bytes); en decimal ese mismo serial mide 48 dígitos y lo rechaza por longitud.
+        serial: begun.certificate.serialNumber.toUpperCase(),
         pkcs7,
         name: 'Firma.pdf',
       });
@@ -206,26 +215,30 @@ export class MultilateralSignerAdapter implements SignerAdapter {
   }
 
   /**
-   * Finaliza el proceso y devuelve el PDF firmado. Si `finalize` falla o no lo trae (por ejemplo porque ya se
-   * había finalizado en un intento anterior), se consulta el estado: un proceso COMPLETED puede traerlo.
+   * Finaliza el proceso y devuelve el PDF firmado y, si viene y verifica, la constancia NOM-151 como prueba.
+   * `finalize` es repetible: sobre un proceso ya cerrado devuelve las mismas evidencias, así que un reintento tras un
+   * fallo vuelve a traerlas. Un fallo HTTP o un cierre sin PDF quedan pendientes. Una constancia ausente o que no
+   * verifica no detiene la firma (el PDF ya trae las firmas): se registra en el log y no se guarda.
    */
-  private async signedPdf(processId: string): Promise<Buffer | undefined> {
+  private async closeProcess(processId: string): Promise<{ signedPdf: Buffer; proofs: SignProof[] } | undefined> {
+    let finalized: { signedPdf?: Buffer; nom151?: Buffer };
     try {
-      const { signedPdf } = await this.client.finalize(processId);
-      if (signedPdf) return signedPdf;
+      finalized = await this.client.finalize(processId);
     } catch (error) {
       if (!(error instanceof HttpException)) throw error;
+      return undefined;
     }
-    try {
-      const status = await this.client.status(processId);
-      if (status.state === 'COMPLETED') return status.signedPdf;
-    } catch (error) {
-      if (!(error instanceof HttpException)) throw error;
+    const { signedPdf, nom151 } = finalized;
+    if (!signedPdf) return undefined;
+    if (!nom151) {
+      this.log.warn(`El proceso ${processId} cerró sin constancia NOM-151`);
+      return { signedPdf, proofs: [] };
     }
-    return undefined;
+    const outcome = nom151Proof(nom151, createHash('sha256').update(signedPdf).digest(), processId);
+    if ('rejected' in outcome) {
+      this.log.warn(`Constancia NOM-151 del proceso ${processId} descartada: ${outcome.rejected}`);
+      return { signedPdf, proofs: [] };
+    }
+    return { signedPdf, proofs: [outcome.proof] };
   }
-}
-
-function completed(signedPdf: Buffer): ReconcileResult {
-  return { status: 'completed', signedPdf, signatureHash: sha256(signedPdf) };
 }

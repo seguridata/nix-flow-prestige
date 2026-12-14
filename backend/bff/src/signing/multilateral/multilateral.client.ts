@@ -58,7 +58,8 @@ function expiryOf(jwt: string): number {
 }
 
 /**
- * Cliente del servicio de firma multilateral (pasos 1, 2, 3, 5, 6 y 7 de la colección).
+ * Cliente del servicio de firma multilateral (pasos 1, 2, 3, 5, 6 y 7 de la colección; el 4, firmar el hash, lo hace
+ * el navegador).
  * Nunca registra ni propaga URLs, credenciales ni el cuerpo de las respuestas: las
  * credenciales viajan en la query del login (así lo exige el servicio) y esa URL no
  * debe salir de aquí.
@@ -73,10 +74,15 @@ export class MultilateralClient {
     return this.config !== null;
   }
 
-  async createProcess(filename: string, pdf: Buffer): Promise<{ processId: string }> {
+  /** `totalSigners`: cuántas firmas tendrá el proceso (el servicio lo exige mayor que cero). */
+  async createProcess(filename: string, pdf: Buffer, totalSigners: number): Promise<{ processId: string }> {
+    if (!Number.isSafeInteger(totalSigners) || totalSigners < 1) throw new RangeError('totalSigners debe ser un entero positivo');
     const body = await this.call('crear proceso', 'POST', '/multilateral/', {
       data: filename,
-      document2Sign: { base64: true, data: pdf.toString('base64') },
+      document2Sign: { base64: true, data: pdf.toString('base64'), name: filename },
+      hashAlg: 'SHA256',
+      processType: 'PDF',
+      totalSigners,
     });
     return { processId: this.parse(() => parseCreate(body)) };
   }
@@ -96,12 +102,17 @@ export class MultilateralClient {
     this.parse(() => parseUpdate(body));
   }
 
-  async finalize(processId: string): Promise<{ signedPdf?: Buffer }> {
+  /**
+   * Cierra el proceso (queda `CLOSED`) y devuelve el PDF con las firmas incrustadas y la constancia NOM-151. El `false` final cierra con
+   * constancia NOM-151; con `true` el servicio solo devuelve una vista previa con sello de tiempo y NO cierra.
+   * OJO: el servicio cierra aunque falten firmas, así que solo se llama tras la del último firmante.
+   */
+  async finalize(processId: string): Promise<{ signedPdf?: Buffer; nom151?: Buffer }> {
     const body = await this.call('finalizar', 'GET', `/multilateral/finalize/${encodeURIComponent(processId)}/false`);
     return parseFinalize(body);
   }
 
-  async status(processId: string): Promise<{ state: MultilateralState; signedPdf?: Buffer }> {
+  async status(processId: string): Promise<{ state: MultilateralState }> {
     const body = await this.call('consultar estado', 'GET', `/multilateral/status/${encodeURIComponent(processId)}`, undefined, true);
     return this.parse(() => parseStatus(body));
   }

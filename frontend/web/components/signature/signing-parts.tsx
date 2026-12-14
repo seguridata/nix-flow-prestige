@@ -16,7 +16,7 @@ export const SIGNING_METHOD_TEXT: Record<SigningMethod, { label: string; hint: s
   AUTOGRAFA: { label: "Autógrafa", hint: "Dibuja tu firma con el dedo o el mouse." },
   DIGITAL: { label: "Firma digital", hint: "Certificado emitido por la CA interna de SeguriData." },
   BIOMETRICA: { label: "Biométrica", hint: "Prueba de vida contra el motor de SeguriData." },
-  MULTILATERAL: { label: "Firma multilateral", hint: "Firmas con tu propio certificado y llave (PEM)." },
+  MULTILATERAL: { label: "Firma avanzada", hint: "Firmas con tu propio certificado y llave (PEM)." },
   CERTIFICADO_UNICO: {
     label: "Certificado de un solo uso",
     hint: "Tras validarte, se emite un certificado solo para esta firma y se descarta la llave.",
@@ -31,7 +31,7 @@ const UNAVAILABLE_SUBJECT: Record<SigningMethod, string> = {
   PASSKEY: "la passkey",
   BIOMETRICA: "la firma biométrica",
   DIGITAL: "la firma digital",
-  MULTILATERAL: "la firma multilateral",
+  MULTILATERAL: "la firma avanzada",
   CERTIFICADO_UNICO: "el certificado de un solo uso",
   SSH: "la firma SSH",
   VIDEOFIRMA: "la videofirma",

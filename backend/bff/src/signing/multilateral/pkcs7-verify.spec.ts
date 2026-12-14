@@ -33,8 +33,7 @@ describe('verifyDetachedPkcs7', () => {
     rejects(() => verifyDetachedPkcs7(build({ privateKeyPem: other.privateKeyPem }), HASH, certDer));
   });
 
-  it('rechaza un PKCS#7 firmado sobre otro hash aunque el atributo diga el esperado', () => {
-    // El atributo se arma con el hash esperado pero la firma se hizo con otros atributos: se simula alterando un byte de la firma.
+  it('rechaza una firma alterada', () => {
     const bad = Buffer.from(build());
     bad[bad.length - 5] = bad[bad.length - 5]! ^ 0xff;
     rejects(() => verifyDetachedPkcs7(bad, HASH, certDer));
@@ -53,13 +52,8 @@ describe('verifyDetachedPkcs7', () => {
     rejects(() => verifyDetachedPkcs7(build({ eContent: Buffer.from('contenido') }), HASH, certDer));
   });
 
-  it('rechaza un atributo contentType distinto de id-data', () => {
-    rejects(() => verifyDetachedPkcs7(build({ contentTypeOid: '1.2.840.113549.1.7.2' }), HASH, certDer));
-  });
-
-  it('rechaza un messageDigest con dos valores o que no es OCTET STRING', () => {
-    rejects(() => verifyDetachedPkcs7(build({ duplicateDigestValue: true }), HASH, certDer));
-    rejects(() => verifyDetachedPkcs7(build({ digestAsBitString: true }), HASH, certDer));
+  it('rechaza la forma con atributos firmados (el servicio no la acepta)', () => {
+    rejects(() => verifyDetachedPkcs7(build({ withSignedAttrs: true }), HASH, certDer));
   });
 
   it('rechaza basura y un PKCS#7 truncado', () => {

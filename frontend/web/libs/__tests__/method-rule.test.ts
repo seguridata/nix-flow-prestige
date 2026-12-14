@@ -15,7 +15,7 @@ describe("reglas Y/O en la web (ADR-009)", () => {
 
   it("detecta reglas inválidas y el choque autógrafa-después-de-digital en secuencial", () => {
     expect(ruleProblem([["DIGITAL"], ["DIGITAL"]])).toMatch(/dos pasos/);
-    expect(ruleProblem([["MULTILATERAL", "DIGITAL"]])).toMatch(/multilateral/);
+    expect(ruleProblem([["MULTILATERAL", "DIGITAL"]])).toMatch(/firma avanzada/);
     expect(ruleProblem([["DIGITAL"], ["ACCEPT"]])).toBeNull();
     expect(sequentialConflict([[["DIGITAL"]], [["AUTOGRAFA"]]])).toBe(1);
     expect(sequentialConflict([[["AUTOGRAFA"]], [["DIGITAL"]]])).toBeNull();

@@ -79,6 +79,8 @@ x-bff-env: &bff-env
   MULTILATERAL_PASSWORD: ${MULTILATERAL_PASSWORD:-}
   MULTILATERAL_STATUS_BASE_URL: ${MULTILATERAL_STATUS_BASE_URL:-}
   MULTILATERAL_TIMEOUT_MS: ${MULTILATERAL_TIMEOUT_MS:-15000}
+  # Interruptor: `true` apaga recordatorios y escalamientos automáticos (avisos y correos). Recrear bff para cambiarlo.
+  REMINDERS_PAUSED: ${REMINDERS_PAUSED:-false}
   STEP_UP_ENFORCE: "false"
   BIOMETRIC_ENGINE: noop
   # IA (xAI/Grok, backend/bff/src/ai/grok.provider.ts): sin XAI_API_KEY las funciones de IA no responden.

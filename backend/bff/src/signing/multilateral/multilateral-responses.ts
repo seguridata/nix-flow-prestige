@@ -1,11 +1,16 @@
 /**
  * ÚNICO lugar que interpreta las respuestas del servicio multilateral.
  *
- * SUPUESTOS: la colección de Postman no trae respuestas de ejemplo. Las formas de
- * abajo se deducen de los scripts de la colección (`token` con prefijo `Bearer `,
- * `multilateralId`, `hash`, `signature`) y de la lógica del flujo; el resto
- * (estado y PDF final) son suposiciones. Se confirman contra un ambiente de
- * pruebas del servicio; ajustar aquí no toca el resto del código.
+ * Formas confirmadas contra el servicio real (feb.seguridata.com/ssignrest16, dic 2026):
+ *  - login (`POST /user`): `{ userName, email, enabled, token: "Bearer <jwt>" }`.
+ *  - crear (`POST /multilateral/`): `{ multilateralId: <número>, hexHash, hash }` (hash del documento).
+ *  - getHash: `{ hexHash: "<64 hex MAYÚSCULAS>", hash: "<base64>" }`: lo que firma ESTE firmante.
+ *  - update: una evidencia `{ sequence, data, evidenceType: "TSP", ... }` (sello de tiempo de la firma).
+ *  - finalize/{id}/false: arreglo de evidencias: `PDF` (el PDF con las firmas incrustadas) y `NOM2016` (constancia
+ *    NOM-151). `data` viene en base64 aunque la evidencia diga `base64: false`. Repetirlo sobre un proceso cerrado
+ *    devuelve las mismas evidencias.
+ *  - status: `{ documentStatus: "INITIATED" | "CLOSED" }`; no trae el PDF.
+ *  - errores: HTTP 400 `{ errorCode, errorMessage }`.
  */
 
 export type MultilateralState = 'PENDING' | 'COMPLETED' | 'FAILED';
@@ -28,56 +33,67 @@ export function parseLogin(body: unknown): string {
   return token.startsWith('Bearer ') ? token.slice('Bearer '.length) : token;
 }
 
+/** El servicio devuelve el id como número; se guarda como texto. */
 export function parseCreate(body: unknown): string {
-  return text(body, 'multilateralId');
+  const value = obj(body).multilateralId;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+  if (typeof value === 'string' && /^\d+$/.test(value)) return value;
+  throw new UnexpectedResponseError('Falta multilateralId');
 }
 
-/** Hash a firmar: 32 bytes en hexadecimal o en base64. */
+/** Hash a firmar (32 bytes): `hexHash` en hexadecimal o, si falta, `hash` en base64. */
 export function parseHash(body: unknown): Buffer {
-  const value = text(body, 'hash');
-  const bytes = /^[0-9a-f]{64}$/i.test(value) ? Buffer.from(value, 'hex') : Buffer.from(value, 'base64');
+  const hex = obj(body).hexHash;
+  const bytes =
+    typeof hex === 'string' && /^[0-9a-f]{64}$/i.test(hex) ? Buffer.from(hex, 'hex') : Buffer.from(text(body, 'hash'), 'base64');
   if (bytes.length !== 32) throw new UnexpectedResponseError('El hash no mide 32 bytes');
   return bytes;
 }
 
 /**
- * Paso 5. Un cuerpo vacío o sin señales de error es correcto; un 200 con `error`, `errors` o un estado de
- * falla no debe darse por una firma registrada.
+ * Paso 5. El servicio responde con la evidencia (TSP) de la firma registrada; un 200 con `error`, `errors`,
+ * `errorMessage` o un estado de falla no debe darse por una firma registrada.
  */
 export function parseUpdate(body: unknown): void {
   const root = obj(body);
   const errors = root.errors;
   const status = typeof root.status === 'string' ? root.status.toUpperCase() : '';
-  if (root.error || (Array.isArray(errors) && errors.length > 0) || /FAIL|ERR|RECHAZ/.test(status)) {
+  if (root.error || root.errorMessage || (Array.isArray(errors) && errors.length > 0) || /FAIL|ERR|RECHAZ/.test(status)) {
     throw new UnexpectedResponseError('El servicio no registró la firma');
   }
 }
 
-function pdfFrom(body: unknown): Buffer | undefined {
-  const root = obj(body);
-  const candidates = [root.document, root.signedDocument, root.data, obj(root.document).data, obj(root.signedDocument).data];
-  for (const c of candidates) {
-    if (typeof c !== 'string' || !c) continue;
-    const bytes = Buffer.from(c, 'base64');
-    if (bytes.subarray(0, 4).toString('latin1') === '%PDF') return bytes;
+/** Bytes de la primera evidencia `type` del arreglo que devuelve `finalize` que pase `accept`. */
+function evidence(body: unknown, type: string, accept: (bytes: Buffer) => boolean): Buffer | undefined {
+  if (!Array.isArray(body)) return undefined;
+  for (const item of body) {
+    const e = obj(item);
+    if (e.evidenceType !== type || typeof e.data !== 'string' || !e.data) continue;
+    const bytes = Buffer.from(e.data, 'base64');
+    if (accept(bytes)) return bytes;
   }
   return undefined;
 }
 
-export function parseFinalize(body: unknown): { signedPdf?: Buffer } {
-  const signedPdf = pdfFrom(body);
-  return signedPdf ? { signedPdf } : {};
+/**
+ * `signedPdf`: el PDF con las firmas incrustadas. `nom151`: la constancia NOM-151 (evidencia `NOM2016`), un
+ * TimeStampResp RFC 3161 en DER cuyo hash sellado es el SHA-256 de ese PDF.
+ */
+export function parseFinalize(body: unknown): { signedPdf?: Buffer; nom151?: Buffer } {
+  const signedPdf = evidence(body, 'PDF', (b) => b.subarray(0, 5).toString('latin1') === '%PDF-');
+  const nom151 = evidence(body, 'NOM2016', (b) => b[0] === 0x30);
+  return { ...(signedPdf ? { signedPdf } : {}), ...(nom151 ? { nom151 } : {}) };
 }
 
-export function parseStatus(body: unknown): { state: MultilateralState; signedPdf?: Buffer } {
-  const raw = obj(body).status ?? obj(body).state;
-  if (typeof raw !== 'string') throw new UnexpectedResponseError('Falta el estado');
+export function parseStatus(body: unknown): { state: MultilateralState } {
+  const raw = obj(body).documentStatus;
+  if (typeof raw !== 'string' || !raw) throw new UnexpectedResponseError('Falta el estado');
   const value = raw.toUpperCase();
-  const state: MultilateralState = /FAIL|ERR|CANCEL|RECHAZ/.test(value)
+  // Confirmados: INITIATED (abierto) y CLOSED (finalizado). Otros se interpretan por su nombre.
+  const state: MultilateralState = /FAIL|ERR|CANCEL|RECHAZ|REVOK/.test(value)
     ? 'FAILED'
-    : /FINAL|COMPLET|FIRMAD|SIGNED|DONE/.test(value)
+    : /CLOSED|FINAL|COMPLET|FIRMAD|SIGNED|DONE/.test(value)
       ? 'COMPLETED'
       : 'PENDING';
-  const signedPdf = pdfFrom(body);
-  return signedPdf ? { state, signedPdf } : { state };
+  return { state };
 }

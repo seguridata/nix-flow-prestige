@@ -1,4 +1,4 @@
-import { X509Certificate, createVerify, timingSafeEqual } from 'node:crypto';
+import { X509Certificate, constants, publicDecrypt, timingSafeEqual } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import forge from 'node-forge';
 
@@ -8,8 +8,6 @@ type Node = forge.asn1.Asn1;
 
 const OID_DATA = '1.2.840.113549.1.7.1';
 const OID_SIGNED_DATA = '1.2.840.113549.1.7.2';
-const OID_CONTENT_TYPE = '1.2.840.113549.1.9.3';
-const OID_MESSAGE_DIGEST = '1.2.840.113549.1.9.4';
 const OID_SHA256 = '2.16.840.1.101.3.4.2.1';
 const SIGNATURE_ALGORITHMS = ['1.2.840.113549.1.1.1', '1.2.840.113549.1.1.11']; // rsaEncryption, sha256WithRSAEncryption
 
@@ -21,10 +19,15 @@ const der = (node: Node): Buffer => Buffer.from(asn1.toDer(node).getBytes(), 'bi
 const oidOf = (node: Node | undefined): string => asn1.derToOid((node?.value as string) ?? '');
 const children = (node: Node | undefined): Node[] => (Array.isArray(node?.value) ? (node!.value as Node[]) : []);
 
+/** DigestInfo DER de SHA-256 (RFC 8017 §9.2): prefijo fijo seguido de los 32 bytes del hash. */
+const SHA256_DIGEST_INFO_PREFIX = Buffer.from('3031300d060960864801650304020105000420', 'hex');
+
 /**
- * Verifica un PKCS#7 desprendido (RFC 5652) armado en el navegador: el `messageDigest` es EXACTAMENTE el hash que el
- * BFF pidió al servicio, el firmante es el del certificado esperado y la firma RSA-SHA256 sobre el DER de los
- * atributos firmados verifica con la llave pública del certificado. Lanza 400 `INVALID_SIGNATURE` en cualquier otro caso.
+ * Verifica un PKCS#7 desprendido (RFC 5652) armado en el navegador, en la forma que acepta el servicio multilateral:
+ * SIN atributos firmados, con la firma RSA PKCS#1 v1.5 directamente sobre el hash que el BFF pidió al servicio. El
+ * firmante debe ser el del certificado esperado y la firma debe verificar con su llave pública. (Con atributos
+ * firmados el servicio responde «La firma no coincide con la esperada», así que aquí también se rechaza.)
+ * Lanza 400 `INVALID_SIGNATURE` en cualquier otro caso.
  */
 export function verifyDetachedPkcs7(pkcs7: Buffer, expectedHash: Buffer, certificateDer: Buffer): void {
   try {
@@ -61,34 +64,20 @@ function check(pkcs7: Buffer, expectedHash: Buffer, certificateDer: Buffer): voi
   const issuer = tbs[offset + 2];
   const serial = tbs[offset];
 
-  const [, sid, digestAlgorithm, signedAttrs, signatureAlgorithm, signature] = children(children(signerInfos)[0]);
-  if (!sid || !signedAttrs || !signature) throw invalid();
+  const signerInfo = children(children(signerInfos)[0]);
+  if (signerInfo.length !== 5) throw invalid(); // version, sid, digestAlgorithm, signatureAlgorithm, signature
+  const [, sid, digestAlgorithm, signatureAlgorithm, signature] = signerInfo;
+  if (!sid || !signature || signature.type !== Type.OCTETSTRING || signature.constructed) throw invalid();
   const [sidIssuer, sidSerial] = children(sid);
   if (!issuer || !serial || !der(sidIssuer!).equals(der(issuer)) || !der(sidSerial!).equals(der(serial))) throw invalid();
   if (oidOf(children(digestAlgorithm)[0]) !== OID_SHA256) throw invalid();
   if (!SIGNATURE_ALGORITHMS.includes(oidOf(children(signatureAlgorithm)[0]))) throw invalid();
-  if (signedAttrs.tagClass !== Class.CONTEXT_SPECIFIC || signedAttrs.type !== 0) throw invalid();
 
-  const attrs = children(signedAttrs);
-  const find = (type: string) => attrs.filter((a) => oidOf(children(a)[0]) === type);
-  const [digestAttr, ...extraDigests] = find(OID_MESSAGE_DIGEST);
-  const [typeAttr, ...extraTypes] = find(OID_CONTENT_TYPE);
-  if (!digestAttr || extraDigests.length || !typeAttr || extraTypes.length) throw invalid();
-  // Cada atributo lleva exactamente un valor: contentType = id-data y messageDigest un OCTET STRING.
-  const typeValues = children(children(typeAttr)[1]);
-  if (typeValues.length !== 1 || oidOf(typeValues[0]) !== OID_DATA) throw invalid();
-  const digestValues = children(children(digestAttr)[1]);
-  const digestNode = digestValues[0];
-  if (digestValues.length !== 1 || digestNode?.tagClass !== Class.UNIVERSAL || digestNode.type !== Type.OCTETSTRING || digestNode.constructed) {
-    throw invalid();
-  }
-  const digest = Buffer.from(String(digestNode.value), 'binary');
-  if (digest.length !== expectedHash.length || !timingSafeEqual(digest, expectedHash)) throw invalid();
-
-  // La firma cubre el DER de los atributos como SET (RFC 5652 §5.4).
-  const signedBytes = der(asn1.create(Class.UNIVERSAL, Type.SET, true, attrs));
-  const ok = createVerify('sha256')
-    .update(signedBytes)
-    .verify(new X509Certificate(certificateDer).publicKey, Buffer.from(String(signature.value), 'binary'));
-  if (!ok) throw invalid();
+  // RSA PKCS#1 v1.5: al descifrar con la llave pública queda el DigestInfo, que debe ser EXACTAMENTE el del hash.
+  const recovered = publicDecrypt(
+    { key: new X509Certificate(certificateDer).publicKey, padding: constants.RSA_PKCS1_PADDING },
+    Buffer.from(String(signature.value), 'binary'),
+  );
+  const expected = Buffer.concat([SHA256_DIGEST_INFO_PREFIX, expectedHash]);
+  if (recovered.length !== expected.length || !timingSafeEqual(recovered, expected)) throw invalid();
 }

@@ -67,6 +67,22 @@ describe('canal worker->BFF atado al tenant', () => {
     expect(prisma.userNotification.create).not.toHaveBeenCalled();
   });
 
+  it('con REMINDERS_PAUSED=true el nudge no notifica, no envía correo ni cuenta', async () => {
+    const { svc, prisma, mail } = make();
+    process.env.REMINDERS_PAUSED = 'true';
+    try {
+      for (const kind of ['REMINDER', 'ESCALATION'] as const) {
+        await expect(svc.nudge({ tenantId: 'acme', signatureRequestId: 'sr-1', kind, ratio: 0.5 })).resolves.toMatchObject({ skipped: true, paused: true });
+      }
+    } finally {
+      delete process.env.REMINDERS_PAUSED;
+    }
+    expect(prisma.userNotification.create).not.toHaveBeenCalled();
+    expect(prisma.humanTask.update).not.toHaveBeenCalled();
+    expect(mail.sendReminder).not.toHaveBeenCalled();
+    expect(mail.sendEscalation).not.toHaveBeenCalled();
+  });
+
   it('seed-tasks con tenant ajeno => 403 sin crear tareas', async () => {
     const { svc, prisma } = make();
     await expect(

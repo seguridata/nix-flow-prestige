@@ -62,6 +62,9 @@ export function isAlreadyStarted(error: unknown): boolean {
   return e?.name === 'WorkflowExecutionAlreadyStartedError' || /already started/i.test(e?.message ?? '');
 }
 
+/** `REMINDERS_PAUSED=true` (se lee en cada llamada, basta recrear el contenedor para cambiarlo). */
+export const remindersPaused = () => process.env.REMINDERS_PAUSED === 'true';
+
 @Injectable()
 export class WorkflowService {
   private readonly log = new Logger(WorkflowService.name);
@@ -551,6 +554,12 @@ export class WorkflowService {
    * los reintentos de Temporal gracias a la ventana `NUDGE_DEDUPE_MS`.
    */
   async nudge(cmd: NudgeCommand) {
+    // Interruptor de operación: `REMINDERS_PAUSED=true` apaga recordatorios y escalamientos (avisos, correos y
+    // contadores) sin tocar los workflows; el timer que dispara mientras está apagado se pierde, no se acumula.
+    if (remindersPaused()) {
+      this.log.log(`Recordatorio ${cmd.kind} de ${cmd.signatureRequestId} omitido: REMINDERS_PAUSED=true`);
+      return { skipped: true as const, paused: true as const, reminded: 0, escalated: 0 };
+    }
     const tenant = await this.tenantOfRequest(cmd.signatureRequestId);
     if (!tenant) return { skipped: true as const, reminded: 0, escalated: 0 };
     if (cmd.tenantId && cmd.tenantId !== tenant) throw new ForbiddenException('El tenant no corresponde a la solicitud');

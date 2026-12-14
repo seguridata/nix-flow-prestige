@@ -20,7 +20,9 @@ Qué hay: el tenant se fija por consulta (`src/prisma/rls.ts`) y Postgres filtra
   `RLS_CHILD_MODELS` y dale política por su padre. `src/prisma/rls.sweep.spec.ts` falla si falta.
 
 ## Probar contra Postgres real
-`src/prisma/rls.pg.spec.ts` (se omite sin base): ver el encabezado del archivo.
+`src/prisma/rls.pg.spec.ts` (mecánica de RLS) y `src/signature-requests/sign-methods.rls.pg.spec.ts` (firmas PASSKEY,
+AUTÓGRAFA y BIOMETRÍA de punta a punta, sello RFC 3161 por evento con TSA local y carreras P2002). Se omiten sin base;
+el CI las corre en el paso «RLS en Postgres real». Ver el encabezado de cada archivo. Nunca contra una base compartida.
 
 ## Notas del despliegue en el servidor de desarrollo (Supabase)
 - Pooler de Supabase: el usuario lleva el sufijo del proyecto (`prestige_app.<ref>`); se probó en el puerto 5432 (modo sesión).

@@ -21,18 +21,22 @@ function stubFetch(handler: Handler) {
   return fn;
 }
 
-/** Servicio simulado: login + los pasos del flujo con las formas supuestas de `multilateral-responses.ts`. */
+const PDF_EVIDENCE = { sequence: '1', data: Buffer.from('%PDF-1.7 firmado').toString('base64'), evidenceType: 'PDF', base64: false, info: '' };
+const NOM_EVIDENCE = { sequence: '1', data: Buffer.from([0x30, 0x03, 0x02, 0x01, 0x00]).toString('base64'), evidenceType: 'NOM2016', base64: false, info: '' };
+
+/** Servicio simulado con las formas que devolvió el servicio real (ver `multilateral-responses.ts`). */
 function happyService(overrides: Record<string, Handler> = {}) {
   const token = jwt();
   return stubFetch((url, init) => {
     for (const [fragment, h] of Object.entries(overrides)) if (url.includes(fragment)) return h(url, init);
-    if (url.includes('/user?')) return json(200, { token: `Bearer ${token}` });
-    if (url.endsWith('/multilateral/')) return json(200, { multilateralId: 'ml-1' });
-    if (url.includes('/multilateral/getHash/')) return json(200, { hash: 'ab'.repeat(32) });
-    if (url.includes('/multilateral/update/')) return json(200, {});
-    if (url.includes('/multilateral/finalize/'))
-      return json(200, { document: { base64: true, data: Buffer.from('%PDF-1.7 firmado').toString('base64') } });
-    if (url.includes('/multilateral/status/')) return json(200, { status: 'FINALIZADO' });
+    if (url.includes('/user?')) return json(200, { userName: 'u', enabled: true, token: `Bearer ${token}` });
+    if (url.endsWith('/multilateral/')) return json(200, { multilateralId: 4321, hexHash: 'CD'.repeat(32), hash: 'x' });
+    if (url.includes('/multilateral/getHash/'))
+      return json(200, { hexHash: 'AB'.repeat(32), hash: Buffer.from('ab'.repeat(32), 'hex').toString('base64') });
+    if (url.includes('/multilateral/update/'))
+      return json(200, { sequence: '9', data: 'dHNw', evidenceType: 'TSP', base64: false, info: '' });
+    if (url.includes('/multilateral/finalize/')) return json(200, [PDF_EVIDENCE, NOM_EVIDENCE]);
+    if (url.includes('/multilateral/status/')) return json(200, { documentStatus: 'CLOSED' });
     return json(404, {});
   });
 }
@@ -65,7 +69,7 @@ describe('MultilateralClient', () => {
   it('sin configuración lanza MULTILATERAL_NOT_CONFIGURED y no llama a la red', async () => {
     delete process.env.MULTILATERAL_BASE_URL;
     const fetchMock = happyService();
-    await expect(new MultilateralClient().createProcess('a.pdf', Buffer.from('x'))).rejects.toMatchObject({
+    await expect(new MultilateralClient().createProcess('a.pdf', Buffer.from('x'), 2)).rejects.toMatchObject({
       response: { error: 'MULTILATERAL_NOT_CONFIGURED' },
     });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -74,7 +78,7 @@ describe('MultilateralClient', () => {
   it('inicia sesión una sola vez para dos operaciones mientras el token no caduque', async () => {
     const fetchMock = happyService();
     const client = new MultilateralClient();
-    await client.createProcess('a.pdf', Buffer.from('x'));
+    await client.createProcess('a.pdf', Buffer.from('x'), 2);
     await client.getHash('ml-1', Buffer.from('cert'));
     const logins = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/user?'));
     expect(logins).toHaveLength(1);
@@ -94,23 +98,41 @@ describe('MultilateralClient', () => {
           first = false;
           return json(401, {});
         }
-        return json(200, { multilateralId: 'ml-2' });
+        return json(200, { multilateralId: 77 });
       },
     });
-    const out = await new MultilateralClient().createProcess('a.pdf', Buffer.from('x'));
-    expect(out.processId).toBe('ml-2');
+    const out = await new MultilateralClient().createProcess('a.pdf', Buffer.from('x'), 2);
+    expect(out.processId).toBe('77');
     expect(fetchMock.mock.calls.filter((c) => String(c[0]).includes('/user?'))).toHaveLength(2);
   });
 
-  it('createProcess manda el PDF en base64 y devuelve processId', async () => {
+  it('createProcess manda el PDF en base64 con los campos que exige el servicio y devuelve el id como texto', async () => {
     const fetchMock = happyService();
-    const out = await new MultilateralClient().createProcess('contrato.pdf', Buffer.from('%PDF-1.7 hola'));
-    expect(out).toEqual({ processId: 'ml-1' });
+    const out = await new MultilateralClient().createProcess('contrato.pdf', Buffer.from('%PDF-1.7 hola'), 3);
+    expect(out).toEqual({ processId: '4321' });
     const call = fetchMock.mock.calls.find((c) => String(c[0]).endsWith('/multilateral/'))!;
     expect((call[1] as RequestInit).method).toBe('POST');
     expect(bodyOf(call)).toEqual({
       data: 'contrato.pdf',
-      document2Sign: { base64: true, data: Buffer.from('%PDF-1.7 hola').toString('base64') },
+      document2Sign: { base64: true, data: Buffer.from('%PDF-1.7 hola').toString('base64'), name: 'contrato.pdf' },
+      hashAlg: 'SHA256',
+      processType: 'PDF',
+      totalSigners: 3,
+    });
+  });
+
+  it('createProcess no llama al servicio sin un número de firmantes válido', async () => {
+    const fetchMock = happyService();
+    for (const n of [0, -1, 1.5, Number.NaN]) {
+      await expect(new MultilateralClient().createProcess('a.pdf', Buffer.from('x'), n)).rejects.toBeInstanceOf(RangeError);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('createProcess rechaza un id que no es número', async () => {
+    happyService({ '/multilateral/': (url) => (url.endsWith('/multilateral/') ? json(200, { multilateralId: 'abc' }) : json(404, {})) });
+    await expect(new MultilateralClient().createProcess('a.pdf', Buffer.from('x'), 1)).rejects.toMatchObject({
+      response: { error: 'MULTILATERAL_REJECTED' },
     });
   });
 
@@ -124,6 +146,12 @@ describe('MultilateralClient', () => {
     });
   });
 
+  it('getHash usa `hash` en base64 si no viene `hexHash`', async () => {
+    happyService({ '/multilateral/getHash/': () => json(200, { hash: Buffer.from('cd'.repeat(32), 'hex').toString('base64') }) });
+    const hash = await new MultilateralClient().getHash('ml-1', Buffer.from('c'));
+    expect(hash.toString('hex')).toBe('cd'.repeat(32));
+  });
+
   it('registerSignature manda serial y firma en base64 con nombre', async () => {
     const fetchMock = happyService();
     await new MultilateralClient().registerSignature('ml-1', { serial: '12345', pkcs7: Buffer.from('p7'), name: 'Firma.pdf' });
@@ -134,15 +162,19 @@ describe('MultilateralClient', () => {
     });
   });
 
-  it('registerSignature acepta un 200 vacío o con estado correcto', async () => {
-    happyService({ '/multilateral/update/': () => json(200, { status: 'OK' }) });
+  it('registerSignature acepta la evidencia TSP del servicio o un 200 vacío', async () => {
+    happyService();
+    await expect(
+      new MultilateralClient().registerSignature('ml-1', { serial: '1', pkcs7: Buffer.from('p7'), name: 'F.pdf' }),
+    ).resolves.toBeUndefined();
+    happyService({ '/multilateral/update/': () => new Response('', { status: 200 }) });
     await expect(
       new MultilateralClient().registerSignature('ml-1', { serial: '1', pkcs7: Buffer.from('p7'), name: 'F.pdf' }),
     ).resolves.toBeUndefined();
   });
 
   it('registerSignature rechaza un 200 cuyo cuerpo declara un error', async () => {
-    for (const body of [{ error: 'firma inválida' }, { errors: ['x'] }, { status: 'ERROR' }, { status: 'FAILED' }]) {
+    for (const body of [{ error: 'firma inválida' }, { errorMessage: 'x' }, { errors: ['x'] }, { status: 'ERROR' }, { status: 'FAILED' }]) {
       happyService({ '/multilateral/update/': () => json(200, body) });
       await expect(
         new MultilateralClient().registerSignature('ml-1', { serial: '1', pkcs7: Buffer.from('p7'), name: 'F.pdf' }),
@@ -150,10 +182,15 @@ describe('MultilateralClient', () => {
     }
   });
 
-  it('finalize usa GET con /false y devuelve el PDF firmado', async () => {
+  it('finalize usa GET con /false y devuelve la evidencia PDF', async () => {
     const fetchMock = happyService();
     const out = await new MultilateralClient().finalize('ml-1');
     expect(out.signedPdf?.toString()).toBe('%PDF-1.7 firmado');
+    expect(out.nom151?.equals(Buffer.from([0x30, 0x03, 0x02, 0x01, 0x00]))).toBe(true);
+    happyService({ '/multilateral/finalize/': () => json(200, [{ ...NOM_EVIDENCE, data: Buffer.from('no es DER').toString('base64') }]) });
+    expect(await new MultilateralClient().finalize('ml-1')).toEqual({});
+    happyService({ '/multilateral/finalize/': () => json(200, [{ ...PDF_EVIDENCE, data: Buffer.from('no es pdf').toString('base64') }]) });
+    expect(await new MultilateralClient().finalize('ml-1')).toEqual({});
     const call = fetchMock.mock.calls.find((c) => String(c[0]).includes('/multilateral/finalize/'))!;
     expect(String(call[0])).toBe(`${BASE}/multilateral/finalize/ml-1/false`);
     expect((call[1] as RequestInit).method).toBe('GET');
@@ -166,11 +203,14 @@ describe('MultilateralClient', () => {
       `${STATUS_BASE}/multilateral/status/ml-1`,
     );
 
-    happyService({ '/status/': () => json(200, { status: 'EN PROCESO' }) });
+    happyService({ '/status/': () => json(200, { documentStatus: 'INITIATED' }) });
     expect((await new MultilateralClient().status('ml-1')).state).toBe('PENDING');
 
-    happyService({ '/status/': () => json(200, { status: 'ERROR' }) });
+    happyService({ '/status/': () => json(200, { documentStatus: 'CANCELED' }) });
     expect((await new MultilateralClient().status('ml-1')).state).toBe('FAILED');
+
+    happyService({ '/status/': () => json(200, { status: 'CLOSED' }) });
+    await expect(new MultilateralClient().status('ml-1')).rejects.toMatchObject({ response: { error: 'MULTILATERAL_REJECTED' } });
   });
 
   it('agota el tiempo y lanza MULTILATERAL_UNAVAILABLE', async () => {
@@ -184,7 +224,7 @@ describe('MultilateralClient', () => {
     );
     process.env.MULTILATERAL_TIMEOUT_MS = '30';
     const started = Date.now();
-    await expect(new MultilateralClient().createProcess('a.pdf', Buffer.from('x'))).rejects.toMatchObject({
+    await expect(new MultilateralClient().createProcess('a.pdf', Buffer.from('x'), 2)).rejects.toMatchObject({
       response: { error: 'MULTILATERAL_UNAVAILABLE' },
     });
     expect(Date.now() - started).toBeLessThan(1000);
@@ -222,7 +262,7 @@ describe('MultilateralClient', () => {
     stubFetch(() => json(401, { message: `credenciales ${USER}/${PASS} inválidas` }));
     let caught: unknown;
     try {
-      await new MultilateralClient().createProcess('a.pdf', Buffer.from('x'));
+      await new MultilateralClient().createProcess('a.pdf', Buffer.from('x'), 2);
     } catch (e) {
       caught = e;
     }

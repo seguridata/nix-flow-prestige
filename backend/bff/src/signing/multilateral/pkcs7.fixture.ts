@@ -1,8 +1,11 @@
-import { createPrivateKey, sign } from 'node:crypto';
+import { constants, createPrivateKey, privateEncrypt, sign } from 'node:crypto';
 import forge from 'node-forge';
 import { X509Certificate } from 'node:crypto';
 
-/** Solo para pruebas: arma el PKCS#7 desprendido que arma el navegador, con una llave que el test posee. */
+/**
+ * Solo para pruebas: arma el PKCS#7 desprendido que arma el navegador (sin atributos firmados, firma RSA directa sobre
+ * el hash), con una llave que el test posee.
+ */
 
 const { asn1 } = forge;
 const { Class, Type } = asn1;
@@ -39,29 +42,23 @@ export interface BuildOptions {
   embed?: Buffer | null;
   /** Variantes malformadas (bien firmadas) para probar el verificador. */
   eContent?: Buffer;
-  contentTypeOid?: string;
-  /** Agrega un segundo valor al atributo messageDigest. */
-  duplicateDigestValue?: boolean;
-  /** Codifica el messageDigest como BIT STRING en vez de OCTET STRING. */
-  digestAsBitString?: boolean;
+  /** Forma con atributos firmados (contentType, signingTime, messageDigest): la que el servicio rechaza. */
+  withSignedAttrs?: boolean;
 }
+
+const SHA256_DIGEST_INFO_PREFIX = Buffer.from('3031300d060960864801650304020105000420', 'hex');
 
 export function buildClientPkcs7(opts: BuildOptions): Buffer {
   const certDer = new X509Certificate(opts.certificatePem).raw;
-  const digestValue = opts.digestAsBitString
-    ? asn1.create(Class.UNIVERSAL, Type.BITSTRING, false, String.fromCharCode(0) + opts.hash.toString('binary'))
-    : octets(opts.hash.toString('binary'));
-  const digestAttr = opts.duplicateDigestValue
-    ? seq([oid(OID.messageDigest), set([digestValue, octets(opts.hash.toString('binary'))])])
-    : attribute(OID.messageDigest, digestValue);
-  const attrs = [
-    attribute(OID.contentType, oid(opts.contentTypeOid ?? OID.data)),
-    attribute(OID.signingTime, asn1.create(Class.UNIVERSAL, Type.UTCTIME, false, asn1.dateToUtcTime(opts.at ?? new Date()))),
-    digestAttr,
-  ].sort((a, b) => Buffer.compare(Buffer.from(der(a), 'binary'), Buffer.from(der(b), 'binary')));
-
   const key = createPrivateKey(opts.privateKeyPem);
-  const signature = sign('sha256', Buffer.from(der(set(attrs)), 'binary'), key);
+  const attrs = [
+    attribute(OID.contentType, oid(OID.data)),
+    attribute(OID.signingTime, asn1.create(Class.UNIVERSAL, Type.UTCTIME, false, asn1.dateToUtcTime(opts.at ?? new Date()))),
+    attribute(OID.messageDigest, octets(opts.hash.toString('binary'))),
+  ].sort((a, b) => Buffer.compare(Buffer.from(der(a), 'binary'), Buffer.from(der(b), 'binary')));
+  const signature = opts.withSignedAttrs
+    ? sign('sha256', Buffer.from(der(set(attrs)), 'binary'), key)
+    : privateEncrypt({ key, padding: constants.RSA_PKCS1_PADDING }, Buffer.concat([SHA256_DIGEST_INFO_PREFIX, opts.hash]));
 
   const cert = asn1.fromDer(forge.util.createBuffer(certDer.toString('binary')));
   const tbs = (cert.value as Node[])[0]!.value as Node[];
@@ -72,7 +69,7 @@ export function buildClientPkcs7(opts: BuildOptions): Buffer {
     int(1),
     seq([tbs[offset + 2]!, tbs[offset]!]),
     algorithm(OID.sha256),
-    tagged(0, attrs),
+    ...(opts.withSignedAttrs ? [tagged(0, attrs)] : []),
     algorithm(OID.rsa),
     octets(signature.toString('binary')),
   ]);

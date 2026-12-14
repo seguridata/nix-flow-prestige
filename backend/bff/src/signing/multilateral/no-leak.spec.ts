@@ -61,7 +61,7 @@ function stubService(routes: Record<string, Route> = {}) {
       const url = String(input);
       for (const [fragment, route] of Object.entries(routes)) if (url.includes(fragment)) return route(url, init);
       if (url.includes('/user?')) return json(200, { token: `Bearer ${jwt()}` });
-      if (url.includes('/status/')) return json(200, { status: 'EN PROCESO' });
+      if (url.includes('/status/')) return json(200, { documentStatus: 'INITIATED' });
       if (url.includes('/update/')) return json(200, {});
       return json(404, {});
     }),
