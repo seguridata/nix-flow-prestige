@@ -6,7 +6,9 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { TenantQuotaService } from '../tenant-quotas/tenant-quota.service';
 import { createHash, randomBytes } from 'crypto';
 import QRCode from 'qrcode';
 import type {
@@ -161,6 +163,7 @@ export class SignatureRequestsService {
     private readonly idCapture: IdCaptureService,
     private readonly proofs: CeremonyProofsService,
     private readonly sessions: SigningSessionService,
+    @Optional() private readonly quotas?: TenantQuotaService,
   ) {}
 
   consentText() {
@@ -366,6 +369,7 @@ export class SignatureRequestsService {
     otpChannel?: OtpChannel;
     requireIdScan?: boolean;
   }, source?: { documentTemplateId: string }) {
+    await this.quotas?.assertCanCreateSignatureRequest(body.tenantId);
     // Only a trusted in-process caller can supply `source`; arbitrary fields
     // such as processKey/flowKey in the HTTP body cannot select an execution.
     const templateProcess = source

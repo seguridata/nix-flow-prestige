@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { RlsSystemForPlatformAdmin } from '../prisma/rls-tenant.interceptor';
 import { ApiTags } from '@nestjs/swagger';
 import {
@@ -19,6 +19,8 @@ import type { AuthenticatedUser } from '../auth/jwt-auth.guard';
 import { PageQueryDto } from '../common/pagination';
 import { ControlPlaneService, isPlatformAdmin } from './control-plane.service';
 import { SloService } from './slo.service';
+import { TenantQuotaService } from '../tenant-quotas/tenant-quota.service';
+import { TENANT_QUOTAS_KEY } from '../tenant-quotas/tenant-quotas';
 
 const SLUG = /^[a-z0-9-]{3,40}$/;
 const PRINCIPAL = /^[A-Za-z0-9._@+-]{1,120}$/;
@@ -68,6 +70,7 @@ export class ControlPlaneController {
   constructor(
     private readonly cp: ControlPlaneService,
     private readonly slo: SloService,
+    private readonly quotaService: TenantQuotaService,
   ) {}
 
   /** Solo operador de plataforma (rol `platform_admin`). */
@@ -142,7 +145,18 @@ export class ControlPlaneController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     await this.cp.assertOwnTenant(tenant, user);
+    // Las cuotas las fija el operador de la plataforma: un admin del tenant no puede subirse su propio límite.
+    if (body.key === TENANT_QUOTAS_KEY && !isPlatformAdmin(user)) {
+      throw new ForbiddenException('Solo el operador de la plataforma cambia las cuotas del tenant');
+    }
     return this.cp.setPolicy(tenant, body.key, body.value, user.actorId);
+  }
+
+  /** Cuotas del tenant y su uso actual (miembros activos, solicitudes del mes y bytes guardados). */
+  @Get('tenants/:tenant/quotas')
+  async quotas(@Param('tenant') tenant: string, @CurrentUser() user: AuthenticatedUser) {
+    await this.cp.assertOwnTenant(tenant, user);
+    return this.quotaService.summary(tenant);
   }
 
   @Get('tenants/:tenant/catalogs')

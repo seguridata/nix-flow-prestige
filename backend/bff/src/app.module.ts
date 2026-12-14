@@ -10,6 +10,7 @@ import { PrestigeThrottlerGuard } from './common/throttle-tracker';
 import { IdempotencyInterceptor } from './common/idempotency.interceptor';
 import { genReqId, ignoreHealthLog, logCustomProps } from './common/log-context';
 import { PrismaModule } from './prisma/prisma.module';
+import { TenantQuotasModule } from './tenant-quotas/tenant-quotas.module';
 import { RedisModule } from './redis/redis.module';
 import { AuthModule } from './auth/auth.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -75,6 +76,7 @@ class ThrottleGuardModule {}
     THROTTLER,
     ScheduleModule.forRoot(),
     PrismaModule,
+    TenantQuotasModule,
     RedisModule,
     StorageModule,
     AuthModule,
