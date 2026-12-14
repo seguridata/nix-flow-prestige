@@ -45,7 +45,7 @@ describe("toggleMethod", () => {
   });
 
   it("el aviso explica la implicación", () => {
-    expect(MULTILATERAL_WARNING.title).toMatch(/multilateral/i);
+    expect(MULTILATERAL_WARNING.title).toMatch(/firma avanzada/i);
     expect(MULTILATERAL_WARNING.body).toMatch(/certificado propio/i);
     expect(MULTILATERAL_WARNING.body).toMatch(/otros métodos/i);
   });
