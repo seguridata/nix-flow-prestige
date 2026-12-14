@@ -404,7 +404,7 @@ export class SignatureRequestsService {
       const multilateral = this.signing.capabilities().find((c) => c.method === 'MULTILATERAL');
       if (multilateral && multilateral.configured === false) {
         throw new BadRequestException(
-          'El método MULTILATERAL no está disponible: el servicio de firma multilateral no está configurado',
+          'La firma avanzada (MULTILATERAL) no está disponible: el servicio no está configurado',
         );
       }
     }
@@ -915,7 +915,7 @@ export class SignatureRequestsService {
       throw new ConflictException({ error: 'SIGNER_DONE', message: 'Este firmante ya actuó en la solicitud' });
     }
     if (!request.methods.includes('MULTILATERAL')) {
-      throw new BadRequestException('La solicitud no admite la firma multilateral');
+      throw new BadRequestException('La solicitud no admite la firma avanzada');
     }
     if (request.order === 'SECUENCIAL') {
       const pendingBefore = request.signers.filter((s) => s.sortOrder < signer.sortOrder).some((s) => s.status === 'PENDIENTE');

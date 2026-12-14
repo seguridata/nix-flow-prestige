@@ -36,7 +36,7 @@ describe("useMethodToggle + MultilateralWarningDialog", () => {
 
   it("elegir Multilateral muestra el aviso y no cambia la lista todavía", () => {
     render(<Harness />);
-    fireEvent.click(screen.getByRole("button", { name: "Multilateral" }));
+    fireEvent.click(screen.getByRole("button", { name: "Firma avanzada" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByText(/certificado propio/i)).toBeInTheDocument();
     expect(methods()).toBe("DIGITAL");
@@ -44,7 +44,7 @@ describe("useMethodToggle + MultilateralWarningDialog", () => {
 
   it("cancelar revierte: la lista queda igual y el aviso se cierra", async () => {
     render(<Harness initial={["DIGITAL", "ACCEPT"]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Multilateral" }));
+    fireEvent.click(screen.getByRole("button", { name: "Firma avanzada" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(methods()).toBe("DIGITAL,ACCEPT");
@@ -52,8 +52,8 @@ describe("useMethodToggle + MultilateralWarningDialog", () => {
 
   it("aceptar deja solo Multilateral", async () => {
     render(<Harness initial={["DIGITAL", "ACCEPT"]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Multilateral" }));
-    fireEvent.click(screen.getByRole("button", { name: "Sí, usar firma multilateral" }));
+    fireEvent.click(screen.getByRole("button", { name: "Firma avanzada" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sí, usar firma avanzada" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(methods()).toBe("MULTILATERAL");
   });
@@ -67,7 +67,7 @@ describe("useMethodToggle + MultilateralWarningDialog", () => {
 
   it("cerrar el aviso con Escape también revierte", async () => {
     render(<Harness />);
-    fireEvent.click(screen.getByRole("button", { name: "Multilateral" }));
+    fireEvent.click(screen.getByRole("button", { name: "Firma avanzada" }));
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(methods()).toBe("DIGITAL");
