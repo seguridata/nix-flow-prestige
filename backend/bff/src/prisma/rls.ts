@@ -119,8 +119,15 @@ export function platformAwareTenant(found: ReadonlySet<string>, requestTenant: s
 /** Hijas sin `tenantId`: su política depende de la fila padre, así que también necesitan el tenant de la petición. */
 export const RLS_CHILD_MODELS: ReadonlySet<string> = new Set(['Signer', 'ConsentAcceptance', 'SignatureEventTimestamp', 'WebhookDelivery']);
 
-/** Modelos cuyo `tenantId` es el UUID del tenant y no el slug de la sesión. */
-const UUID_TENANT_MODELS: ReadonlySet<string> = new Set(['TenantMembership', 'Policy']);
+/**
+ * Modelos cuyo `tenantId` es el UUID del tenant y no el slug de la sesión: los que tienen la relación con `Tenant`
+ * (hoy TenantMembership, Policy y CatalogEntry). Se deriva del esquema para que un modelo nuevo no quede fuera.
+ */
+export const UUID_TENANT_MODELS: ReadonlySet<string> = new Set(
+  Prisma.dmmf.datamodel.models
+    .filter((m) => m.fields.some((f) => f.kind === 'object' && f.type === 'Tenant' && f.relationFromFields?.includes('tenantId')))
+    .map((m) => m.name),
+);
 
 const BYPASS = 'bypass';
 /** Lo que se fija: `bypass` dentro de `runAsSystem`; si no, el tenant (o nada: falla cerrado). */
@@ -129,7 +136,7 @@ export function desired(argsTenant: string | undefined, model?: string): string 
   const ctx = store.getStore();
   const request = ctx?.tenant;
   // La petición ya sabe su tenant (el de la sesión): una consulta que pida otro es un intento de cruzar tenants, aunque
-  // el código la haya armado bien. TenantMembership y Policy guardan el UUID del tenant, no el slug: ahí se compara con
+  // el código la haya armado bien. TenantMembership, Policy y CatalogEntry guardan el UUID del tenant, no el slug: ahí se compara con
   // el UUID de la petición cuando la entrada lo conoce (las rutas autenticadas siempre).
   if (request && argsTenant) {
     const uuidModel = model !== undefined && UUID_TENANT_MODELS.has(model);
