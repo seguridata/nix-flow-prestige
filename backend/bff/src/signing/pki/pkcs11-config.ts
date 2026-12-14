@@ -7,11 +7,15 @@ export interface Pkcs11Config {
   keyLabel: string;
 }
 
+/** Marcador de `PKCS11_KEY_LABEL` que se sustituye por el tenant: una llave (y su certificado) por tenant en el HSM. */
+export const TENANT_PLACEHOLDER = '{tenant}';
+
 /**
  * Lee la configuración del HSM. Falta un dato → no hay firma.
- * No inventa módulo, slot, PIN ni etiqueta.
+ * No inventa módulo, slot, PIN ni etiqueta. Si la etiqueta lleva `{tenant}`, cada tenant firma con su propia llave
+ * (`prestige-{tenant}` → `prestige-acme`) y sin tenant no se firma.
  */
-export function readPkcs11Config(env: NodeJS.ProcessEnv): Pkcs11Config {
+export function readPkcs11Config(env: NodeJS.ProcessEnv, tenantId?: string): Pkcs11Config {
   const modulePath = env.PKCS11_MODULE?.trim() ?? '';
   const pin = env.PKCS11_PIN?.trim() ?? '';
   const keyLabel = env.PKCS11_KEY_LABEL?.trim() ?? '';
@@ -31,6 +35,15 @@ export function readPkcs11Config(env: NodeJS.ProcessEnv): Pkcs11Config {
   }
   if (!/^\d+$/.test(slotRaw)) {
     throw new ServiceUnavailableException('PKCS11_SLOT tiene que ser un entero mayor o igual que 0.');
+  }
+  if (keyLabel.includes(TENANT_PLACEHOLDER)) {
+    const tenant = tenantId?.trim() ?? '';
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(tenant)) {
+      throw new ServiceUnavailableException(
+        'PKCS11_KEY_LABEL es por tenant ({tenant}) y la firma no trae un tenant válido: no se elige la llave de otro.',
+      );
+    }
+    return { modulePath, slot: Number(slotRaw), pin, keyLabel: keyLabel.split(TENANT_PLACEHOLDER).join(tenant) };
   }
   return { modulePath, slot: Number(slotRaw), pin, keyLabel };
 }

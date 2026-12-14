@@ -51,7 +51,13 @@ x-bff-env: &bff-env
   REDIS_URL: redis://prestige-redis:6379
   CORS_ORIGINS: ${WEB_PUBLIC_URL:?}
   PUBLIC_WEB_URL: ${WEB_PUBLIC_URL:?}
-  KEY_CUSTODIAN: software
+  # software = CA interna (PKCS#12 por tenant en el volumen de la PKI). pkcs11 = HSM: requiere imagen con graphene-pk11 y
+  # el módulo del fabricante (deploy/k8s/overlays/pkcs11). PKCS11_KEY_LABEL admite {tenant}: una llave por tenant.
+  KEY_CUSTODIAN: ${KEY_CUSTODIAN:-software}
+  PKCS11_MODULE: ${PKCS11_MODULE:-}
+  PKCS11_SLOT: ${PKCS11_SLOT:-}
+  PKCS11_PIN: ${PKCS11_PIN:-}
+  PKCS11_KEY_LABEL: ${PKCS11_KEY_LABEL:-}
   PKI_DIR: ./pki
   PKI_PASSPHRASE: ${PKI_PASSPHRASE:?}
   # TSA RFC 3161 de SeguriData (PSC). En producción el BFF no arranca sin ella ni con una TSA pública de terceros.
