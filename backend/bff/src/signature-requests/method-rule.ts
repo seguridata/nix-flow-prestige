@@ -40,10 +40,6 @@ export function validateRule(rule: MethodRule, requestMethods: readonly Signatur
     }
     return unique;
   });
-  // Fase 1: MULTILATERAL es todo o nada también dentro de la regla.
-  if (seen.has('MULTILATERAL') && (clean.length > 1 || clean[0]!.length > 1)) {
-    throw ruleError('MULTILATERAL_EXCLUSIVE', 'La firma multilateral no se puede combinar con otros métodos en la regla de un firmante');
-  }
   if (clean.length > 1 && clean.some((step) => step.some((m) => ASYNC_METHODS.includes(m)))) {
     throw ruleError('INVALID_METHOD_RULE', `La biometría no puede ser parte de una regla de varios pasos (${who})`);
   }
@@ -51,23 +47,34 @@ export function validateRule(rule: MethodRule, requestMethods: readonly Signatur
 }
 
 const isVisualOnly = (step: readonly SignatureMethod[]) => step.every((m) => VISUAL_STAMP_METHODS.includes(m));
-const requiresDigital = (rule: MethodRule) => rule.some((step) => step.length > 0 && step.every((m) => PADES_METHODS.includes(m)));
+/**
+ * Métodos tras los cuales ya no se puede estampar: un PAdES (el estampado lo invalidaría) y la firma avanzada (el
+ * servicio remoto ya tiene su copia del PDF y al cerrar entrega la suya).
+ */
+const LOCKS_PDF: readonly SignatureMethod[] = [...PADES_METHODS, 'MULTILATERAL'];
+const locksPdf = (rule: MethodRule) => rule.some((step) => step.length > 0 && step.every((m) => LOCKS_PDF.includes(m)));
 
 /**
- * En SECUENCIAL, un firmante que exige un paso solo visual (AUTÓGRAFA) después de alguien que exige DIGITAL nunca
- * podría cumplirlo: el estampado invalidaría el PAdES. Se rechaza al crear.
+ * En SECUENCIAL, un firmante que exige un paso solo visual (AUTÓGRAFA) después de alguien que exige DIGITAL o firma
+ * avanzada nunca podría cumplirlo: el estampado invalidaría el PAdES o se perdería en el PDF que entrega el servicio
+ * de firma avanzada. Se rechaza al crear.
  */
 export function assertRulesSatisfiable(order: string, rules: { who: string; rule: MethodRule }[]): void {
   if (order !== 'SECUENCIAL') return;
-  let digitalBefore: string | null = null;
+  let lockedBy: { who: string; how: string } | null = null;
   for (const { who, rule } of rules) {
-    if (digitalBefore && rule.some(isVisualOnly)) {
+    if (lockedBy && rule.some(isVisualOnly)) {
       throw ruleError(
         'RULE_UNSATISFIABLE',
-        `${who} debe firmar con autógrafa después de que ${digitalBefore} firme digitalmente; la autógrafa invalidaría esa firma. Cambia el orden o la regla.`,
+        lockedBy.how === 'MULTILATERAL'
+          ? `${who} debe firmar con autógrafa después de que ${lockedBy.who} firme con firma avanzada; la autógrafa no quedaría en el PDF final. Cambia el orden o la regla.`
+          : `${who} debe firmar con autógrafa después de que ${lockedBy.who} firme digitalmente; la autógrafa invalidaría esa firma. Cambia el orden o la regla.`,
       );
     }
-    if (requiresDigital(rule)) digitalBefore = who;
+    if (!lockedBy && locksPdf(rule)) {
+      const step = rule.find((s) => s.length > 0 && s.every((m) => LOCKS_PDF.includes(m)))!;
+      lockedBy = { who, how: step.every((m) => m === 'MULTILATERAL') ? 'MULTILATERAL' : 'DIGITAL' };
+    }
   }
 }
 
@@ -82,23 +89,27 @@ export function isRuleSatisfied(rule: MethodRule, completed: readonly SignatureM
 
 interface RequestLike {
   methods: SignatureMethod[];
+  multilateralProcessId?: string | null;
   signers: { status: string; usedMethod?: SignatureMethod | null; completedMethods?: SignatureMethod[] | null }[];
 }
 interface SignerLike {
   methodRule?: unknown;
+  status?: string;
+  name?: string | null;
+  signerId?: string;
   completedMethods?: SignatureMethod[] | null;
 }
 
 /**
  * Métodos que ESTE firmante puede usar ahora: los de sus pasos pendientes, permitidos por el estado del PDF, y sin
- * DIGITAL mientras le quede un paso solo visual (lo bloquearía para siempre).
+ * DIGITAL ni firma avanzada mientras le quede un paso solo visual (lo bloquearían para siempre).
  */
 export function allowedMethodsForSigner(request: RequestLike, signer: SignerLike): SignatureMethod[] {
   const rule = effectiveRule(signer.methodRule, request.methods);
   const pending = pendingSteps(rule, signer.completedMethods ?? []);
   const byPdf = allowedMethodsForRequest(request);
   const visualPending = pending.some(isVisualOnly);
-  return [...new Set(pending.flat())].filter((m) => byPdf.includes(m) && !(visualPending && PADES_METHODS.includes(m)));
+  return [...new Set(pending.flat())].filter((m) => byPdf.includes(m) && !(visualPending && LOCKS_PDF.includes(m)));
 }
 
 /** Lanza el 409 adecuado si el firmante no puede usar `method` ahora. */
@@ -112,11 +123,37 @@ export function assertSignerCanUse(request: RequestLike, signer: SignerLike, met
       allowedMethods: allowedMethodsForSigner(request, signer),
     });
   }
-  if (PADES_METHODS.includes(method) && pending.some(isVisualOnly)) {
+  if (LOCKS_PDF.includes(method) && pending.some(isVisualOnly)) {
     throw new ConflictException({
       error: 'VISUAL_STEP_FIRST',
-      message: 'Primero firma con autógrafa: estamparla después invalidaría tu firma digital',
+      message:
+        method === 'MULTILATERAL'
+          ? 'Primero firma con autógrafa: después de la firma avanzada ya no se puede estampar'
+          : 'Primero firma con autógrafa: estamparla después invalidaría tu firma digital',
       allowedMethods: allowedMethodsForSigner(request, signer),
     });
   }
+}
+
+/**
+ * Antes de abrir el proceso remoto de la firma avanzada (el primer `begin`): el servicio se queda con el PDF de ese
+ * momento, así que nadie puede tener todavía una autógrafa obligatoria por estampar (incluido quien abre). Con el
+ * proceso ya abierto no aplica: la autógrafa dejó de estar permitida para todos (`allowedMethodsForRequest`).
+ */
+export function assertMultilateralCanStart(request: {
+  methods: SignatureMethod[];
+  multilateralProcessId?: string | null;
+  signers: (SignerLike & { status: string })[];
+}): void {
+  if (request.multilateralProcessId) return;
+  const waiting = request.signers.filter(
+    (s) => s.status === 'PENDIENTE' && pendingSteps(effectiveRule(s.methodRule, request.methods), s.completedMethods ?? []).some(isVisualOnly),
+  );
+  if (!waiting.length) return;
+  throw new ConflictException({
+    error: 'MULTILATERAL_WAITING_AUTOGRAPH',
+    message:
+      `Antes de la firma avanzada falta que estampe su autógrafa: ${waiting.map((s) => s.name || s.signerId || 'un firmante').join(', ')}. ` +
+      'El servicio de firma avanzada se queda con el PDF al iniciar, así que una autógrafa posterior no quedaría en el documento.',
+  });
 }

@@ -5,6 +5,7 @@ import { AutographSignerAdapter } from './autograph.adapter';
 import { BiometricSignerAdapter } from './biometric.adapter';
 import { DigitalSignerAdapter } from './digital.adapter';
 import {
+  MULTILATERAL_CLOSE_PREFIX,
   MultilateralSignerAdapter,
   type MultilateralBeginCommand,
   type MultilateralBeginResult,
@@ -57,6 +58,11 @@ export class SigningRouter {
     return this.multilateral.begin(command);
   }
 
+  /** Cierra el proceso remoto de la firma avanzada al terminar la solicitud con otro método. */
+  multilateralClose(processId: string, signatureRequestId: string, tenantId: string) {
+    return this.multilateral.closeForRequest(processId, signatureRequestId, tenantId);
+  }
+
   capabilities() {
     return (Object.keys(this.byMethod) as SignatureMethod[]).map((method) => ({
       method,
@@ -76,7 +82,8 @@ export class SigningRouter {
     pendingRef: string,
     command: SignCommand,
   ): Promise<ReconcileResult> {
-    const adapter = this.byMethod[method];
+    // El cierre remoto pendiente lo resuelve la firma avanzada aunque el firmante haya usado otro método.
+    const adapter = pendingRef.startsWith(MULTILATERAL_CLOSE_PREFIX) ? this.multilateral : this.byMethod[method];
     if (!adapter?.reconcile) return { status: 'failed', reason: `El método ${method} no soporta reconciliación` };
     return adapter.reconcile(pendingRef, command);
   }
