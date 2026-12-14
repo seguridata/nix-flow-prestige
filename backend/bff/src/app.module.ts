@@ -34,6 +34,7 @@ import { AvailabilityModule } from './availability/availability.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { ControlPlaneModule } from './control-plane/control-plane.module';
+import { TenantExportModule } from './tenant-export/tenant-export.module';
 import { WebauthnModule } from './webauthn/webauthn.module';
 import { AiModule } from './ai/ai.module';
 import { ChatModule } from './chat/chat.module';
@@ -101,6 +102,7 @@ class ThrottleGuardModule {}
     NotificationsModule,
     WebhooksModule,
     ControlPlaneModule,
+    TenantExportModule,
     WebauthnModule,
     AiModule,
     ChatModule,
