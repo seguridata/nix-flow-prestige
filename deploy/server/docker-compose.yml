@@ -21,6 +21,8 @@ x-bff-env: &bff-env
   # RLS (ver backend/bff/prisma/rls/README.md): la app usa el rol restringido en DATABASE_URL; las migraciones, el rol dueño.
   MIGRATE_DATABASE_URL: ${MIGRATE_DATABASE_URL:-}
   RLS_ENABLED: ${RLS_ENABLED:-true}
+  # Llave del modo sistema de RLS (prisma/rls/system-key.sql). Sin ella, con RLS activo el BFF no arranca en producción.
+  RLS_SYSTEM_KEY: ${RLS_SYSTEM_KEY:-}
   # Guarda ADR-004: `enforce` rechaza consultas sin tenant (es el valor por defecto del código; `log` solo para diagnóstico).
   TENANT_GUARD: ${TENANT_GUARD:-enforce}
   # AAD de tenant obligatorio en el cifrado de documentos. Antes de ponerlo en true, verificar que no quedan objetos sin

@@ -109,6 +109,9 @@ export function inspectRuntimeSecrets(
   if (!env.SMTP_HOST?.trim()) {
     prod('SMTP_HOST no está definido: la bandeja de correo no se despacharía.');
   }
+  if (env.RLS_ENABLED === 'true' && (env.RLS_SYSTEM_KEY?.trim().length ?? 0) < 32) {
+    prod('RLS_SYSTEM_KEY falta o tiene menos de 32 caracteres: con RLS activo, runAsSystem no podría operar (prisma/rls/system-key.sql).');
+  }
   if (!env.TSA_URL?.trim()) {
     prod('TSA_URL no está definido: el manifiesto se sellaría sin RFC 3161.');
   }

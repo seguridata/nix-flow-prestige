@@ -17,10 +17,12 @@ const GLOBAL: Record<string, string> = {
 };
 
 const migrationsDir = join(__dirname, '..', '..', 'prisma', 'migrations');
-const sql = readdirSync(migrationsDir, { withFileTypes: true })
+const migrationFiles = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((d) => d.isDirectory())
-  .map((d) => readFileSync(join(migrationsDir, d.name, 'migration.sql'), 'utf8'))
-  .join('\n');
+  .map((d) => ({ name: d.name, sql: readFileSync(join(migrationsDir, d.name, 'migration.sql'), 'utf8') }));
+const sql = migrationFiles.map((m) => m.sql).join('\n');
+/** Desde esta migración el modo sistema exige la llave (`prestige_rls.is_system()`); `app.bypass` ya no abre nada. */
+const SYSTEM_ROLE_MIGRATION = '20261214220000_rls_rol_de_sistema';
 
 const enabled = new Set([...sql.matchAll(/ALTER TABLE "(\w+)" ENABLE ROW LEVEL SECURITY/g)].map((m) => m[1]));
 const policies = new Set([...sql.matchAll(/CREATE POLICY (?!app_role_access)\w+ ON "(\w+)"/g)].map((m) => m[1]));
@@ -28,6 +30,12 @@ const appRolePolicies = new Set([...sql.matchAll(/CREATE POLICY app_role_access 
 const models = Prisma.dmmf.datamodel.models.map((m) => m.name);
 
 describe('barrido RLS', () => {
+  it('ninguna migración posterior al rol de sistema vuelve a usar app.bypass en una política', () => {
+    const later = migrationFiles.filter((m) => m.name > SYSTEM_ROLE_MIGRATION && /app\.bypass/.test(m.sql)).map((m) => m.name);
+    expect(migrationFiles.some((m) => m.name === SYSTEM_ROLE_MIGRATION)).toBe(true);
+    expect(later).toEqual([]);
+  });
+
   it('las migraciones traen políticas (el barrido no está vacío)', () => {
     expect(policies.size).toBeGreaterThan(20);
   });
