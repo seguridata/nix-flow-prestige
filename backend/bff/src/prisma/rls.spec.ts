@@ -45,3 +45,30 @@ describe('platformAwareTenant (catálogo de procesos con filas de la plataforma)
     expect(() => platformAwareTenant(new Set(['a', 'b', PLATFORM_TENANT]), 'a')).toThrow(/más de un tenant/);
   });
 });
+
+import { afterEach, vi } from 'vitest';
+import { assertRlsEffective } from './rls';
+
+describe('assertRlsEffective — credencial de sistema (rls_rol_de_sistema)', () => {
+  const env = { ...process.env };
+  afterEach(() => {
+    process.env = { ...env };
+  });
+  const client = (state: { ok: boolean; configured: boolean }) => ({
+    $queryRaw: vi
+      .fn()
+      .mockResolvedValueOnce([{ bypass: false, owner: false }])
+      .mockResolvedValueOnce([state]),
+  });
+
+  it('en producción no arranca si el hash registrado no coincide con RLS_SYSTEM_SECRET', async () => {
+    Object.assign(process.env, { RLS_ENABLED: 'true', NODE_ENV: 'production' });
+    await expect(assertRlsEffective(client({ ok: false, configured: true }) as never)).rejects.toThrow(/RLS_SYSTEM_SECRET/);
+  });
+
+  it('modo heredado (sin hash) o credencial correcta: arranca', async () => {
+    Object.assign(process.env, { RLS_ENABLED: 'true', NODE_ENV: 'production' });
+    await expect(assertRlsEffective(client({ ok: false, configured: false }) as never)).resolves.toBeUndefined();
+    await expect(assertRlsEffective(client({ ok: true, configured: true }) as never)).resolves.toBeUndefined();
+  });
+});

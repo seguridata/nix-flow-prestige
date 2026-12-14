@@ -135,9 +135,16 @@ export function desired(argsTenant: string | undefined, model?: string): string 
   return argsTenant ?? request;
 }
 
+/**
+ * Valor de `app.bypass` en modo sistema. Con `RLS_SYSTEM_SECRET` definido es ese secreto: la base solo acepta el modo
+ * sistema si su SHA-256 coincide con el registrado por el dueño (migración `rls_rol_de_sistema`), así que el rol de la
+ * app ya no puede fijarlo por su cuenta. Sin secreto se envía `on` (modo heredado, solo mientras la base no tenga hash).
+ */
+const systemCredential = (): string => process.env.RLS_SYSTEM_SECRET?.trim() || 'on';
+
 const config = (value: string | undefined) => {
   const bypass = value === BYPASS;
-  return Prisma.sql`SELECT set_config('app.tenant', ${bypass ? '' : (value ?? '')}, true), set_config('app.bypass', ${bypass ? 'on' : 'off'}, true)`;
+  return Prisma.sql`SELECT set_config('app.tenant', ${bypass ? '' : (value ?? '')}, true), set_config('app.bypass', ${bypass ? systemCredential() : 'off'}, true)`;
 };
 
 type TxRunner = Pick<PrismaClient, '$transaction' | '$executeRaw'>;
@@ -243,8 +250,37 @@ export async function assertRlsEffective(client: Pick<PrismaClient, '$queryRaw'>
            EXISTS (SELECT 1 FROM pg_class c WHERE c.relname = 'SignatureRequest' AND c.relowner = r.oid) AS owner
     FROM pg_roles r WHERE r.rolname = current_user`);
   const effective = rows[0] && !rows[0].bypass && !rows[0].owner;
-  if (effective) return log.log('RLS activo: la app se conecta con un rol sujeto a las políticas');
-  const message = 'RLS_ENABLED=true pero el rol de conexión es dueño de las tablas o tiene BYPASSRLS: las políticas NO se aplican';
+  if (!effective) {
+    const message = 'RLS_ENABLED=true pero el rol de conexión es dueño de las tablas o tiene BYPASSRLS: las políticas NO se aplican';
+    if (process.env.NODE_ENV === 'production') throw new Error(message);
+    log.warn(message);
+    return;
+  }
+  log.log('RLS activo: la app se conecta con un rol sujeto a las políticas');
+  await assertSystemCredential(client);
+}
+
+/**
+ * El modo sistema funciona con la credencial de este proceso. Si la base ya tiene un hash registrado y no coincide con
+ * `RLS_SYSTEM_SECRET`, los barridos de sistema (ticks, worker, auditoría) no verían nada: en producción no se arranca.
+ * Sin hash registrado (modo heredado) solo se avisa: `app.bypass=on` sigue al alcance del rol de la app.
+ */
+async function assertSystemCredential(client: Pick<PrismaClient, '$queryRaw'>): Promise<void> {
+  let state: { ok: boolean; configured: boolean } | undefined;
+  try {
+    [state] = await runAsSystem('verificación de la credencial de sistema de RLS', () =>
+      client.$queryRaw<{ ok: boolean; configured: boolean }[]>`
+        SELECT prestige_private.rls_system() AS ok, prestige_private.rls_system_configured() AS configured`);
+  } catch (error) {
+    log.warn(`No se pudo comprobar la credencial de sistema de RLS (¿falta la migración rls_rol_de_sistema?): ${(error as Error).message}`);
+    return;
+  }
+  if (!state?.configured) {
+    log.warn('RLS en modo heredado: la base no tiene RLS_SYSTEM_SECRET registrado y el rol de la app puede fijar app.bypass=on');
+    return;
+  }
+  if (state.ok) return log.log('RLS: el modo sistema usa una credencial propia (RLS_SYSTEM_SECRET)');
+  const message = 'RLS_SYSTEM_SECRET no coincide con el hash registrado en la base: el modo sistema no verá filas';
   if (process.env.NODE_ENV === 'production') throw new Error(message);
   log.warn(message);
 }
