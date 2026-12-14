@@ -15,3 +15,7 @@ export const fetchBranding = (tenant: string) => apiClient.get<TenantBranding>(`
 export const saveBranding = (tenant: string, value: BrandingInput) =>
   apiClient.put(`${base(tenant)}/policies`, { key: "tenant.branding", value });
 export const fetchQuotas = (tenant: string) => apiClient.get<TenantQuotaSummary>(`${base(tenant)}/quotas`);
+
+/** Descarga directa (el proxy del BFF pone la sesión): ZIP con datos, archivos y manifiesto firmado. */
+export const tenantExportUrl = (tenant: string, opts: { files?: boolean } = {}) =>
+  `/api/bff${base(tenant)}/export${opts.files === false ? "?archivos=false" : ""}`;

@@ -3,10 +3,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const saveBranding = vi.fn(async () => ({}));
-vi.mock("@/services/tenant-settings-service", () => ({ saveBranding: (...a: unknown[]) => saveBranding(...(a as [])) }));
+vi.mock("@/services/tenant-settings-service", async (orig) => ({
+  ...(await orig<typeof import("@/services/tenant-settings-service")>()),
+  saveBranding: (...a: unknown[]) => saveBranding(...(a as [])),
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-import { BrandingForm, PlanUsage, formatBytes } from "@/components/settings/tenant-settings";
+import { BrandingForm, PlanUsage, TenantExport, formatBytes } from "@/components/settings/tenant-settings";
 
 const wrap = (ui: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
 const DEFAULT = { displayName: "Prestige", primaryColor: "#191919", accentColor: "#84BD00", source: "default" as const };
@@ -54,5 +57,11 @@ describe("Tu empresa", () => {
     expect(screen.getByText(/sin límite/)).toBeTruthy();
     expect(screen.getByRole("meter", { name: "Usuarios activos" }).getAttribute("aria-valuenow")).toBe("90");
     expect(formatBytes(512 * 1024)).toBe("512 KB");
+  });
+
+  it("exportar: descarga todo o solo los datos del propio tenant", () => {
+    render(<TenantExport tenant="acme mx" />);
+    expect(screen.getByRole("link", { name: /Descargar todo/ }).getAttribute("href")).toBe("/api/bff/admin/tenants/acme%20mx/export");
+    expect(screen.getByRole("link", { name: "Solo los datos" }).getAttribute("href")).toBe("/api/bff/admin/tenants/acme%20mx/export?archivos=false");
   });
 });

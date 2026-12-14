@@ -9,7 +9,8 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { TenantBranding } from "@/services/public-sign-service";
-import { saveBranding, type BrandingInput, type TenantQuotaSummary } from "@/services/tenant-settings-service";
+import { Download } from "lucide-react";
+import { saveBranding, tenantExportUrl, type BrandingInput, type TenantQuotaSummary } from "@/services/tenant-settings-service";
 
 const MAX_LOGO_BYTES = 100 * 1024;
 const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -170,6 +171,36 @@ function clean(f: BrandingInput): BrandingInput {
     ...(f.logoDataUrl ? { logoDataUrl: f.logoDataUrl } : {}),
     ...(f.supportEmail?.trim() ? { supportEmail: f.supportEmail.trim() } : {}),
   };
+}
+
+/** Exportar todo: la salida del cliente o un respaldo propio. El ZIP se arma al vuelo; un tenant grande tarda. */
+export function TenantExport({ tenant }: { tenant: string }) {
+  return (
+    <section aria-labelledby="exportar-title" className="space-y-4 rounded-lg border border-border p-5">
+      <div>
+        <h2 id="exportar-title" className="text-lg font-semibold">
+          Exportar tus datos
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Un ZIP con todos los registros de tu empresa, los documentos y capturas ya descifrados, y un manifiesto firmado
+          con la huella de cada archivo. Los secretos (webhooks, códigos y llaves) no se incluyen.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <Button asChild>
+          <a href={tenantExportUrl(tenant)} download>
+            <Download /> Descargar todo
+          </a>
+        </Button>
+        <Button asChild variant="outline">
+          <a href={tenantExportUrl(tenant, { files: false })} download>
+            Solo los datos
+          </a>
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">La descarga queda registrada en la bitácora.</p>
+    </section>
+  );
 }
 
 export function formatBytes(n: number): string {

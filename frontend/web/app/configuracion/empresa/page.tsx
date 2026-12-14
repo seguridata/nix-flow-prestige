@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
-import { BrandingForm, PlanUsage } from "@/components/settings/tenant-settings";
+import { BrandingForm, PlanUsage, TenantExport } from "@/components/settings/tenant-settings";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "@/store/session-store";
 import { fetchBranding, fetchQuotas } from "@/services/tenant-settings-service";
@@ -36,6 +36,7 @@ export default function EmpresaPage() {
             <BrandingForm key={branding.dataUpdatedAt} tenant={tenantId} current={branding.data!} />
           )}
           <PlanUsage query={quotas} />
+          <TenantExport tenant={tenantId} />
         </div>
       </div>
     </AppShell>
