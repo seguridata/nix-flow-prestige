@@ -75,6 +75,17 @@ jobs:
       - name: Test
         run: bun run test
 
+      # Pruebas contra Postgres real con RLS: la app se conecta con `prestige_app` (sin BYPASSRLS ni dueño de las
+      # tablas), así que las políticas de las migraciones deciden. En el paso anterior se omiten (sin estas variables).
+      - name: RLS en Postgres real (rol prestige_app)
+        working-directory: backend/bff
+        env:
+          RLS_TEST_DATABASE_URL: postgresql://prestige_app:prestige_app_ci@localhost:5432/prestige
+          RLS_TEST_OWNER_URL: postgresql://prestige:prestige@localhost:5432/prestige
+        run: |
+          PGPASSWORD=prestige psql -h localhost -U prestige -d prestige -v ON_ERROR_STOP=1 -v app_password=prestige_app_ci -f prisma/rls/app-role.sql
+          bunx vitest run src/prisma/rls.pg.spec.ts src/signature-requests/sign-methods.rls.pg.spec.ts
+
       - name: Build
         run: bun run build
 
