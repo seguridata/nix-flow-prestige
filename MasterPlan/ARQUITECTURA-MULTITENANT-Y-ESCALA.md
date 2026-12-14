@@ -76,7 +76,12 @@ Para un cliente que exija aislamiento físico: despliegue aparte (namespace y ba
 
 **ADR-003 Las definiciones de proceso pertenecen a un tenant o a `platform`.** Antes eran un catálogo global que cualquier admin podía alterar. Costo: la migración atribuye los flujos existentes al tenant del formato que los usa o a `seguridata`; revisar en bases con varios tenants.
 
-**ADR-004 Defensa en profundidad: RLS antes de abrir a más tenants.** Propuesta: `SET LOCAL app.tenant` por transacción con políticas RLS en las tablas con `tenantId`, y una extensión de Prisma que falle si una consulta a un modelo con tenant no lo incluye. Hecho solo la extensión de Prisma (`tenant-guard.ts`): valida `tenantId` en `findMany/findFirst/count/aggregate/groupBy/updateMany/deleteMany` y en altas; no valida operaciones por `id`/unique (se cargan antes con tenant). RLS NO se hizo: exige que toda consulta corra en una transacción con contexto (el pool no garantiza la misma conexión) y que ticks y worker usen un rol que la omita; implementarlo ahora rompería las consultas existentes. **Actualización 2026-12-08:** RLS quedó hecho (etapas 1–4, `src/prisma/rls.ts`) y activo en el servidor dev con el rol `prestige_app`; ver §2.
+**ADR-004 Defensa en profundidad: dos cerraduras antes de abrir a más tenants.** Estado: **aceptado e implementado** (revisado el 2026-12-14).
+- *Decisión.* El aislamiento no depende de un solo mecanismo: 1) la extensión de Prisma `tenant-guard.ts` rechaza consultas masivas y altas de modelos con tenant que no lleven `tenantId` (no valida operaciones por `id`/unique: se cargan antes con tenant); 2) RLS en Postgres: cada consulta fija `app.tenant` con `set_config(..., true)` dentro de su transacción y la política `tenant_isolation` filtra la fila. Sin tenant no se ve nada (falla cerrado).
+- *Por qué se hizo por etapas.* RLS exige que toda consulta corra en una transacción con contexto (el pool no garantiza la misma conexión) y que ticks y worker tengan una salida explícita; por eso primero se hizo la guarda (oct 2026) y después RLS (etapas 1–4, `src/prisma/rls.ts`, migraciones `rls_*`, dic 2026), sin romper las consultas existentes.
+- *Hecho.* `TENANT_GUARD=enforce` por defecto en todos los entornos desde el 2026-12-08 (barridos `tenant-guard.sweep.spec.ts`, `rls.sweep.spec.ts`). RLS en las 42 tablas de negocio, activo en el servidor dev con el rol `prestige_app` (sin dueño ni BYPASSRLS; en producción el BFF no arranca si el rol lo es). Roles recortados a los de `TenantMembership` del tenant elegido y WebSocket con membresía (PR #31). Prueba de aislamiento con un tenant de prueba en el servidor dev, sin fugas.
+- *Abierto.* 1) Rol de sistema aparte con BYPASSRLS y conexión propia para `runAsSystem` (hoy `app.bypass=on` lo puede fijar `prestige_app`: una inyección de SQL podría usarlo). 2) Pruebas de los métodos PASSKEY, AUTÓGRAFA y BIOMETRÍA de punta a punta con RLS activo. 3) Validar con un segundo tenant real (portal público, verificador y worker). Los tres están en curso por separado; hasta que se fusionen siguen pendientes.
+- *Rollback.* `DATABASE_URL` al rol dueño y `RLS_ENABLED=false` (ver `backend/bff/prisma/rls/README.md`).
 
 **ADR-005 Leases en Redis para los ticks.** El lock de advisory de Postgres retiene una conexión mientras corre el trabajo. Alternativa descartada: lock de sesión (el pool de Prisma no garantiza la misma conexión). Sin Redis se cae al lock transaccional.
 
@@ -87,19 +92,21 @@ Para un cliente que exija aislamiento físico: despliegue aparte (namespace y ba
 ## 5. Pendiente, por prioridad
 
 **Alta**
-- Rol de sistema aparte (BYPASSRLS) para `runAsSystem`, en lugar de `app.bypass` fijable por `prestige_app`.
+- Rol de sistema aparte (BYPASSRLS) para `runAsSystem`, en lugar de `app.bypass` fijable por `prestige_app` (en curso, sin fusionar al 2026-12-14).
+- Pruebas de PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activo (en curso, sin fusionar al 2026-12-14).
+- TSA propia en lugar de freetsa.org para el sello RFC 3161 en producción, y custodia de llaves por hardware (hoy `KEY_CUSTODIAN` es software).
 - Validar el aislamiento con un segundo tenant real en el servidor (portal público, verificador y worker incluidos).
 - `UserNotification.tenantId` sigue nullable: resolver las 11 filas huérfanas y contraer.
 - PKI fuera del disco local (Secret o KMS) antes de la segunda réplica.
 - Aprobación de legal para enviar texto de documentos al proveedor de IA.
 
 **Media**
-- Activar `STORAGE_REQUIRE_TENANT_AAD=true` tras verificar con `backfill-storage-aad` que no quedan objetos sin AAD; backfill de claves S3 antiguas.
+- ~~Activar `STORAGE_REQUIRE_TENANT_AAD=true`~~: activo en el servidor dev desde el 2026-12-08 (verificación 19/19). Falta el backfill de claves S3 antiguas.
 - Cola de Temporal por tier y secreto de worker por entorno.
 - Mover OCR, biometría y estampado de PDF a Temporal.
 - Índices de base de datos y PgBouncer.
-- Cuota de almacenamiento y de solicitudes por tenant.
-- Branding por tenant (hoy fijo) y `tenant.id` en spans y métricas.
+- Cuota de almacenamiento y de solicitudes por tenant, y exportación por tenant (en curso, sin fusionar al 2026-12-14).
+- Branding por tenant (hoy fijo; en curso, sin fusionar al 2026-12-14) y `tenant.id` en spans y métricas.
 
 **Baja / infraestructura**
 - Exportar y purgar tenants (ADR-007).
