@@ -1451,36 +1451,8 @@ export class SignatureRequestsService {
     });
     const sr = result.signed;
 
-    // Fase B — sello de tiempo RFC 3161 POR EVENTO sobre el hash de esta firma
-    // (además del sello del paquete). Best-effort: un fallo de la TSA no
-    // bloquea la firma.
-    let eventTimestamp: { provider: string; tokenHash: string; issuedAt: string } | undefined;
-    if (sr.signatureHash && /^[0-9a-f]{64}$/i.test(sr.signatureHash)) {
-      try {
-        const ts = await requestTimestamp(Buffer.from(sr.signatureHash, 'hex'));
-        if (ts) {
-          const tokenHash = createHash('sha256').update(ts.token).digest('hex');
-          const issuedAt = new Date(ts.info.genTime);
-          await this.prisma.signatureEventTimestamp.upsert({
-            where: { signatureRequestId_signerId: { signatureRequestId: request.id, signerId: effectiveSignerId } },
-            create: {
-              signatureRequestId: request.id,
-              signerId: effectiveSignerId,
-              signedHash: sr.signatureHash,
-              provider: ts.tsaUrl,
-              tokenHash,
-              token: ts.token.toString('base64'),
-              issuedAt,
-            },
-            update: { signedHash: sr.signatureHash, provider: ts.tsaUrl, tokenHash, token: ts.token.toString('base64'), issuedAt },
-          });
-          eventTimestamp = { provider: ts.tsaUrl, tokenHash, issuedAt: issuedAt.toISOString() };
-        }
-      } catch (error) {
-        // sin sello por evento; el sello del paquete sigue vigente
-        void error;
-      }
-    }
+    // Fase B — sello de tiempo RFC 3161 POR EVENTO sobre el hash de esta firma (además del sello del paquete).
+    const eventTimestamp = await this.stampSignatureEvent(request.id, effectiveSignerId, sr.signatureHash);
 
     await this.collab.audit({
       signatureRequestId: request.id,
@@ -1533,6 +1505,34 @@ export class SignatureRequestsService {
     }
 
     return this.outcome(request, result.signerRowId);
+  }
+
+  /**
+   * Sello de tiempo RFC 3161 POR EVENTO sobre el hash de una firma ya aplicada. Best-effort: un fallo de la TSA no
+   * bloquea la firma (el sello del paquete sigue vigente). Lo usan la firma síncrona y el cierre de una asíncrona.
+   */
+  private async stampSignatureEvent(
+    signatureRequestId: string,
+    signerId: string,
+    signatureHash: string | undefined,
+  ): Promise<{ provider: string; tokenHash: string; issuedAt: string } | undefined> {
+    if (!signatureHash || !/^[0-9a-f]{64}$/i.test(signatureHash)) return undefined;
+    try {
+      const ts = await requestTimestamp(Buffer.from(signatureHash, 'hex'));
+      if (!ts) return undefined;
+      const tokenHash = createHash('sha256').update(ts.token).digest('hex');
+      const issuedAt = new Date(ts.info.genTime);
+      const token = ts.token.toString('base64');
+      await this.prisma.signatureEventTimestamp.upsert({
+        where: { signatureRequestId_signerId: { signatureRequestId, signerId } },
+        create: { signatureRequestId, signerId, signedHash: signatureHash, provider: ts.tsaUrl, tokenHash, token, issuedAt },
+        update: { signedHash: signatureHash, provider: ts.tsaUrl, tokenHash, token, issuedAt },
+      });
+      return { provider: ts.tsaUrl, tokenHash, issuedAt: issuedAt.toISOString() };
+    } catch (error) {
+      this.log.warn(`Sin sello por evento para ${signatureRequestId}/${signerId}: ${(error as Error).message}`);
+      return undefined;
+    }
   }
 
   /**
@@ -1617,13 +1617,15 @@ export class SignatureRequestsService {
       });
     }, SIGN_TX_OPTIONS);
 
+    // Mismo sello por evento que la firma síncrona: sin él, una biometría asíncrona quedaba sin sello propio.
+    const eventTimestamp = await this.stampSignatureEvent(signatureRequestId, signer.signerId, signatureHash);
     await this.collab.audit({
       signatureRequestId,
       documentId: request.documentId,
       actorId: signer.signerId,
       actorName: signer.name ?? undefined,
       action: 'SIGNATURE_APPLIED',
-      payload: { method: signer.usedMethod, signatureHash, reconciled: true },
+      payload: { method: signer.usedMethod, signatureHash, eventTimestamp, reconciled: true },
     });
     await this.safe('workflow.signalSigned(reconcile)', () =>
       this.workflow.signalSigned(signatureRequestId, signer.signerId, request.tenantId),
