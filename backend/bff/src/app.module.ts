@@ -10,6 +10,8 @@ import { PrestigeThrottlerGuard } from './common/throttle-tracker';
 import { IdempotencyInterceptor } from './common/idempotency.interceptor';
 import { genReqId, ignoreHealthLog, logCustomProps } from './common/log-context';
 import { PrismaModule } from './prisma/prisma.module';
+import { TenantQuotasModule } from './tenant-quotas/tenant-quotas.module';
+import { TenantBrandingModule } from './tenant-branding/tenant-branding.module';
 import { RedisModule } from './redis/redis.module';
 import { AuthModule } from './auth/auth.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -32,6 +34,7 @@ import { AvailabilityModule } from './availability/availability.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { ControlPlaneModule } from './control-plane/control-plane.module';
+import { TenantExportModule } from './tenant-export/tenant-export.module';
 import { WebauthnModule } from './webauthn/webauthn.module';
 import { AiModule } from './ai/ai.module';
 import { ChatModule } from './chat/chat.module';
@@ -75,6 +78,8 @@ class ThrottleGuardModule {}
     THROTTLER,
     ScheduleModule.forRoot(),
     PrismaModule,
+    TenantQuotasModule,
+    TenantBrandingModule,
     RedisModule,
     StorageModule,
     AuthModule,
@@ -97,6 +102,7 @@ class ThrottleGuardModule {}
     NotificationsModule,
     WebhooksModule,
     ControlPlaneModule,
+    TenantExportModule,
     WebauthnModule,
     AiModule,
     ChatModule,

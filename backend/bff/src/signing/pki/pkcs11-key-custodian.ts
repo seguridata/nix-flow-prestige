@@ -12,17 +12,22 @@ export type OpenPkcs11 = (config: Pkcs11Config) => Pkcs11SigningHandle;
  *
  * Este proceso no trae un HSM. Sin módulo, PIN, slot y etiqueta, responde
  * que el servicio no está disponible y no firma con la CA de software.
+ *
+ * Multitenant: con `PKCS11_KEY_LABEL=prestige-{tenant}` cada tenant firma con su propia llave del token; la sesión y el
+ * certificado se guardan por etiqueta, así que un tenant nunca reutiliza el material de otro.
  */
 @Injectable()
 export class Pkcs11KeyCustodian implements KeyCustodian {
   readonly kind = 'pkcs11' as const;
-  private cached: SigningMaterial | undefined;
+  private readonly cached = new Map<string, SigningMaterial>();
   /** Sustituible en tests. Nest lo construye sin argumentos. */
   opener: OpenPkcs11 = openGrapheneHandle;
 
-  async getSigningMaterial(_signerId: string, _displayName?: string): Promise<SigningMaterial> {
-    if (this.cached) return this.cached;
-    const config = readPkcs11Config(process.env);
+  async getSigningMaterial(_signerId: string, _displayName?: string, tenantId?: string): Promise<SigningMaterial> {
+    const config = readPkcs11Config(process.env, tenantId);
+    const cacheKey = `${config.slot}:${config.keyLabel}`;
+    const hit = this.cached.get(cacheKey);
+    if (hit) return hit;
     let handle: Pkcs11SigningHandle;
     try {
       handle = this.opener(config);
@@ -34,13 +39,14 @@ export class Pkcs11KeyCustodian implements KeyCustodian {
       );
     }
     const certificate = describePem(handle.certificatePem);
-    this.cached = {
+    const material: SigningMaterial = {
       certificatePem: handle.certificatePem,
       certificate,
       chainPem: handle.chainPem,
       signRsaPkcs1: (digestInfo) => handle.signRsaPkcs1(digestInfo),
     };
-    return this.cached;
+    this.cached.set(cacheKey, material);
+    return material;
   }
 }
 

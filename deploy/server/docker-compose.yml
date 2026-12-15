@@ -21,6 +21,8 @@ x-bff-env: &bff-env
   # RLS (ver backend/bff/prisma/rls/README.md): la app usa el rol restringido en DATABASE_URL; las migraciones, el rol dueño.
   MIGRATE_DATABASE_URL: ${MIGRATE_DATABASE_URL:-}
   RLS_ENABLED: ${RLS_ENABLED:-true}
+  # Llave del modo sistema de RLS (prisma/rls/system-key.sql). Sin ella, con RLS activo el BFF no arranca en producción.
+  RLS_SYSTEM_KEY: ${RLS_SYSTEM_KEY:-}
   # Guarda ADR-004: `enforce` rechaza consultas sin tenant (es el valor por defecto del código; `log` solo para diagnóstico).
   TENANT_GUARD: ${TENANT_GUARD:-enforce}
   # AAD de tenant obligatorio en el cifrado de documentos. Antes de ponerlo en true, verificar que no quedan objetos sin
@@ -49,10 +51,22 @@ x-bff-env: &bff-env
   REDIS_URL: redis://prestige-redis:6379
   CORS_ORIGINS: ${WEB_PUBLIC_URL:?}
   PUBLIC_WEB_URL: ${WEB_PUBLIC_URL:?}
-  KEY_CUSTODIAN: software
+  # software = CA interna (PKCS#12 por tenant en el volumen de la PKI). pkcs11 = HSM: requiere imagen con graphene-pk11 y
+  # el módulo del fabricante (deploy/k8s/overlays/pkcs11). PKCS11_KEY_LABEL admite {tenant}: una llave por tenant.
+  KEY_CUSTODIAN: ${KEY_CUSTODIAN:-software}
+  PKCS11_MODULE: ${PKCS11_MODULE:-}
+  PKCS11_SLOT: ${PKCS11_SLOT:-}
+  PKCS11_PIN: ${PKCS11_PIN:-}
+  PKCS11_KEY_LABEL: ${PKCS11_KEY_LABEL:-}
   PKI_DIR: ./pki
   PKI_PASSPHRASE: ${PKI_PASSPHRASE:?}
-  TSA_URL: ${TSA_URL:-https://freetsa.org/tsr}
+  # TSA RFC 3161 de SeguriData (PSC). En producción el BFF no arranca sin ella ni con una TSA pública de terceros.
+  TSA_URL: ${TSA_URL:-}
+  TSA_USERNAME: ${TSA_USERNAME:-}
+  TSA_PASSWORD: ${TSA_PASSWORD:-}
+  TSA_POLICY_OID: ${TSA_POLICY_OID:-}
+  # Raíz e intermedias de la TSA en PEM, dentro del volumen de la PKI (p. ej. ./pki/tsa-trust.pem).
+  TSA_TRUST_PEM_FILE: ${TSA_TRUST_PEM_FILE:-}
   MAIL_FROM: ${MAIL_FROM:-Prestige <no-reply@seguridata.site>}
   SMTP_HOST: ${SMTP_HOST:-}
   SMTP_PORT: ${SMTP_PORT:-587}

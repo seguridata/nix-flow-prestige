@@ -1,7 +1,11 @@
 /**
  * RLS (ADR-004, segunda cerradura). Postgres decide qué filas ve cada consulta según dos ajustes de la
- * TRANSACCIÓN: `app.tenant` (el tenant) y `app.bypass` (`on` solo dentro de `runAsSystem`). Las políticas viven en las
+ * TRANSACCIÓN: `app.tenant` (el tenant) y `app.system_key` (solo dentro de `runAsSystem`). Las políticas viven en las
  * migraciones; aquí se fijan esos ajustes en cada consulta.
+ *
+ * Modo sistema (migración 20261214220000_rls_rol_de_sistema): Postgres solo lo concede si `app.system_key` es la llave
+ * registrada (guarda su SHA-256 en `prestige_rls.system_key`, que el rol de la app no puede leer). La llave vive en
+ * RLS_SYSTEM_KEY y viaja como parámetro; fijar cualquier otro ajuste desde SQL no abre nada.
  *
  * Cómo se fija el tenant:
  *  - Consulta suelta de un modelo con tenant: el tenant sale de sus propios argumentos (`where`/`data`, que la guarda
@@ -115,8 +119,15 @@ export function platformAwareTenant(found: ReadonlySet<string>, requestTenant: s
 /** Hijas sin `tenantId`: su política depende de la fila padre, así que también necesitan el tenant de la petición. */
 export const RLS_CHILD_MODELS: ReadonlySet<string> = new Set(['Signer', 'ConsentAcceptance', 'SignatureEventTimestamp', 'WebhookDelivery']);
 
-/** Modelos cuyo `tenantId` es el UUID del tenant y no el slug de la sesión. */
-const UUID_TENANT_MODELS: ReadonlySet<string> = new Set(['TenantMembership', 'Policy']);
+/**
+ * Modelos cuyo `tenantId` es el UUID del tenant y no el slug de la sesión: los que tienen la relación con `Tenant`
+ * (hoy TenantMembership, Policy y CatalogEntry). Se deriva del esquema para que un modelo nuevo no quede fuera.
+ */
+export const UUID_TENANT_MODELS: ReadonlySet<string> = new Set(
+  Prisma.dmmf.datamodel.models
+    .filter((m) => m.fields.some((f) => f.kind === 'object' && f.type === 'Tenant' && f.relationFromFields?.includes('tenantId')))
+    .map((m) => m.name),
+);
 
 const BYPASS = 'bypass';
 /** Lo que se fija: `bypass` dentro de `runAsSystem`; si no, el tenant (o nada: falla cerrado). */
@@ -125,7 +136,7 @@ export function desired(argsTenant: string | undefined, model?: string): string 
   const ctx = store.getStore();
   const request = ctx?.tenant;
   // La petición ya sabe su tenant (el de la sesión): una consulta que pida otro es un intento de cruzar tenants, aunque
-  // el código la haya armado bien. TenantMembership y Policy guardan el UUID del tenant, no el slug: ahí se compara con
+  // el código la haya armado bien. TenantMembership, Policy y CatalogEntry guardan el UUID del tenant, no el slug: ahí se compara con
   // el UUID de la petición cuando la entrada lo conoce (las rutas autenticadas siempre).
   if (request && argsTenant) {
     const uuidModel = model !== undefined && UUID_TENANT_MODELS.has(model);
@@ -135,9 +146,21 @@ export function desired(argsTenant: string | undefined, model?: string): string 
   return argsTenant ?? request;
 }
 
+/** Longitud mínima de RLS_SYSTEM_KEY (la misma que exige `prestige_rls.is_system()`). */
+export const MIN_SYSTEM_KEY_LENGTH = 32;
+
+/** Llave del modo sistema. Sin ella `runAsSystem` falla aquí, antes de consultar (falla cerrado y con motivo claro). */
+function systemKey(): string {
+  const key = process.env.RLS_SYSTEM_KEY?.trim() ?? '';
+  if (key.length < MIN_SYSTEM_KEY_LENGTH) {
+    throw new Error(`RLS: runAsSystem necesita RLS_SYSTEM_KEY (mínimo ${MIN_SYSTEM_KEY_LENGTH} caracteres, registrada con prisma/rls/system-key.sql)`);
+  }
+  return key;
+}
+
 const config = (value: string | undefined) => {
   const bypass = value === BYPASS;
-  return Prisma.sql`SELECT set_config('app.tenant', ${bypass ? '' : (value ?? '')}, true), set_config('app.bypass', ${bypass ? 'on' : 'off'}, true)`;
+  return Prisma.sql`SELECT set_config('app.tenant', ${bypass ? '' : (value ?? '')}, true), set_config('app.system_key', ${bypass ? systemKey() : ''}, true)`;
 };
 
 type TxRunner = Pick<PrismaClient, '$transaction' | '$executeRaw'>;
@@ -234,9 +257,28 @@ export function wrapTransaction<C extends object>(client: C): C {
   });
 }
 
-/** Comprueba, al arrancar, que el rol de conexión de verdad queda sujeto a las políticas. */
+/**
+ * Comprueba, al arrancar, que el rol de conexión de verdad queda sujeto a las políticas, que no puede leer las llaves del
+ * modo sistema y que RLS_SYSTEM_KEY está registrada (si no, los barridos de sistema no verían nada).
+ */
 export async function assertRlsEffective(client: Pick<PrismaClient, '$queryRaw'>): Promise<void> {
   if (!rlsEnabled()) return;
+  const fail = (message: string) => {
+    if (process.env.NODE_ENV === 'production') throw new Error(message);
+    log.warn(message);
+  };
+  // Sin llave no se puede ni preguntar como sistema: se informa y se sigue con la revisión del rol.
+  let keyOk = false;
+  try {
+    const [check] = await runAsSystem('verificación de arranque de RLS', () => client.$queryRaw<{ system: boolean; canRead: boolean }[]>`
+      SELECT prestige_rls.is_system() AS system,
+             has_table_privilege(current_user, 'prestige_rls.system_key', 'SELECT') AS "canRead"`);
+    if (check?.canRead) fail('RLS_ENABLED=true pero el rol de conexión puede leer prestige_rls.system_key: el modo sistema no queda protegido');
+    keyOk = Boolean(check?.system);
+  } catch (error) {
+    log.warn(`No se pudo verificar el modo sistema de RLS: ${(error as Error).message}`);
+  }
+  if (!keyOk) fail('RLS_ENABLED=true pero RLS_SYSTEM_KEY no está definida o no está registrada en prestige_rls.system_key (prisma/rls/system-key.sql)');
   // Consulta de catálogo (no toca datos de tenant): corre como sistema para no disparar el aviso de SQL crudo sin tenant.
   const rows = await runAsSystem('verificación de arranque de RLS', () => client.$queryRaw<{ bypass: boolean; owner: boolean }[]>`
     SELECT (r.rolsuper OR r.rolbypassrls) AS bypass,
@@ -244,9 +286,7 @@ export async function assertRlsEffective(client: Pick<PrismaClient, '$queryRaw'>
     FROM pg_roles r WHERE r.rolname = current_user`);
   const effective = rows[0] && !rows[0].bypass && !rows[0].owner;
   if (effective) return log.log('RLS activo: la app se conecta con un rol sujeto a las políticas');
-  const message = 'RLS_ENABLED=true pero el rol de conexión es dueño de las tablas o tiene BYPASSRLS: las políticas NO se aplican';
-  if (process.env.NODE_ENV === 'production') throw new Error(message);
-  log.warn(message);
+  fail('RLS_ENABLED=true pero el rol de conexión es dueño de las tablas o tiene BYPASSRLS: las políticas NO se aplican');
 }
 
 /** Igual que `runWithTenant` pero síncrona: para envolver la suscripción de un observable (interceptores). */

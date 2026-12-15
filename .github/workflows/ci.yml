@@ -84,7 +84,8 @@ jobs:
           RLS_TEST_OWNER_URL: postgresql://prestige:prestige@localhost:5432/prestige
         run: |
           PGPASSWORD=prestige psql -h localhost -U prestige -d prestige -v ON_ERROR_STOP=1 -v app_password=prestige_app_ci -f prisma/rls/app-role.sql
-          bunx vitest run src/prisma/rls.pg.spec.ts src/signature-requests/sign-methods.rls.pg.spec.ts
+          # Todas las pruebas *.pg.spec.ts, una tras otra: comparten la base y algunas cuentan filas como sistema.
+          bunx vitest run --no-file-parallelism $(find src -name '*.pg.spec.ts' | sort)
 
       - name: Build
         run: bun run build

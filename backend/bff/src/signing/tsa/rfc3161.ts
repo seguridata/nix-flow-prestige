@@ -1,4 +1,5 @@
 import { createHash, randomBytes, verify as cryptoVerify, X509Certificate } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import forge from 'node-forge';
 
 /**
@@ -6,8 +7,13 @@ import forge from 'node-forge';
  * `TimeStampReq` DER a `TSA_URL` y devuelve el `TimeStampToken` (CMS
  * SignedData) tal cual, más su `TSTInfo` decodificado.
  *
- * Por defecto se apunta a una TSA pública real; en producción se cambia
- * `TSA_URL` por la TSA que opera SeguriData como PSC.
+ * La TSA es la que opera SeguriData como PSC (en producción no se acepta una TSA pública de terceros; ver
+ * `config/runtime-secrets.ts`). Configuración:
+ *  - `TSA_URL`: endpoint RFC 3161 (HTTP POST application/timestamp-query).
+ *  - `TSA_USERNAME` / `TSA_PASSWORD`: autenticación básica, si la TSA la exige.
+ *  - `TSA_POLICY_OID`: política de sellado que se pide (reqPolicy) y que la respuesta debe traer.
+ *  - `TSA_TRUST_PEM_FILE`: certificados de confianza (raíz e intermedias de la TSA) en PEM. Con él, un sello solo es
+ *    `trustedChain` si la cadena del certificado de la TSA llega a uno de ellos, y `requestTimestamp` rechaza el resto.
  */
 
 const OID_SHA256 = '2.16.840.1.101.3.4.2.1';
@@ -178,6 +184,9 @@ function findSignerCertificate(
 export interface SignatureCheckResult {
   ok: boolean;
   reason?: string;
+  /** Certificado del firmante (la TSA) y los demás certificados que trae el token, para validar la cadena. */
+  signer?: X509Certificate;
+  tokenCerts?: X509Certificate[];
 }
 
 /**
@@ -336,10 +345,76 @@ function verifyCmsSignature(tokenDer: Buffer, genTime: string): SignatureCheckRe
     return { ok: false, reason: 'La firma CMS del TimeStampToken no es válida' };
   }
 
-  return { ok: true };
+  const tokenCerts: X509Certificate[] = [];
+  for (const node of certsAsn1) {
+    try {
+      tokenCerts.push(new X509Certificate(Buffer.from(asn1.toDer(node).getBytes(), 'binary')));
+    } catch {
+      // Un certificado ilegible no ayuda a armar la cadena; la firma ya se verificó con el del firmante.
+    }
+  }
+  return { ok: true, signer: x509, tokenCerts };
+}
+
+// --- Configuración y confianza de la TSA ---
+
+export interface TsaConfig {
+  url: string;
+  username?: string;
+  password?: string;
+  policyOid?: string;
+  trustPemFile?: string;
+}
+
+export function tsaConfigFromEnv(env: NodeJS.ProcessEnv = process.env): TsaConfig | null {
+  const url = env.TSA_URL?.trim();
+  if (!url) return null;
+  const opt = (v?: string) => v?.trim() || undefined;
+  return {
+    url,
+    username: opt(env.TSA_USERNAME),
+    password: env.TSA_PASSWORD || undefined,
+    policyOid: opt(env.TSA_POLICY_OID),
+    trustPemFile: opt(env.TSA_TRUST_PEM_FILE),
+  };
+}
+
+const trustCache = new Map<string, X509Certificate[]>();
+/** Lee (una vez por ruta) los certificados de confianza de la TSA. Un archivo sin certificados es un error. */
+export function loadTsaTrust(file: string): X509Certificate[] {
+  const cached = trustCache.get(file);
+  if (cached) return cached;
+  const pem = readFileSync(file, 'utf8');
+  const blocks = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
+  if (blocks.length === 0) throw new Error(`TSA_TRUST_PEM_FILE (${file}) no contiene certificados`);
+  const certs = blocks.map((b) => new X509Certificate(b));
+  trustCache.set(file, certs);
+  return certs;
+}
+
+/**
+ * ¿La cadena del certificado de la TSA llega a un certificado de confianza? Sube por emisores (del token o del archivo
+ * de confianza) verificando cada firma y que cada emisor sea CA y estuviera vigente en `at`. Máximo 8 saltos.
+ */
+export function chainIsTrusted(signer: X509Certificate, pool: X509Certificate[], trust: X509Certificate[], at: Date): boolean {
+  const vigente = (c: X509Certificate) => at >= new Date(c.validFrom) && at <= new Date(c.validTo);
+  const isTrust = (c: X509Certificate) => trust.some((t) => t.fingerprint256 === c.fingerprint256);
+  let current = signer;
+  for (let hop = 0; hop < 8; hop += 1) {
+    if (!vigente(current)) return false;
+    if (isTrust(current)) return true;
+    const issuer = [...trust, ...pool].find(
+      (c) => c.fingerprint256 !== current.fingerprint256 && c.ca && current.checkIssued(c) && current.verify(c.publicKey),
+    );
+    if (!issuer) return false;
+    current = issuer;
+  }
+  return false;
 }
 
 export interface TstInfo {
+  /** Nonce de la respuesta en hex (sin ceros a la izquierda), si la TSA lo devolvió. */
+  nonce?: string;
   policy: string;
   hashAlgorithmOid: string;
   hashedMessage: Buffer;
@@ -354,7 +429,7 @@ export interface TimestampResult {
   tsaUrl: string;
 }
 
-function buildTimeStampReq(hash: Buffer): Buffer {
+function buildTimeStampReq(hash: Buffer, policyOid?: string): { der: Buffer; nonce: string } {
   const { asn1 } = forge;
   const messageImprint = asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, [
     asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, [
@@ -363,19 +438,18 @@ function buildTimeStampReq(hash: Buffer): Buffer {
     ]),
     asn1.create(asn1.Class.UNIVERSAL, asn1.Type.OCTETSTRING, false, hash.toString('binary')),
   ]);
-  const nonce = asn1.create(
-    asn1.Class.UNIVERSAL,
-    asn1.Type.INTEGER,
-    false,
-    forge.util.hexToBytes(randomBytes(8).toString('hex')),
-  );
-  const req = asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, [
+  // Nonce positivo de 63 bits (el bit alto apagado evita un INTEGER negativo en DER).
+  const nonceBytes = randomBytes(8);
+  nonceBytes[0] = (nonceBytes[0] & 0x7f) | 0x01;
+  const nonce = asn1.create(asn1.Class.UNIVERSAL, asn1.Type.INTEGER, false, nonceBytes.toString('binary'));
+  const fields = [
     asn1.create(asn1.Class.UNIVERSAL, asn1.Type.INTEGER, false, String.fromCharCode(1)), // version v1
     messageImprint,
-    nonce,
-    asn1.create(asn1.Class.UNIVERSAL, asn1.Type.BOOLEAN, false, String.fromCharCode(0xff)), // certReq TRUE
-  ]);
-  return Buffer.from(asn1.toDer(req).getBytes(), 'binary');
+  ];
+  if (policyOid) fields.push(asn1.create(asn1.Class.UNIVERSAL, asn1.Type.OID, false, asn1.oidToDer(policyOid).getBytes()));
+  fields.push(nonce, asn1.create(asn1.Class.UNIVERSAL, asn1.Type.BOOLEAN, false, String.fromCharCode(0xff))); // certReq TRUE
+  const req = asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, fields);
+  return { der: Buffer.from(asn1.toDer(req).getBytes(), 'binary'), nonce: normalizeSerialHex(nonceBytes.toString('hex')) };
 }
 
 /** Navega ContentInfo → SignedData → encapContentInfo.eContent y decodifica TSTInfo. */
@@ -396,7 +470,10 @@ export function parseTimestampToken(tokenDer: Buffer): TstInfo {
   const hashedMessage = Buffer.from((mi[1].value as string), 'binary');
   const serialBytes = t[3].value as string;
   const genTimeStr = t[4].value as string; // e.g. 20260910T221500Z
+  // Tras genTime: accuracy SEQUENCE OPTIONAL, ordering BOOLEAN DEFAULT FALSE, nonce INTEGER OPTIONAL, ...
+  const nonceNode = t.slice(5).find((n) => n.tagClass === asn1.Class.UNIVERSAL && n.type === asn1.Type.INTEGER);
   return {
+    nonce: nonceNode ? normalizeSerialHex(forge.util.bytesToHex(nonceNode.value as string)) : undefined,
     policy: asn1.derToOid(t[1].value as string),
     hashAlgorithmOid: asn1.derToOid(hashAlgo),
     hashedMessage,
@@ -414,14 +491,19 @@ function parseGeneralizedTime(s: string): string {
 }
 
 export async function requestTimestamp(hash: Buffer): Promise<TimestampResult | null> {
-  const url = process.env.TSA_URL?.trim();
-  if (!url) return null;
+  const config = tsaConfigFromEnv();
+  if (!config) return null;
+  const { url } = config;
 
-  const reqDer = buildTimeStampReq(hash);
+  const req = buildTimeStampReq(hash, config.policyOid);
+  const headers: Record<string, string> = { 'content-type': 'application/timestamp-query' };
+  if (config.username) {
+    headers.authorization = `Basic ${Buffer.from(`${config.username}:${config.password ?? ''}`, 'utf8').toString('base64')}`;
+  }
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/timestamp-query' },
-    body: new Uint8Array(reqDer),
+    headers,
+    body: new Uint8Array(req.der),
     signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) {
@@ -439,7 +521,19 @@ export async function requestTimestamp(hash: Buffer): Promise<TimestampResult | 
   }
   if (parts.length < 2) throw new Error('TSA no devolvió timeStampToken');
   const token = Buffer.from(asn1.toDer(parts[1]).getBytes(), 'binary');
-  return { token, info: parseTimestampToken(token), tsaUrl: url };
+  const info = parseTimestampToken(token);
+  // La respuesta tiene que ser para ESTA petición: mismo hash, mismo nonce y, si se pidió, la misma política.
+  if (!info.hashedMessage.equals(hash)) throw new Error('La TSA selló un hash distinto al solicitado');
+  if (info.nonce !== req.nonce) throw new Error('El nonce de la respuesta de la TSA no coincide con el de la petición');
+  if (config.policyOid && info.policy !== config.policyOid) {
+    throw new Error(`La TSA selló con la política ${info.policy} y se pidió ${config.policyOid}`);
+  }
+  const check = verifyTimestampToken(token, hash);
+  if (!check.valid) throw new Error(`El sello de la TSA no es válido: ${check.reason ?? 'sin motivo'}`);
+  if (config.trustPemFile && !check.trustedChain) {
+    throw new Error('El certificado de la TSA no encadena a los certificados de TSA_TRUST_PEM_FILE');
+  }
+  return { token, info, tsaUrl: url };
 }
 
 export interface TimestampVerificationResult {
@@ -453,12 +547,9 @@ export interface TimestampVerificationResult {
    */
   signatureVerified?: boolean;
   /**
-   * `true` solo si, además de la firma, se validó la cadena hasta una CA
-   * raíz de confianza configurada para esta TSA. Este repositorio no trae
-   * empaquetada ninguna raíz de terceros (freetsa.org u otra), así que hoy
-   * este campo es siempre `false` cuando `valid` es `true` — es un hueco de
-   * infraestructura conocido, no de lógica de verificación, y debe
-   * resolverse con una lista de confianza explícita en un follow-up.
+   * `true` solo si, además de la firma, la cadena del certificado de la TSA llega a un certificado de
+   * `TSA_TRUST_PEM_FILE` (o a los `trust` que se pasen). Sin lista de confianza es siempre `false`: la firma es
+   * correcta, pero no se sabe de quién es.
    */
   trustedChain?: boolean;
 }
@@ -466,6 +557,7 @@ export interface TimestampVerificationResult {
 export function verifyTimestampToken(
   tokenDer: Buffer,
   expectedHash: Buffer,
+  trust?: X509Certificate[],
 ): TimestampVerificationResult {
   try {
     const info = parseTimestampToken(tokenDer);
@@ -479,7 +571,10 @@ export function verifyTimestampToken(
     if (!sig.ok) {
       return { valid: false, genTime: info.genTime, signatureVerified: false, reason: sig.reason };
     }
-    return { valid: true, genTime: info.genTime, signatureVerified: true, trustedChain: false };
+    const anchors = trust ?? (process.env.TSA_TRUST_PEM_FILE?.trim() ? loadTsaTrust(process.env.TSA_TRUST_PEM_FILE.trim()) : []);
+    const trustedChain =
+      anchors.length > 0 && sig.signer !== undefined && chainIsTrusted(sig.signer, sig.tokenCerts ?? [], anchors, new Date(info.genTime));
+    return { valid: true, genTime: info.genTime, signatureVerified: true, trustedChain };
   } catch (error) {
     return { valid: false, reason: (error as Error).message };
   }

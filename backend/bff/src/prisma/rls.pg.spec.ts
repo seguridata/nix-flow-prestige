@@ -4,7 +4,9 @@
  *   RLS_TEST_OWNER_URL     = URL del dueño de la base (siembra y limpieza; ignora las políticas)
  * Ejemplo (WSL):  docker run -d -p 55432:5432 -e POSTGRES_PASSWORD=owner -e POSTGRES_DB=prestige postgres:18
  *   → prisma migrate deploy con la URL del dueño → app-role.sql → estas dos variables → vitest run src/prisma/rls.pg.spec.ts
+ * La llave del modo sistema la registra la propia prueba (como dueño) y la borra al terminar.
  */
+import { createHash } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaService } from './prisma.service';
@@ -14,6 +16,8 @@ import { runAsSystem } from './tenant-guard';
 const APP_URL = process.env.RLS_TEST_DATABASE_URL;
 const OWNER_URL = process.env.RLS_TEST_OWNER_URL;
 const enabled = Boolean(APP_URL && OWNER_URL);
+const SYSTEM_KEY = 'llave-de-prueba-rls-pg-spec-0123456789';
+const SYSTEM_KEY_LABEL = 'rls.pg.spec';
 
 const CERT = { serialNumber: '01', subject: 'CN=a', issuer: 'CN=a', notBefore: 'a', notAfter: 'b' };
 const row = (tenantId: string, signerId = 'maria') => ({
@@ -27,19 +31,24 @@ const row = (tenantId: string, signerId = 'maria') => ({
 describe.skipIf(!enabled)('RLS en Postgres real (rol de la app)', () => {
   let app: PrismaService;
   let owner: PrismaClient;
-  let previous: { url?: string; rls?: string };
+  let previous: { url?: string; rls?: string; key?: string };
 
   beforeAll(async () => {
-    previous = { url: process.env.DATABASE_URL, rls: process.env.RLS_ENABLED };
+    previous = { url: process.env.DATABASE_URL, rls: process.env.RLS_ENABLED, key: process.env.RLS_SYSTEM_KEY };
     process.env.DATABASE_URL = APP_URL;
     process.env.RLS_ENABLED = 'true';
+    process.env.RLS_SYSTEM_KEY = SYSTEM_KEY;
     app = new PrismaService();
     await app.$connect();
     owner = new PrismaClient({ datasources: { db: { url: OWNER_URL } } });
+    const hash = createHash('sha256').update(SYSTEM_KEY, 'utf8').digest();
+    await owner.$executeRaw`INSERT INTO prestige_rls.system_key (key_hash, label) VALUES (${hash}, ${SYSTEM_KEY_LABEL}) ON CONFLICT DO NOTHING`;
   });
 
   afterAll(async () => {
     await owner.multilateralSignature.deleteMany({});
+    await owner.$executeRaw`DELETE FROM prestige_rls.system_key WHERE label = ${SYSTEM_KEY_LABEL}`;
+    process.env.RLS_SYSTEM_KEY = previous.key;
     await app.$disconnect();
     await owner.$disconnect();
     process.env.DATABASE_URL = previous.url;
@@ -76,6 +85,36 @@ describe.skipIf(!enabled)('RLS en Postgres real (rol de la app)', () => {
   it('runAsSystem ve todos los tenants', async () => {
     const all = await runAsSystem('prueba RLS', () => app.multilateralSignature.findMany({}));
     expect(all.map((r) => r.tenantId).sort()).toEqual(['a', 'b']);
+  });
+
+  it('el rol de la app no puede entrar en modo sistema fijando ajustes desde SQL (ni app.bypass ni una llave falsa)', async () => {
+    const asApp = new PrismaClient({ datasources: { db: { url: APP_URL } } });
+    try {
+      const forged = await asApp.$transaction([
+        asApp.$executeRaw`SELECT set_config('app.bypass', 'on', true), set_config('app.system_key', 'llave-inventada-de-al-menos-32-caracteres', true)`,
+        asApp.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM "MultilateralSignature"`,
+      ]);
+      expect((forged[1] as { n: number }[])[0].n).toBe(0);
+      await expect(asApp.$queryRaw`SELECT * FROM prestige_rls.system_key`).rejects.toThrow(/permission denied/);
+    } finally {
+      await asApp.$disconnect();
+    }
+  });
+
+  it('sin RLS_SYSTEM_KEY, runAsSystem falla antes de consultar (no hay modo sistema implícito)', async () => {
+    process.env.RLS_SYSTEM_KEY = '';
+    try {
+      await expect(runAsSystem('prueba sin llave', () => app.multilateralSignature.findMany({}))).rejects.toThrow(/RLS_SYSTEM_KEY/);
+    } finally {
+      process.env.RLS_SYSTEM_KEY = SYSTEM_KEY;
+    }
+  });
+
+  it('ninguna política de la base acepta todavía app.bypass', async () => {
+    const [{ n }] = await owner.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_policies
+      WHERE coalesce(qual, '') LIKE '%app.bypass%' OR coalesce(with_check, '') LIKE '%app.bypass%'`;
+    expect(n).toBe(0);
   });
 
   it('escribir una fila de otro tenant que el de la transacción lo rechaza Postgres (WITH CHECK)', async () => {

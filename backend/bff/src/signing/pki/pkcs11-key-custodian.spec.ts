@@ -74,6 +74,39 @@ describe('Pkcs11KeyCustodian', () => {
     expect(first.certificate.subject).toContain('Sello');
   });
 
+  it('con PKCS11_KEY_LABEL por tenant, cada tenant abre su propia llave y sin tenant no se firma', async () => {
+    process.env.PKCS11_MODULE = '/opt/hsm.so';
+    process.env.PKCS11_PIN = 'pin-secreto';
+    process.env.PKCS11_KEY_LABEL = 'prestige-{tenant}';
+    const keys = forge.pki.rsa.generateKeyPair(1024);
+    const pemFor = (cn: string) => {
+      const cert = forge.pki.createCertificate();
+      cert.publicKey = keys.publicKey;
+      cert.serialNumber = '02';
+      cert.validity.notBefore = new Date('2026-01-01T00:00:00Z');
+      cert.validity.notAfter = new Date('2027-01-01T00:00:00Z');
+      cert.setSubject([{ name: 'commonName', value: cn }]);
+      cert.setIssuer([{ name: 'commonName', value: 'PSC' }]);
+      cert.sign(keys.privateKey, forge.md.sha256.create());
+      return forge.pki.certificateToPem(cert);
+    };
+    const labels: string[] = [];
+    const custodian = new Pkcs11KeyCustodian();
+    custodian.opener = (config) => {
+      labels.push(config.keyLabel);
+      return { certificatePem: pemFor(config.keyLabel), chainPem: [], signRsaPkcs1: () => Buffer.alloc(0) };
+    };
+
+    const acme = await custodian.getSigningMaterial('ana', 'Ana', 'acme');
+    const seguridata = await custodian.getSigningMaterial('luis', 'Luis', 'seguridata');
+    await custodian.getSigningMaterial('eva', 'Eva', 'acme');
+    expect(labels).toEqual(['prestige-acme', 'prestige-seguridata']);
+    expect(acme.certificate.subject).toContain('prestige-acme');
+    expect(seguridata.certificate.subject).toContain('prestige-seguridata');
+    await expect(custodian.getSigningMaterial('x', 'X')).rejects.toThrow(/tenant/);
+    await expect(custodian.getSigningMaterial('x', 'X', '../otro')).rejects.toThrow(/tenant/);
+  });
+
   it('redacta el PIN si el módulo falla', async () => {
     process.env.PKCS11_MODULE = '/opt/hsm.so';
     process.env.PKCS11_PIN = 'pin-secreto';
