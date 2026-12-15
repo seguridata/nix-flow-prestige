@@ -37,8 +37,10 @@ export class MailerService {
   }
 
   async send(message: { to: string; subject: string; html: string; text?: string }) {
+    const replyTo = process.env.MAIL_REPLY_TO?.trim();
     const info = await this.transport().sendMail({
       from: this.from,
+      ...(replyTo ? { replyTo } : {}),
       to: message.to,
       subject: message.subject,
       html: message.html,

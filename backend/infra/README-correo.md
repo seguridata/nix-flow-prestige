@@ -62,3 +62,31 @@ legítimo durante 2–4 semanas.
 - `MAIL_FROM` con un buzón real que atienda rebotes y quejas (`abuse@`, `postmaster@`).
 - Los enlaces de un solo uso (`OneTimeLink`) caducan a los 14 días por defecto
   (`ttlHours`); ajustar por política de la solicitud.
+
+## Google Workspace con `no-reply@` (servidor dev y preproducción)
+
+Hoy el servidor dev envía con un buzón personal **solo de prueba**. Para pasar al buzón definitivo no hay que tocar
+código, solo `prestige.env`:
+
+1. En la consola de Google Workspace, crear el usuario `no-reply@seguridata.com` (o el dominio que se decida) con
+   verificación en dos pasos activa, y generarle una **contraseña de aplicación** (Cuenta de Google → Seguridad →
+   Contraseñas de aplicaciones). Gmail solo deja enviar como la cuenta que se autentica o como un alias verificado
+   de ella; por eso `SMTP_USER` y `MAIL_FROM` deben ser la misma dirección.
+2. En `~/nix/deploy/server/prestige.env` (respaldarlo antes con `cp -p prestige.env prestige.env.bak-AAAAMMDD-correo`):
+
+   ```
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_SECURE=false
+   SMTP_USER=no-reply@seguridata.com
+   SMTP_PASS=<contraseña de aplicación de no-reply@, nunca en el repo ni en el chat>
+   MAIL_FROM=Prestige <no-reply@seguridata.com>
+   MAIL_REPLY_TO=soporte@seguridata.com   # opcional: a dónde llegan las respuestas de los firmantes
+   ```
+3. Recrear `bff` y `worker`: `docker compose --env-file prestige.env up -d --no-deps bff worker`.
+4. Probar con un código OTP por correo a una cuenta propia y revisar la DLQ (`GET /notifications/outbox/dlq`).
+5. **Revocar la contraseña de aplicación del buzón temporal** en la cuenta de prueba.
+
+Google Workspace firma DKIM si se activa en Apps → Gmail → Autenticar correo; SPF del dominio debe incluir
+`include:_spf.google.com`. Para volumen alto (más de ~2,000 envíos al día por usuario) conviene el *SMTP relay* de
+Workspace (`smtp-relay.gmail.com`, autorizado por IP del servidor) en lugar de una cuenta con contraseña.
