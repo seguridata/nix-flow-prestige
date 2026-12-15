@@ -59,7 +59,7 @@ export default function PlantillasPage() {
     },
   });
 
-  // MULTILATERAL es todo o nada: al elegirla se avisa y, si se acepta, queda sola.
+  // MULTILATERAL se elige con aviso y quita los métodos PAdES (no se combinan con ella).
   const { toggle: toggleMethod, warning: multilateralWarning } = useMethodToggle(methods, setMethods);
 
   function onCreate() {

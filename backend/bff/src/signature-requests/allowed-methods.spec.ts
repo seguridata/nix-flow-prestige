@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SignatureMethod } from '@prisma/client';
 import {
   allowedMethodsForRequest,
-  assertMultilateralExclusive,
+  assertMultilateralCombination,
   creationWarnings,
   requestHasPadesSignature,
 } from './allowed-methods';
@@ -61,22 +61,40 @@ describe('creationWarnings', () => {
   });
 });
 
-describe('assertMultilateralExclusive', () => {
-  it('MULTILATERAL solo es válido', () => {
-    expect(() => assertMultilateralExclusive(['MULTILATERAL'])).not.toThrow();
+describe('assertMultilateralCombination', () => {
+  it('firma avanzada sola o con métodos que no dejan PAdES es válida', () => {
+    expect(() => assertMultilateralCombination(['MULTILATERAL'])).not.toThrow();
+    expect(() => assertMultilateralCombination(['MULTILATERAL', 'ACCEPT', 'PASSKEY', 'BIOMETRICA', 'AUTOGRAFA', 'SSH', 'VIDEOFIRMA'])).not.toThrow();
   });
 
   it('sin MULTILATERAL no restringe nada', () => {
-    expect(() => assertMultilateralExclusive(ALL)).not.toThrow();
-    expect(() => assertMultilateralExclusive([])).not.toThrow();
+    expect(() => assertMultilateralCombination(ALL)).not.toThrow();
+    expect(() => assertMultilateralCombination([])).not.toThrow();
   });
 
-  it('MULTILATERAL con otro método lanza 400 con MULTILATERAL_EXCLUSIVE', () => {
-    expect(() => assertMultilateralExclusive(['MULTILATERAL', 'AUTOGRAFA'])).toThrowError(
-      expect.objectContaining({ status: 400, response: expect.objectContaining({ error: 'MULTILATERAL_EXCLUSIVE' }) }),
+  it('firma avanzada con DIGITAL o certificado de un solo uso lanza 400 MULTILATERAL_WITH_PADES', () => {
+    expect(() => assertMultilateralCombination(['MULTILATERAL', 'DIGITAL'])).toThrowError(
+      expect.objectContaining({ status: 400, response: expect.objectContaining({ error: 'MULTILATERAL_WITH_PADES', incompatible: ['DIGITAL'] }) }),
     );
-    expect(() => assertMultilateralExclusive(['ACCEPT', 'MULTILATERAL'])).toThrowError(
-      expect.objectContaining({ status: 400 }),
+    expect(() => assertMultilateralCombination(['ACCEPT', 'CERTIFICADO_UNICO', 'MULTILATERAL'])).toThrowError(
+      expect.objectContaining({ status: 400, response: expect.objectContaining({ incompatible: ['CERTIFICADO_UNICO'] }) }),
     );
+  });
+});
+
+describe('allowedMethodsForRequest con proceso de firma avanzada abierto', () => {
+  it('ya no deja estampar: el servicio tiene su copia del PDF y al cerrar entrega la suya', () => {
+    const methods = ['MULTILATERAL', 'AUTOGRAFA', 'ACCEPT', 'PASSKEY'] as SignatureMethod[];
+    expect(allowedMethodsForRequest({ methods, signers: [{ status: 'PENDIENTE' }] })).toEqual(methods);
+    expect(allowedMethodsForRequest({ methods, multilateralProcessId: 'ml-1', signers: [{ status: 'PENDIENTE' }] })).toEqual([
+      'MULTILATERAL',
+      'ACCEPT',
+      'PASSKEY',
+    ]);
+  });
+
+  it('avisa al crear que la autógrafa va antes de la firma avanzada', () => {
+    expect(creationWarnings('PARALELO', ['MULTILATERAL', 'AUTOGRAFA'])).toEqual(['VISUAL_BEFORE_MULTILATERAL']);
+    expect(creationWarnings('SECUENCIAL', ['MULTILATERAL', 'ACCEPT'])).toEqual([]);
   });
 });

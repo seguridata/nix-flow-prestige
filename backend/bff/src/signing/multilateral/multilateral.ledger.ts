@@ -49,6 +49,12 @@ export class MultilateralLedger {
     };
   }
 
+  /** ¿Alguien de la solicitud ya tiene su firma avanzada registrada en el servicio? */
+  async hasRegistered(signatureRequestId: string, tenantId: string): Promise<boolean> {
+    const count = await this.prisma.multilateralSignature.count({ where: { signatureRequestId, tenantId, state: 'REGISTERED' } });
+    return count > 0;
+  }
+
   async begun(signatureRequestId: string, signerId: string, tenantId: string): Promise<BegunSignature | null> {
     const row = await this.prisma.multilateralSignature.findUnique({ where: whereOf({ signatureRequestId, signerId, tenantId }) });
     if (!row || row.state !== 'BEGUN' || !row.hash || !row.certificateDer) return null;

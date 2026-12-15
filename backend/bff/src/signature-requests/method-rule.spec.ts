@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SignatureMethod } from '@prisma/client';
 import {
   allowedMethodsForSigner,
+  assertMultilateralCanStart,
   assertRulesSatisfiable,
   assertSignerCanUse,
   effectiveRule,
@@ -34,11 +35,11 @@ describe('reglas Y/O por firmante (ADR-009)', () => {
     expect(validateRule([M('DIGITAL', 'DIGITAL')], LOCAL, 'Ana')).toEqual([M('DIGITAL')]);
   });
 
-  it('Fase 1: MULTILATERAL solo sola, y BIOMETRICA solo en reglas de un paso', () => {
-    expect(() => validateRule([M('MULTILATERAL', 'DIGITAL')], [...LOCAL, 'MULTILATERAL'], 'Ana')).toThrow(
-      expect.objectContaining({ response: expect.objectContaining({ error: 'MULTILATERAL_EXCLUSIVE' }) }),
-    );
+  it('la firma avanzada se combina en la regla (Y y O), y BIOMETRICA solo en reglas de un paso', () => {
+    const withMl = ['MULTILATERAL', 'ACCEPT', 'AUTOGRAFA'] as SignatureMethod[];
     expect(validateRule([M('MULTILATERAL')], M('MULTILATERAL'), 'Ana')).toEqual([M('MULTILATERAL')]);
+    expect(validateRule([M('MULTILATERAL', 'ACCEPT')], withMl, 'Ana')).toEqual([M('MULTILATERAL', 'ACCEPT')]);
+    expect(validateRule([M('AUTOGRAFA'), M('MULTILATERAL')], withMl, 'Ana')).toEqual([M('AUTOGRAFA'), M('MULTILATERAL')]);
     expect(() => validateRule([M('DIGITAL'), M('BIOMETRICA')], [...LOCAL, 'BIOMETRICA'], 'Ana')).toThrow(/biometría/);
     expect(validateRule([M('BIOMETRICA', 'DIGITAL')], [...LOCAL, 'BIOMETRICA'], 'Ana')).toHaveLength(1);
   });
@@ -53,6 +54,32 @@ describe('reglas Y/O por firmante (ADR-009)', () => {
     expect(() => assertRulesSatisfiable('PARALELO', [digital, autografa])).not.toThrow();
     // Con alternativa no visual no se bloquea.
     expect(() => assertRulesSatisfiable('SECUENCIAL', [digital, { who: 'Beto', rule: [M('AUTOGRAFA', 'ACCEPT')] }])).not.toThrow();
+  });
+
+  it('SECUENCIAL: una autógrafa obligatoria después de una firma avanzada obligatoria de otro no se puede cumplir', () => {
+    const avanzada = { who: 'Ana', rule: [M('MULTILATERAL')] };
+    const autografa = { who: 'Beto', rule: [M('AUTOGRAFA')] };
+    expect(() => assertRulesSatisfiable('SECUENCIAL', [avanzada, autografa])).toThrow(/firma avanzada/);
+    expect(() => assertRulesSatisfiable('SECUENCIAL', [autografa, avanzada])).not.toThrow();
+    expect(() => assertRulesSatisfiable('SECUENCIAL', [{ who: 'Ana', rule: [M('MULTILATERAL', 'ACCEPT')] }, autografa])).not.toThrow();
+  });
+
+  it('firma avanzada: la autógrafa propia va antes y nadie abre el proceso mientras otro deba estamparla', () => {
+    const methods = ['MULTILATERAL', 'AUTOGRAFA', 'ACCEPT'] as SignatureMethod[];
+    const request = { methods, signers: [{ status: 'PENDIENTE' }] };
+    const ana = { methodRule: [M('AUTOGRAFA'), M('MULTILATERAL')], completedMethods: [] as SignatureMethod[] };
+    expect(allowedMethodsForSigner(request, ana)).toEqual(['AUTOGRAFA']);
+    expect(() => assertSignerCanUse(request, ana, 'MULTILATERAL')).toThrow(
+      expect.objectContaining({ response: expect.objectContaining({ error: 'VISUAL_STEP_FIRST' }) }),
+    );
+    expect(allowedMethodsForSigner(request, { ...ana, completedMethods: ['AUTOGRAFA'] })).toEqual(['MULTILATERAL']);
+
+    const beto = { status: 'PENDIENTE', name: 'Beto', methodRule: [M('AUTOGRAFA')], completedMethods: [] as SignatureMethod[] };
+    const carla = { status: 'PENDIENTE', name: 'Carla', methodRule: [M('MULTILATERAL', 'ACCEPT')], completedMethods: [] as SignatureMethod[] };
+    expect(() => assertMultilateralCanStart({ methods, signers: [beto, carla] })).toThrow(/Beto/);
+    expect(() => assertMultilateralCanStart({ methods, signers: [{ ...beto, status: 'FIRMADO' }, carla] })).not.toThrow();
+    // Con el proceso ya abierto la autógrafa dejó de estar permitida para todos: no aplica.
+    expect(() => assertMultilateralCanStart({ methods, multilateralProcessId: 'ml-1', signers: [beto, carla] })).not.toThrow();
   });
 
   it('métodos usables ahora: solo los pasos pendientes, sin DIGITAL mientras falte un paso solo visual', () => {

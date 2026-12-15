@@ -1,7 +1,7 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { BadGatewayException } from '@nestjs/common';
-import { MultilateralSignerAdapter, type MultilateralBeginCommand } from './multilateral.adapter';
+import { MULTILATERAL_CLOSE_PREFIX, MultilateralSignerAdapter, type MultilateralBeginCommand } from './multilateral.adapter';
 import type { MultilateralClient } from './multilateral/multilateral.client';
 import type { BegunSignature, MultilateralLedger, RegisteredSignature } from './multilateral/multilateral.ledger';
 import { makePemFixture } from './multilateral/pem.fixture';
@@ -47,6 +47,7 @@ function memoryLedger(seed: { begun?: Partial<BegunSignature>; registered?: Regi
   let registeredRow: RegisteredSignature | null = seed.registered ?? null;
   const ledger = {
     registered: vi.fn(async () => registeredRow),
+    hasRegistered: vi.fn(async () => registeredRow !== null),
     begun: vi.fn(async () => begunRow),
     recordProcess: vi.fn(async (_r: string, _t: string, processId: string) => processId),
     recordBegun: vi.fn(async (input: Omit<BegunSignature, 'begunAt'>) => {
@@ -338,6 +339,29 @@ describe('MultilateralSignerAdapter — reintentos y cierre', () => {
     const failed = fakeClient({ status: vi.fn(async () => ({ state: 'FAILED' as const })) });
     expect((await adapter(failed).adapter.reconcile('ml-1', sign())).status).toBe('failed');
     expect(failed.finalize).not.toHaveBeenCalled();
+  });
+
+  it('closeForRequest: sin firmas avanzadas registradas no cierra; con firmas entrega el PDF del servicio', async () => {
+    const empty = adapter();
+    await expect(empty.adapter.closeForRequest('ml-1', 'sr-1', 'seguridata')).resolves.toEqual({ skipped: true });
+    expect(empty.client.finalize).not.toHaveBeenCalled();
+
+    const registered: RegisteredSignature = { processId: 'ml-1', signatureHash: 'h', pkcs7: 'p', certificate: { serialNumber: '1', subject: 's', issuer: 'i', notBefore: 'a', notAfter: 'b' } };
+    const withSignature = adapter(fakeClient(), memoryLedger({ registered }));
+    const closed = await withSignature.adapter.closeForRequest('ml-1', 'sr-1', 'seguridata');
+    expect(withSignature.client.finalize).toHaveBeenCalledWith('ml-1');
+    expect(closed).toMatchObject({ signedPdf: SIGNED_PDF });
+
+    const down = adapter(fakeClient({ finalize: vi.fn(async () => { throw new BadGatewayException({ error: 'MULTILATERAL_UNAVAILABLE' }); }) }), memoryLedger({ registered }));
+    await expect(down.adapter.closeForRequest('ml-1', 'sr-1', 'seguridata')).resolves.toBeUndefined();
+  });
+
+  it('reconcile entiende el pendingRef del cierre que dejó un firmante de otro método', async () => {
+    const done = fakeClient({ status: vi.fn(async () => ({ state: 'COMPLETED' as const })) });
+    const out = await adapter(done).adapter.reconcile(`${MULTILATERAL_CLOSE_PREFIX}ml-7`, sign({ method: 'ACCEPT' }));
+    expect(done.status).toHaveBeenCalledWith('ml-7');
+    expect(done.finalize).toHaveBeenCalledWith('ml-7');
+    expect(out.status).toBe('completed');
   });
 
   it('capabilities.configured refleja la configuración del cliente', () => {
