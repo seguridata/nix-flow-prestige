@@ -59,6 +59,8 @@ x-bff-env: &bff-env
   SMTP_USER: ${SMTP_USER:-}
   SMTP_PASS: ${SMTP_PASS:-}
   SMTP_SECURE: ${SMTP_SECURE:-false}
+  # Respuestas de los firmantes: a dónde van si contestan un correo de no-reply@ (vacío = sin Reply-To).
+  MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
   # Verificaciones y métodos de firma (backend/bff/src/ceremony). Todo es opcional: lo que falte deja ese
   # método no disponible con un error claro (503 o 409), nunca simulado. Detalle en MasterPlan/METODOS-DE-FIRMA.md.
   TOTP_ISSUER: ${TOTP_ISSUER:-Prestige}
@@ -79,6 +81,13 @@ x-bff-env: &bff-env
   MULTILATERAL_PASSWORD: ${MULTILATERAL_PASSWORD:-}
   MULTILATERAL_STATUS_BASE_URL: ${MULTILATERAL_STATUS_BASE_URL:-}
   MULTILATERAL_TIMEOUT_MS: ${MULTILATERAL_TIMEOUT_MS:-15000}
+  # Constancia NOM-151 de SeguriData para CUALQUIER método (backend/bff/src/signing/nom151). Vacío = apagada; la firma
+  # avanzada sigue trayendo la suya de SeguriSign. Las credenciales solo viven en prestige.env.
+  NOM151_URL: ${NOM151_URL:-}
+  NOM151_USERNAME: ${NOM151_USERNAME:-}
+  NOM151_PASSWORD: ${NOM151_PASSWORD:-}
+  NOM151_POLICY_OID: ${NOM151_POLICY_OID:-}
+  NOM151_TIMEOUT_MS: ${NOM151_TIMEOUT_MS:-15000}
   # Interruptor: `true` apaga recordatorios y escalamientos automáticos (avisos y correos). Recrear bff para cambiarlo.
   REMINDERS_PAUSED: ${REMINDERS_PAUSED:-false}
   STEP_UP_ENFORCE: "false"

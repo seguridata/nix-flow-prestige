@@ -241,3 +241,47 @@ describe('EvidenceService: el tenant es obligatorio y siempre filtra', () => {
     await expect(svc.verify('man-1')).resolves.toHaveProperty('valid');
   });
 });
+
+describe('EvidenceService: constancia NOM-151 para cualquier método (NOM151_URL)', () => {
+  type Ensure = (t: string, r: string, h: string, s?: string) => Promise<void>;
+  const build = (existing: unknown) => {
+    const create = vi.fn(async () => ({}));
+    const prisma = {
+      signatureCeremonyProof: { findFirst: vi.fn(async () => existing), create },
+    } as unknown as PrismaService;
+    const svc = new EvidenceService(prisma, {} as ManifestSigner, {} as StorageService, undefined as never, undefined as never);
+    return { ensure: (svc as unknown as { ensureNom151Constancia: Ensure }).ensureNom151Constancia.bind(svc), create, prisma };
+  };
+
+  it('sin NOM151_URL no pide nada ni guarda nada', async () => {
+    delete process.env.NOM151_URL;
+    const { ensure, create, prisma } = build(null);
+    await ensure('t1', 'sr-1', 'a'.repeat(64), 'f1');
+    expect(create).not.toHaveBeenCalled();
+    expect(prisma.signatureCeremonyProof.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('si la solicitud ya trae constancia (firma avanzada) no pide otra', async () => {
+    process.env.NOM151_URL = 'http://127.0.0.1:9/tsr';
+    try {
+      const { ensure, create } = build({ id: 'p1' });
+      await ensure('t1', 'sr-1', 'a'.repeat(64), 'f1');
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.NOM151_URL;
+    }
+  });
+
+  it('si el servicio no responde, la evidencia sigue (no lanza) y no guarda prueba', async () => {
+    process.env.NOM151_URL = 'http://127.0.0.1:9/tsr';
+    process.env.NOM151_TIMEOUT_MS = '2000';
+    try {
+      const { ensure, create } = build(null);
+      await expect(ensure('t1', 'sr-1', 'a'.repeat(64), 'f1')).resolves.toBeUndefined();
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.NOM151_URL;
+      delete process.env.NOM151_TIMEOUT_MS;
+    }
+  });
+});
