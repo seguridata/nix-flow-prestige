@@ -32,11 +32,17 @@ interface Opts {
   passkeyUsable?: boolean;
   /** ¿Ya hay una aceptación del consentimiento vigente? */
   consentOnFile?: boolean;
+  mariaRule?: SignatureMethod[][] | null;
+  juanRule?: SignatureMethod[][] | null;
+  /** Métodos de la plantilla de sobre. */
+  templateMethods?: SignatureMethod[];
+  /** Respuesta del cierre remoto al terminar la solicitud con otro método. */
+  closeResult?: unknown;
 }
 
 function makeService(opts: Opts = {}) {
-  const maria = { id: 'row-1', signerId: 'maria', email: 'maria@ejemplo.mx', status: opts.mariaStatus ?? 'PENDIENTE', sortOrder: 1, delegatedTo: null, pendingRef: opts.mariaPendingRef ?? null };
-  const juan = { id: 'row-2', signerId: 'juan', status: opts.otherSigner ?? 'PENDIENTE', sortOrder: 0, delegatedTo: null, pendingRef: null };
+  const maria = { id: 'row-1', signerId: 'maria', name: 'María', email: 'maria@ejemplo.mx', status: opts.mariaStatus ?? 'PENDIENTE', sortOrder: 1, delegatedTo: null, pendingRef: opts.mariaPendingRef ?? null, methodRule: opts.mariaRule ?? null, completedMethods: [] as SignatureMethod[] };
+  const juan = { id: 'row-2', signerId: 'juan', name: 'Juan', status: opts.otherSigner ?? 'PENDIENTE', sortOrder: 0, delegatedTo: null, pendingRef: null, methodRule: opts.juanRule ?? null, completedMethods: [] as SignatureMethod[] };
   const request = {
     id: 'sr-1',
     tenantId: 'seguridata',
@@ -67,18 +73,23 @@ function makeService(opts: Opts = {}) {
   const transaction = vi.fn(async (fn: (tx: unknown) => unknown, _options?: { timeout?: number }) => fn(prisma));
   const signatureRequestUpdate = vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...request, ...data }));
   const documentUpdate = vi.fn(async () => ({}));
+  const signerUpdate = vi.fn(async (_args: { where: unknown; data: Record<string, unknown> }) => ({}));
+  const templateCreate = vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'tpl-new', ...data }));
   const prisma = {
     signatureRequest: { findUnique: async () => request, findFirst: async () => request, update: signatureRequestUpdate },
     signer: {
       findFirst: async () => null,
       findMany: async () => [{ ...maria, status: 'FIRMADO' }, juan],
       updateMany: async () => ({ count: 1 }),
-      update: async () => ({}),
+      update: signerUpdate,
     },
     document: { update: documentUpdate },
     signatureField: { findFirst: async () => null },
     consentAcceptance: { findUnique: async () => (opts.consentOnFile ? { id: 'consent-1' } : null), create: async () => ({}) },
-    envelopeTemplate: { findFirst: async () => ({ order: 'SECUENCIAL', otpChannel: 'NONE', requireIdScan: false, allowedMethods: ['MULTILATERAL', 'ACCEPT'], requirePasskey: false, slaHours: 72 }) },
+    envelopeTemplate: {
+      findFirst: async () => ({ order: 'SECUENCIAL', otpChannel: 'NONE', requireIdScan: false, allowedMethods: opts.templateMethods ?? ['MULTILATERAL', 'DIGITAL'], requirePasskey: false, slaHours: 72 }),
+      create: templateCreate,
+    },
     $queryRaw: vi.fn(async () => {
       order.push('lock');
       return [];
@@ -99,9 +110,13 @@ function makeService(opts: Opts = {}) {
     } as SignResult;
   });
   const multilateralBegin = vi.fn(async (_command: Record<string, unknown>) => opts.beginResult ?? { hash: 'ab'.repeat(32) });
+  const multilateralClose = vi.fn(async (..._args: unknown[]) =>
+    'closeResult' in opts ? opts.closeResult : { signedPdf: Buffer.from('%PDF-final-del-servicio'), proofs: [{ kind: 'NOM151_CONSTANCIA', data: { processId: 'ml-9' } }] },
+  );
   const signing = {
     sign,
     multilateralBegin,
+    multilateralClose,
     capabilities: vi.fn(() => [{ method: 'MULTILATERAL', configured: opts.configured ?? true }]),
   };
   const passkeys = {
@@ -121,6 +136,7 @@ function makeService(opts: Opts = {}) {
   const collab = { audit: vi.fn(async () => ({})), notify: vi.fn(async () => ({})) };
   const realtime = { notifyDocumentEvent: vi.fn() };
   const workflow = { signalSigned: vi.fn(async () => undefined) };
+  const proofs = { record: vi.fn(async (..._args: unknown[]) => undefined) };
   const policy = { resolve: async () => ({ version: 0, allowedMethods: ['MULTILATERAL', 'ACCEPT', 'AUTOGRAFA'], defaultOrder: 'PARALELO', defaultSlaHours: 72 }), enforce: () => ({ order: 'PARALELO', slaHours: 72 }) };
   const svc = new SignatureRequestsService(
     prisma,
@@ -138,9 +154,9 @@ function makeService(opts: Opts = {}) {
     undefined as never,
     otp as never,
     { assertCaptured: vi.fn() } as never,
-    { record: vi.fn() } as never,
+    proofs as never,
   );
-  return { svc, otp, passkeys, sign, signing, multilateralBegin, getObject, storage, collab, signatureRequestUpdate, documentUpdate, order, transaction };
+  return { svc, otp, passkeys, sign, signing, multilateralBegin, multilateralClose, getObject, storage, collab, signatureRequestUpdate, documentUpdate, signerUpdate, templateCreate, proofs, order, transaction };
 }
 
 const body = (extra: Record<string, unknown> = {}) => ({
@@ -151,25 +167,31 @@ const body = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-describe('SignatureRequestsService — creación MULTILATERAL todo o nada', () => {
+describe('SignatureRequestsService — creación con firma avanzada combinada', () => {
   const create = (svc: SignatureRequestsService, methods?: SignatureMethod[], templateId?: string) =>
     svc.create({ documentId: 'doc-1', tenantId: 'seguridata', methods, templateId, signers: [{ signerId: 'maria' }] });
 
-  it('crear con MULTILATERAL + AUTOGRAFA lanza 400', async () => {
+  it('crear con MULTILATERAL + DIGITAL lanza 400: el PDF final del servicio invalida el PAdES', async () => {
     const { svc } = makeService();
-    await expect(create(svc, ['MULTILATERAL', 'AUTOGRAFA'])).rejects.toMatchObject({ status: 400, response: { error: 'MULTILATERAL_EXCLUSIVE' } });
-  });
-
-  it('crear desde una plantilla que mezcla MULTILATERAL con otro método lanza 400', async () => {
-    const { svc } = makeService();
-    await expect(create(svc, undefined, 'tpl-1')).rejects.toMatchObject({ status: 400, response: { error: 'MULTILATERAL_EXCLUSIVE' } });
-  });
-
-  it('guardar una plantilla de sobre que mezcla MULTILATERAL con otro método lanza 400', async () => {
-    const { svc } = makeService();
-    await expect(svc.createTemplate({ tenantId: 'seguridata', name: 'Mixta', allowedMethods: ['MULTILATERAL', 'ACCEPT'] })).rejects.toMatchObject({
+    await expect(create(svc, ['MULTILATERAL', 'DIGITAL'])).rejects.toMatchObject({ status: 400, response: { error: 'MULTILATERAL_WITH_PADES' } });
+    await expect(create(svc, ['MULTILATERAL', 'ACCEPT', 'CERTIFICADO_UNICO'])).rejects.toMatchObject({
       status: 400,
-      response: { error: 'MULTILATERAL_EXCLUSIVE' },
+      response: { error: 'MULTILATERAL_WITH_PADES', incompatible: ['CERTIFICADO_UNICO'] },
+    });
+  });
+
+  it('crear desde una plantilla que mezcla MULTILATERAL con DIGITAL lanza 400', async () => {
+    const { svc } = makeService();
+    await expect(create(svc, undefined, 'tpl-1')).rejects.toMatchObject({ status: 400, response: { error: 'MULTILATERAL_WITH_PADES' } });
+  });
+
+  it('una plantilla de sobre con firma avanzada + aceptar o autógrafa se guarda; con DIGITAL no', async () => {
+    const { svc, templateCreate } = makeService();
+    await expect(svc.createTemplate({ tenantId: 'seguridata', name: 'Mixta', allowedMethods: ['MULTILATERAL', 'ACCEPT', 'AUTOGRAFA'] })).resolves.toBeDefined();
+    expect(templateCreate).toHaveBeenCalled();
+    await expect(svc.createTemplate({ tenantId: 'seguridata', name: 'Con PAdES', allowedMethods: ['MULTILATERAL', 'DIGITAL'] })).rejects.toMatchObject({
+      status: 400,
+      response: { error: 'MULTILATERAL_WITH_PADES' },
     });
   });
 
@@ -252,6 +274,98 @@ describe('SignatureRequestsService.sign — MULTILATERAL', () => {
     const { svc, sign } = makeService({ mariaPendingRef: 'ml-9' });
     await svc.signFromPublicLink('sr-1', body());
     expect(sign).not.toHaveBeenCalled();
+  });
+});
+
+describe('SignatureRequestsService.sign — firma avanzada combinada con otros métodos', () => {
+  const accept = { signerId: 'maria', method: 'ACCEPT' as const, consentAccepted: true };
+  const acceptResult = { algorithm: 'ACCEPT', provider: 'prestige', signatureHash: 'sin-formato-hex', multilateralProcessId: undefined, certificate: undefined };
+
+  it('quien termina la solicitud con ACEPTAR cierra el proceso remoto y el PDF del servicio queda como documento firmado', async () => {
+    const { svc, multilateralClose, storage, documentUpdate, proofs } = makeService({
+      methods: ['MULTILATERAL', 'ACCEPT'],
+      processId: 'ml-9',
+      otherSigner: 'FIRMADO',
+      signResult: acceptResult,
+    });
+    await svc.signFromPublicLink('sr-1', accept);
+    expect(multilateralClose).toHaveBeenCalledWith('ml-9', 'sr-1', 'seguridata');
+    expect(storage.putObject).toHaveBeenCalledWith(expect.objectContaining({ bytes: Buffer.from('%PDF-final-del-servicio') }));
+    expect(documentUpdate).toHaveBeenCalled();
+    expect(proofs.record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: 'NOM151_CONSTANCIA' }));
+  });
+
+  it('si el servicio aún no entrega el PDF, el firmante queda pendiente del cierre con su paso ya cumplido', async () => {
+    const { svc, signerUpdate, storage } = makeService({
+      methods: ['MULTILATERAL', 'ACCEPT'],
+      processId: 'ml-9',
+      otherSigner: 'FIRMADO',
+      signResult: acceptResult,
+      closeResult: undefined,
+    });
+    await svc.signFromPublicLink('sr-1', accept);
+    const data = signerUpdate.mock.calls.map((c) => c[0].data);
+    expect(data).toContainEqual(
+      expect.objectContaining({ status: 'PENDIENTE', pendingRef: 'multilateral-close:ml-9', completedMethods: ['ACCEPT'] }),
+    );
+    expect(storage.putObject).not.toHaveBeenCalled();
+  });
+
+  it('sin firmas avanzadas registradas el proceso no se cierra y el PDF propio no se reemplaza', async () => {
+    const { svc, storage, signerUpdate } = makeService({
+      methods: ['MULTILATERAL', 'ACCEPT'],
+      processId: 'ml-9',
+      otherSigner: 'FIRMADO',
+      signResult: acceptResult,
+      closeResult: { skipped: true },
+    });
+    await svc.signFromPublicLink('sr-1', accept);
+    expect(storage.putObject).not.toHaveBeenCalled();
+    expect(signerUpdate.mock.calls.map((c) => c[0].data)).toContainEqual(expect.objectContaining({ status: 'FIRMADO' }));
+  });
+
+  it('si queda otro firmante pendiente, ACEPTAR no cierra el proceso remoto', async () => {
+    const { svc, multilateralClose } = makeService({ methods: ['MULTILATERAL', 'ACCEPT'], processId: 'ml-9', signResult: acceptResult });
+    await svc.signFromPublicLink('sr-1', accept);
+    expect(multilateralClose).not.toHaveBeenCalled();
+  });
+
+  it('isLastSigner es false si al firmante aún le falta otro paso de su regla', async () => {
+    const { svc, sign } = makeService({
+      methods: ['MULTILATERAL', 'ACCEPT'],
+      mariaRule: [['MULTILATERAL'], ['ACCEPT']],
+      otherSigner: 'FIRMADO',
+      signResult: { pending: true, pendingRef: 'x' },
+    });
+    await svc.signFromPublicLink('sr-1', body());
+    expect((sign.mock.calls[0] as unknown as [{ isLastSigner: boolean }])[0].isLastSigner).toBe(false);
+  });
+
+  it('con el proceso remoto abierto ya no se permite la autógrafa (no quedaría en el PDF final)', async () => {
+    const { svc, sign } = makeService({ methods: ['MULTILATERAL', 'AUTOGRAFA'], processId: 'ml-9' });
+    await expect(svc.signFromPublicLink('sr-1', { signerId: 'maria', method: 'AUTOGRAFA', consentAccepted: true })).rejects.toMatchObject({
+      status: 409,
+      response: { error: 'METHOD_NOT_ALLOWED_AFTER_SIGNATURE', allowedMethods: ['MULTILATERAL'] },
+    });
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('una firma asíncrona que termina la solicitud espera el PDF final del servicio antes de cerrarse', async () => {
+    const waiting = makeService({ methods: ['MULTILATERAL', 'BIOMETRICA'], processId: 'ml-9', otherSigner: 'FIRMADO', mariaPendingRef: 'bio-1', closeResult: undefined });
+    await waiting.svc.finalizePending('sr-1', 'maria', { status: 'completed', signatureHash: 'sin-formato-hex' }, 'seguridata');
+    expect(waiting.multilateralClose).toHaveBeenCalledWith('ml-9', 'sr-1', 'seguridata');
+    expect(waiting.signerUpdate).not.toHaveBeenCalled();
+
+    const done = makeService({ methods: ['MULTILATERAL', 'BIOMETRICA'], processId: 'ml-9', otherSigner: 'FIRMADO', mariaPendingRef: 'bio-1' });
+    await done.svc.finalizePending('sr-1', 'maria', { status: 'completed', signatureHash: 'sin-formato-hex' }, 'seguridata');
+    expect(done.storage.putObject).toHaveBeenCalledWith(expect.objectContaining({ bytes: Buffer.from('%PDF-final-del-servicio') }));
+    expect(done.signerUpdate.mock.calls.map((c) => c[0].data)).toContainEqual(expect.objectContaining({ status: 'FIRMADO' }));
+  });
+
+  it('el cierre pendiente de la propia firma avanzada no vuelve a cerrar el proceso desde la reconciliación', async () => {
+    const { svc, multilateralClose } = makeService({ processId: 'ml-9', otherSigner: 'FIRMADO', mariaPendingRef: 'ml-9' });
+    await svc.finalizePending('sr-1', 'maria', { status: 'completed', signedPdf: Buffer.from('%PDF'), signatureHash: 'x' }, 'seguridata');
+    expect(multilateralClose).not.toHaveBeenCalled();
   });
 });
 
@@ -373,6 +487,35 @@ describe('SignatureRequestsService.beginMultilateral', () => {
     expect(otp.assertUsable).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'seguridata', signatureRequestId: 'sr-1', channel: 'TOTP' }));
     expect(otp.consume).not.toHaveBeenCalled();
     expect(multilateralBegin).toHaveBeenCalled();
+  });
+
+  it('sin proceso remoto lo abre con el documento bloqueado; con proceso abierto no hace falta', async () => {
+    const fresh = makeService();
+    await begin(fresh.svc);
+    expect(fresh.order).toEqual(['lock']);
+    expect(fresh.transaction).toHaveBeenCalled();
+
+    const open = makeService({ processId: 'ml-previo' });
+    await begin(open.svc);
+    expect(open.order).toEqual([]);
+  });
+
+  it('no abre el proceso mientras otro firmante deba estampar su autógrafa', async () => {
+    const { svc, multilateralBegin } = makeService({ methods: ['MULTILATERAL', 'AUTOGRAFA'], juanRule: [['AUTOGRAFA']] });
+    await expect(begin(svc)).rejects.toMatchObject({ status: 409, response: { error: 'MULTILATERAL_WAITING_AUTOGRAPH' } });
+    expect(multilateralBegin).not.toHaveBeenCalled();
+  });
+
+  it('quien debe estampar autógrafa y firmar con firma avanzada estampa primero', async () => {
+    const { svc, multilateralBegin } = makeService({ methods: ['MULTILATERAL', 'AUTOGRAFA'], mariaRule: [['AUTOGRAFA'], ['MULTILATERAL']] });
+    await expect(begin(svc)).rejects.toMatchObject({ status: 409, response: { error: 'VISUAL_STEP_FIRST' } });
+    expect(multilateralBegin).not.toHaveBeenCalled();
+  });
+
+  it('la cantidad de firmantes que se anuncia al servicio cuenta solo a quienes pueden usar firma avanzada', async () => {
+    const { svc, multilateralBegin } = makeService({ methods: ['MULTILATERAL', 'ACCEPT'], juanRule: [['ACCEPT']] });
+    await begin(svc);
+    expect(multilateralBegin).toHaveBeenCalledWith(expect.objectContaining({ totalSigners: 1 }));
   });
 
   it('desde el enlace público toma el tenant de la solicitud', async () => {

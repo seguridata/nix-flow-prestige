@@ -263,13 +263,19 @@ describe('instantiate', () => {
   });
 });
 
-describe('MULTILATERAL todo o nada en formatos', () => {
-  it('createForm con MULTILATERAL mezclado lanza 400 aunque la política lo permita todo', async () => {
+describe('firma avanzada combinada en formatos', () => {
+  it('createForm con firma avanzada + DIGITAL lanza 400 aunque la política lo permita todo', async () => {
     const w = setup([...ALL, 'MULTILATERAL']);
-    const err = await w.svc.createForm(body({ methods: ['MULTILATERAL', 'ACCEPT'] }), admin).catch((e) => e);
+    const err = await w.svc.createForm(body({ methods: ['MULTILATERAL', 'DIGITAL'] }), admin).catch((e) => e);
     expect(err).toBeInstanceOf(BadRequestException);
-    expect(err.getResponse()).toMatchObject({ error: 'MULTILATERAL_EXCLUSIVE' });
+    expect(err.getResponse()).toMatchObject({ error: 'MULTILATERAL_WITH_PADES' });
     nothingCreated(w);
+  });
+
+  it('createForm con firma avanzada + aceptar se guarda', async () => {
+    const w = setup([...ALL, 'MULTILATERAL']);
+    const out: any = await w.svc.createForm(body({ methods: ['MULTILATERAL', 'ACCEPT'] }), admin);
+    expect(out.methods).toEqual(['MULTILATERAL', 'ACCEPT']);
   });
 
   it('createForm con solo MULTILATERAL se guarda', async () => {

@@ -33,6 +33,13 @@ export type MultilateralBeginResult = { registered: true } | { hash: string };
 const conflict = (error: string, message: string) => new ConflictException({ error, message });
 
 /**
+ * `pendingRef` del firmante que terminó la solicitud con otro método mientras el cierre remoto quedó pendiente. El
+ * reconciliador lo manda a este adaptador aunque el método usado no sea MULTILATERAL.
+ */
+export const MULTILATERAL_CLOSE_PREFIX = 'multilateral-close:';
+const processIdOf = (ref: string) => (ref.startsWith(MULTILATERAL_CLOSE_PREFIX) ? ref.slice(MULTILATERAL_CLOSE_PREFIX.length) : ref);
+
+/**
  * MULTILATERAL — firma digital con certificado propio del firmante contra el servicio multilateral de SeguriData.
  * La firma la hace el NAVEGADOR: la llave y la contraseña nunca llegan al BFF. El flujo son dos llamadas:
  *  1. `begin`: el navegador manda su certificado público; el BFF pide el hash al servicio y lo devuelve.
@@ -139,7 +146,26 @@ export class MultilateralSignerAdapter implements SignerAdapter {
     };
   }
 
-  async reconcile(pendingRef: string, _command: SignCommand): Promise<ReconcileResult> {
+  /**
+   * Cierra el proceso remoto cuando la solicitud termina con un firmante de OTRO método (aceptar, passkey, biometría…).
+   * Sin ninguna firma avanzada registrada no se cierra (`skipped`): alguien pidió su hash y luego firmó con otro
+   * método, y cerrar entregaría un PDF del servicio sin firmas que reemplazaría el nuestro. `undefined` = el servicio
+   * no entregó el PDF (fallo HTTP o cierre sin PDF): la solicitud se queda pendiente de reconciliar.
+   */
+  async closeForRequest(
+    processId: string,
+    signatureRequestId: string,
+    tenantId: string,
+  ): Promise<{ skipped: true } | { signedPdf: Buffer; proofs: SignProof[] } | undefined> {
+    if (!(await this.ledger.hasRegistered(signatureRequestId, tenantId))) {
+      this.log.log(`Proceso ${processId} sin firmas avanzadas registradas: no se cierra`);
+      return { skipped: true };
+    }
+    return this.closeProcess(processId);
+  }
+
+  async reconcile(rawRef: string, _command: SignCommand): Promise<ReconcileResult> {
+    const pendingRef = processIdOf(rawRef);
     const { state } = await this.client.status(pendingRef);
     if (state === 'FAILED') return { status: 'failed', reason: 'El proceso multilateral falló' };
 

@@ -11,6 +11,7 @@ import type { EncMeta } from '../storage/object-crypto';
 import { ManifestSigner } from './manifest-signer';
 import { requestTimestamp, verifyTimestampToken } from '../signing/tsa/rfc3161';
 import { nom151Proof } from '../signing/multilateral/nom151';
+import { nom151ConfigFromEnv, requestNom151Constancia } from '../signing/nom151/nom151-constancia';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { cloudEvent, EVENT_TYPES } from '../webhooks/cloud-events';
 import { AuditChainService } from '../collaboration/audit-chain.service';
@@ -200,6 +201,10 @@ export class EvidenceService {
       textVersion: c.textVersion,
     }));
 
+    // Constancia NOM-151 de SeguriData para cualquier método (la firma avanzada ya trae la suya). Solo si NOM151_URL
+    // está configurada; si el servicio falla, la evidencia se emite igual y se avisa en el log (no bloquea el cierre).
+    await this.ensureNom151Constancia(request.tenantId, request.id, presentedHash, signedSigners.at(-1)?.signerId);
+
     const ceremonies = await this.ceremoniesFor(request.tenantId, request.id);
 
     // Sello de tiempo RFC 3161 real sobre packageHash (si TSA_URL está configurada).
@@ -364,6 +369,36 @@ export class EvidenceService {
    * Pruebas de ceremonia de la solicitud, en orden: las de `SignatureCeremonyProof` y el escaneo de INE (sin
    * validar). Solo datos públicos y hashes; los bytes (video, imágenes) van aparte en el expediente.
    */
+  private async ensureNom151Constancia(
+    tenantId: string,
+    signatureRequestId: string,
+    presentedHash: string,
+    signerId: string | undefined,
+  ): Promise<void> {
+    const cfg = nom151ConfigFromEnv();
+    if (!cfg || !/^[0-9a-f]{64}$/i.test(presentedHash)) return;
+    const existing = await this.prisma.signatureCeremonyProof.findFirst({
+      where: { tenantId, signatureRequestId, kind: 'NOM151_CONSTANCIA' },
+      select: { id: true },
+    });
+    if (existing) return;
+    try {
+      const proof = await requestNom151Constancia(Buffer.from(presentedHash, 'hex'), cfg);
+      await this.prisma.signatureCeremonyProof.create({
+        data: {
+          tenantId,
+          signatureRequestId,
+          signerId: signerId ?? 'expediente',
+          kind: proof.kind,
+          data: proof.data as Prisma.InputJsonValue,
+          sha256: proof.sha256,
+        },
+      });
+    } catch (error) {
+      this.log.warn(`Constancia NOM-151 no obtenida para ${signatureRequestId}: ${(error as Error).message}`);
+    }
+  }
+
   private async ceremoniesFor(tenantId: string, signatureRequestId: string): Promise<CeremonyEntry[]> {
     const proofs = await this.prisma.signatureCeremonyProof.findMany({
       where: { tenantId, signatureRequestId },
@@ -427,7 +462,8 @@ export class EvidenceService {
           problems.push(`Videofirma de ${e.signerId}: el sello RFC 3161 no cubre documento|video|frase`);
         }
       } else if (e.kind === 'NOM151_CONSTANCIA') {
-        // La constancia sella el PDF firmado que entregó el servicio multilateral, que es la copia presentada.
+        // La constancia sella la copia presentada: el PDF que entregó el servicio multilateral o, con NOM151_URL, la copia
+        // presentada al completar la solicitud (cualquier método).
         const sealed = String(e.data.sealedSha256 ?? '');
         const check = /^[0-9a-f]{64}$/i.test(sealed)
           ? nom151Proof(Buffer.from(String(e.data.constancia ?? ''), 'base64'), Buffer.from(sealed, 'hex'), String(e.data.multilateralProcessId ?? ''))
@@ -753,7 +789,7 @@ export class EvidenceService {
         files.push({ path: `videofirma/${safe(p.signerId)}.${ext(String(data.videoMime ?? ''))}`, content: bytes });
       }
     }
-    // Constancia NOM-151 de la firma multilateral: también como archivo .tsr (TimeStampResp DER) para verificarla
+    // Constancias NOM-151 (firma avanzada o servicio NOM151_URL): también como archivo .tsr (TimeStampResp DER) para verificarla
     // con herramientas externas (`openssl ts -reply -in constancia.tsr -text`).
     const constancias = await this.prisma.signatureCeremonyProof.findMany({
       where: { tenantId, signatureRequestId: m.signatureRequestId, kind: 'NOM151_CONSTANCIA' },

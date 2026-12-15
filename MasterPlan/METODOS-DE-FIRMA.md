@@ -86,12 +86,16 @@ Ruta del BFF: `GET /public/verify/:code` (pública, solo lectura, con límite de
 | `VIDEOSIGN_STT_TIMEOUT_MS` | 120000 | Tiempo máximo por transcripción |
 | `VIDEOSIGN_MIN_MATCH` | 0.8 | Parecido mínimo frase/transcripción |
 | `TSA_URL` | `https://freetsa.org/tsr` | Sello RFC 3161 del expediente |
+| `NOM151_URL` / `_USERNAME` / `_PASSWORD` / `_POLICY_OID` | vacío (apagado) | Constancia NOM-151 de SeguriData para cualquier método |
 
 ## Lo que NO se hizo y por qué
 
-- **NOM-151 en todos los documentos.** SeguriData no publica el contrato de su servicio de constancias NOM-151
-  (WSDL/REST, autenticación, formato de respuesta). Sin eso, cualquier cliente sería inventado. Con la documentación
-  y credenciales del servicio se integra en una tanda aparte; mientras tanto el expediente se sella con RFC 3161.
+- **NOM-151 en todos los documentos (15 dic: listo para encender).** La constancia que entrega SeguriSign resultó
+  ser un `TimeStampResp` RFC 3161 con política 2.16.484.… sobre el SHA-256 del PDF. Con ese formato quedó un cliente
+  (`backend/bff/src/signing/nom151/`) que, al emitir la evidencia de cualquier solicitud sin constancia, la pide a
+  `NOM151_URL` y la guarda como prueba `NOM151_CONSTANCIA` (verificada por el manifiesto y en el paquete como `.tsr`).
+  Apagado mientras no haya `NOM151_URL`; si el servicio falla, la evidencia se emite igual y se avisa en el log. Si el
+  servicio de SeguriData usa otra interfaz, se agrega un adaptador ahí mismo (ver `deploy/server/DATOS-PENDIENTES.md`).
 - **Binario ISO/IEC 19794-7.** La norma es de pago; sin el texto no se codifica. Se guarda el trazo en el formato
   documentado `prestige-dynsig/v1`.
 - **Validar la INE.** Se pidió solo capturar y guardar; no hay OCR ni consulta al padrón.

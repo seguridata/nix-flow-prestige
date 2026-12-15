@@ -35,6 +35,8 @@ signer_cert = ./tsa.crt
 signer_key = ./tsa.key
 signer_digest = sha256
 default_policy = 1.3.6.1.4.1.99999.1
+# Política con forma de constancia NOM-151 (árbol 2.16.484) para las pruebas del servicio de constancias.
+other_policies = 2.16.484.101.10.316.2.1
 digests = sha256
 accuracy = secs:1
 ordering = no

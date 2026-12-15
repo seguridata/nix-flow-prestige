@@ -1,11 +1,17 @@
 > **Espejo de la página de Notion de Prestige** (`3fac115a-cdaa-8128-84a9-de319b704baa`, https://app.notion.com/p/3fac115acdaa812884a9de319b704baa). Notion es la fuente de la verdad: si este archivo difiere, manda Notion. No se edita a mano; se regenera desde Notion al cerrar cada tanda.
 
-# Prestige: estado y pendientes — fuente de la verdad (17 oct 2026)
+# Prestige: estado y pendientes — fuente de la verdad (14 dic 2026)
 
 > **Fuente de la verdad de Prestige desde el 17 oct 2026.** Esta página manda sobre los `.md` del repo, Monday y cualquier plan histórico. El repo conserva el detalle técnico (ADR, contratos, reglas); aquí vive el estado, los pendientes y las decisiones. Se actualiza al cerrar cada tanda.
 
 ## Corte vigente
-17 oct 2026
+14 dic 2026
+- `develop` = `main` hasta el PR #37 (8 dic). En `develop` y aún no en `main`: PR #38 y #39 (firma avanzada contra el servicio real y constancia NOM-151); el PR de publicación #40 (`develop` → `main`) está abierto y lo fusiona el dueño.
+- **Servidor dev** (`192.168.0.136`, «prod» de desarrollo, no la producción real): BFF y worker en `prestige-bff:prod` = `prod-03678a3` (14 dic), RLS activo con el rol `prestige_app`, `TENANT_GUARD=enforce`, `STORAGE_REQUIRE_TENANT_AAD=true`, `REMINDERS_PAUSED=true` (recordatorios y escalaciones apagados a petición del dueño). Imagen de rollback `prestige-bff:prod-prev-20261214-nom151` y respaldo de la base antes del despliegue. Disco del servidor entre 87 y 89 %.
+- Web en Vercel (`https://prestige.seguridata.com`) desde `main`.
+- En curso en paralelo, **sin fusionar** al corte: renombrar «firma multilateral» a «firma avanzada»; subir el compose del servidor al repo, Keycloak 26.8.2 y `.trivyignore`; rol de sistema aparte, TSA propia, custodia de llaves por hardware y cuotas/exportación/branding por tenant; pruebas de passkey, autógrafa y biometría con RLS; liberar disco del servidor y borrar imágenes viejas.
+
+Corte anterior (17 oct 2026):
 - Rama `develop`; trabajo directo con commits temáticos. `main` solo recibe el PR que apruebe el dueño.
 - **Publicado (18 oct):** el PR #13 (`develop` → `main`) está fusionado. `main` incluye todos los commits de `develop` hasta `e0d535c`, con el retiro del collector OTel, Notion como fuente de la verdad y una demo de Tecate que después se retiró (ver «Sonda de conectividad»). Los commits posteriores a `e0d535c` están solo en local.
 - **Ramas:** solo existen `main` y `develop`, locales y remotas. Se borraron las 14 ramas ya fusionadas (verificado que todas estaban contenidas en `main`; `claude/bpmn-adquisiciones-diagram-844231` tenía un commit propio con su contenido idéntico ya presente) y los dos worktrees de `.claude/worktrees`.
@@ -82,6 +88,16 @@
 - [x] **Formatos:** botón Eliminar (solo admin, con confirmación) en la lista y el detalle, para retirar borradores como `ReglasDeProductos`.
 - [x] **Mis documentos (gestor):** ya permitía subir, crear/renombrar/mover/eliminar carpetas y arrastrar. Se agregan **Descargar**, **Copiar / Pegar aquí** (también Ctrl+C y Ctrl+V) y **Eliminar expediente o documento**. Eliminar solo procede en borradores: con solicitud de firma, evidencia o comentarios el BFF responde 409 y se conserva. Endpoints nuevos: `POST /drive/cases/:id/copy` y `DELETE /drive/cases/:id`. Pruebas: BFF 4 nuevas, web 300/300.
 
+### Diciembre 2026: firma avanzada, métodos nuevos y multitenant (6–14 dic)
+- [x] **Firma avanzada (antes «multilateral»)** con el servicio SeguriSign de SeguriData: la firma ocurre en el navegador (la llave privada y su contraseña no salen de él) y el BFF recibe el certificado y un PKCS#7 desprendido; libro durable `MultilateralSignature` con `tenantId` (PR #22, 6 dic). **Probada el 14 dic contra el servicio real** con dos firmantes y un certificado de pruebas del SAT; el código se ajustó al contrato real (PKCS#7 sin atributos firmados, serial en hex, cierre del documento) en el PR #38. La **constancia NOM-151** que devuelve el servicio al cerrar se guarda como prueba `NOM151_CONSTANCIA` y su `.tsr` entra al paquete de evidencia (PR #39). Desplegado en el servidor dev el 14 dic. Falta que el dueño cargue las credenciales rotadas del servicio (hasta entonces responde 503). El renombre a «firma avanzada» en código y pantallas va en un cambio aparte.
+- [x] **Métodos de firma y verificaciones nuevos** (PR #27/#28, 8 dic): código por correo y por app (TOTP), escaneo de INE como evidencia sin validar, certificado de un solo uso con CA propia, firma manuscrita dinámica con llave de custodia, passkey ligada al documento, videofirma con transcripción propia, firma SSH y QR verificador; se quitó `kycPolicy`. Detalle en `METODOS-DE-FIRMA.md`, `FIRMA-DINAMICA.md` y ADR-009. Desplegado en el servidor dev.
+- [x] **Passkeys en Mi seguridad** (PR #32): alta, lista y revocación suave (las firmas pasadas siguen verificables).
+- [x] **Sesión de firma** (PR #34/#35): passkey y código una sola vez para un lote de 1 a 50 documentos con hash congelado; página «Firmar varios juntos». Desplegado en el servidor dev.
+- [x] **Configuración** agrupa Mi seguridad, Operación y Conexiones desde el menú del avatar (PR #36/#37).
+- [x] **Multitenant endurecido** (PR #31): roles recortados a la membresía del tenant elegido, WebSocket con membresía, `TENANT_GUARD=enforce` por defecto. **RLS en Postgres** (etapas 1–4) activo en el servidor dev con el rol `prestige_app`; prueba de aislamiento con un tenant de prueba sin fugas. Ver ADR-004 en `ARQUITECTURA-MULTITENANT-Y-ESCALA.md`.
+- [x] La prueba del sello RFC 3161 usa una TSA local efímera y ya no depende de freetsa.org (PR #29/#30). En operación el sello todavía sale de freetsa.
+- [x] Correo real por Google Workspace (`smtp.gmail.com`) con un buzón **temporal de prueba**; falta el buzón definitivo `no-reply` y rotar la contraseña de aplicación.
+
 ### Retirado el 17 oct
 - [x] **Collector OpenTelemetry del sandbox** (servicio de compose y `otel-collector.yaml`): no recibía tráfico ni había destino donde guardar datos. El SDK del BFF sigue apagado por defecto y el script `verify-tenant-otlp.ts` se conserva. Se retoma cuando se elija backend en staging.
 
@@ -101,27 +117,33 @@
 - [ ] **Grok en vivo:** chatbot, flujo y PDF a formato, con revisión humana; sin documentos sensibles sin aprobación de Legal.
 
 ### P1 — Producción e infraestructura
-- [ ] Staging real con dos tenants; `TENANT_GUARD=enforce` en producción solo tras validar (hoy `log`).
-- [ ] RLS en Postgres (`SET LOCAL app.tenant`) con rol de sistema acotado; auditar operaciones por clave única de la guarda.
-- [ ] Imagen web final, Trivy y ejecución remota del CI (el YAML existe; nunca corrió).
+- [ ] Staging real con dos tenants. (`TENANT_GUARD=enforce` ya es el modo por defecto desde el 8 dic.)
+- [x] RLS en Postgres (etapas 1–4) activo en el servidor dev (8 dic).
+- [ ] Rol de sistema aparte con BYPASSRLS para `runAsSystem` (en curso); auditar operaciones por clave única de la guarda.
+- [ ] Pruebas de PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activo, sello RFC 3161 y manejo de P2002 (en curso).
+- [ ] TSA propia en lugar de freetsa.org y custodia de llaves por hardware (hoy `KEY_CUSTODIAN` es software) (en curso).
+- [ ] Subir al repo el compose real del servidor, actualizar Keycloak a 26.8.2 y agregar `.trivyignore` (en curso).
+- [ ] Disco del servidor dev entre 87 y 89 %: retirar imágenes viejas conservando la de rollback vigente (en curso).
+- [ ] Buzón definitivo `no-reply@` para el correo y rotar la contraseña de aplicación temporal.
+- [ ] Imagen web final y Trivy limpio. (El CI ya corre en GitHub en cada PR.)
 - [ ] Compose productivo y clúster real: hosts, TLS, Secrets, CIDR de egress, RWX para `prestige-signers`, réplicas y caché de Keycloak, usuarios del entorno real.
 - [ ] Temporal Cloud con endpoint, namespace y credenciales; worker y reconciliador conectados; colas por tier.
 - [ ] Pooling por réplica, backup/PITR con prueba de recuperación, rotación de secretos.
 - [ ] PKCS#11 con módulo y certificado reales; CA de confianza, OCSP/CRL/LTV, QA manual de Adobe.
-- [ ] NOM-151 solo con contrato de un PSC (RFC 3161 no es NOM-151).
+- [ ] NOM-151 para los demás métodos: la firma avanzada ya obtiene la constancia del servicio de SeguriData (PSC propio); para el resto falta la documentación y las credenciales del servicio de constancias. RFC 3161 no es NOM-151.
 - [ ] MinIO/S3 de producción y AAD estricto verificado en ese entorno.
 - [ ] OCR, biometría y estampado de PDF a Temporal; proveedor biométrico real sujeto a contrato.
 - [ ] Observabilidad: elegir backend (Tempo, Prometheus u otro) y recién entonces reintroducir un collector.
 
 ### P2 — Escala y producto
-- [ ] Cuotas de almacenamiento y solicitudes por tenant.
+- [ ] Cuotas de almacenamiento y solicitudes por tenant (en curso).
 - [ ] Versionado de tablas con vigencia y aprobación de cambios.
 - [ ] Sincronización con Monday/Google y asistente Excel que solo proponga.
 - [ ] Pasar «Renovación de licenciamiento» y «Proveedores estratégicos» de `ask` a consulta de tabla.
 - [ ] Evaluar paginación/virtualización del resto de listados.
-- [ ] Branding, CA intermedia y `keyId` por tenant.
+- [ ] Branding (en curso), CA intermedia y `keyId` por tenant.
 - [ ] Dataset real de evaluación de IA (en un PDF de vacaciones el modelo hizo condicional la firma del jefe en lugar de crear el paso de RH).
-- [ ] Exportar y purgar tenants (ADR-007); la purga requiere aprobación explícita.
+- [ ] Exportar (en curso) y purgar tenants (ADR-007); la purga requiere aprobación explícita.
 - [ ] Pantalla de anexos de expediente ajeno, solo si el producto lo requiere.
 - [ ] E2E reproducible en CI (hoy `ci.yml` no tiene paso de navegador) y revisión SAST/SBOM.
 - [ ] Revalidar con evidencia: cajas de firma en editor, limpieza si falla la creación de solicitud, auditoría al publicar/despublicar, claim multiproceso de despachadores (hay advisory lock en el código; falta probar con dos instancias), rate limit del portal y rotación del secreto de webhook.
@@ -134,6 +156,8 @@
 - [ ] Servidor o clúster destino y parámetros de infraestructura.
 - [ ] Aprobación de Legal para enviar contenido documental al proveedor de IA (ADR-006).
 - [ ] Contratos, endpoints, credenciales y certificados de confianza e identidad de producción.
+- [ ] Cargar en el servidor las credenciales rotadas del servicio de firma avanzada (no se escriben en repo ni Notion).
+- [ ] Fusionar el PR de publicación #40 (`develop` → `main`).
 - [ ] Definir el piloto (área, documentos, criterio de éxito, runbook y rollback) y cliente o fecha objetivo.
 
 ### Decisiones ya respondidas (no volver a preguntar)

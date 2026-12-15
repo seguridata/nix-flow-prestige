@@ -28,7 +28,7 @@ import { EvidenceService } from '../evidence/evidence.service';
 import { WorkflowService } from '../workflow/workflow.service';
 import { SigningRouter } from '../signing/signing.router';
 import type { SignProof } from '../signing/signer-adapter';
-import type { MultilateralBeginResult } from '../signing/multilateral.adapter';
+import { MULTILATERAL_CLOSE_PREFIX, type MultilateralBeginResult } from '../signing/multilateral.adapter';
 import { PdfStampService } from '../signing/pdf-stamp.service';
 import { requestTimestamp } from '../signing/tsa/rfc3161';
 import { StorageService } from '../storage/storage.service';
@@ -45,9 +45,10 @@ import { OtpService } from '../ceremony/otp.service';
 import { SigningSessionService, type SessionAuthorization } from './signing-session.service';
 import { IdCaptureService } from '../ceremony/id-capture.service';
 import { CeremonyProofsService } from '../ceremony/ceremony-proofs.service';
-import { allowedMethodsForRequest, assertMultilateralExclusive, creationWarnings } from './allowed-methods';
+import { allowedMethodsForRequest, assertMultilateralCombination, creationWarnings } from './allowed-methods';
 import {
   allowedMethodsForSigner,
+  assertMultilateralCanStart,
   assertRulesSatisfiable,
   assertSignerCanUse,
   effectiveRule,
@@ -302,7 +303,7 @@ export class SignatureRequestsService {
     requirePasskey?: boolean;
     slaHours?: number;
   }) {
-    assertMultilateralExclusive(body.allowedMethods);
+    assertMultilateralCombination(body.allowedMethods);
     assertOneTimeCertVerified(body.allowedMethods, body.otpChannel ?? 'NONE', body.requirePasskey ?? false);
     return this.prisma.envelopeTemplate.create({
       data: {
@@ -402,8 +403,8 @@ export class SignatureRequestsService {
     if (!methods.length) {
       throw new BadRequestException('Debes autorizar al menos un método de firma');
     }
-    // MULTILATERAL es todo o nada, venga la lista del cuerpo o de la plantilla.
-    assertMultilateralExclusive(methods);
+    // La firma avanzada no se combina con PAdES, venga la lista del cuerpo o de la plantilla.
+    assertMultilateralCombination(methods);
     if (methods.includes('MULTILATERAL')) {
       const multilateral = this.signing.capabilities().find((c) => c.method === 'MULTILATERAL');
       if (multilateral && multilateral.configured === false) {
@@ -921,6 +922,8 @@ export class SignatureRequestsService {
     if (!request.methods.includes('MULTILATERAL')) {
       throw new BadRequestException('La solicitud no admite la firma avanzada');
     }
+    // Su regla debe pedir aún la firma avanzada (y la autógrafa, si la exige, va antes).
+    assertSignerCanUse(request, signer, 'MULTILATERAL');
     if (request.order === 'SECUENCIAL') {
       const pendingBefore = request.signers.filter((s) => s.sortOrder < signer.sortOrder).some((s) => s.status === 'PENDIENTE');
       if (pendingBefore) {
@@ -963,24 +966,44 @@ export class SignatureRequestsService {
       await this.assertVerifications(this.prisma, request, body.signerId, body.otpVerificationId, 'check');
     }
 
-    return this.signing.multilateralBegin({
-      signatureRequestId: request.id,
-      tenantId: request.tenantId,
-      signerId: body.signerId,
-      documentId: request.documentId,
-      certificatePem: Buffer.from(body.certificate, 'base64').toString('utf8'),
-      multilateralProcessId: request.multilateralProcessId ?? undefined,
-      totalSigners: request.signers.length,
-      // Solo si hay que crear el proceso remoto: la copia presentada (con firmas previas) o, si no hay, el canónico.
-      loadPdf: () => {
-        const presented = request.document.presentedObjectKey;
-        return this.storage.getObject(
-          presented ?? request.document.objectKey,
-          (presented ? request.document.presentedEnc : request.document.enc) as unknown as EncMeta,
-          request.document.tenantId,
-        );
-      },
-    });
+    const begin = (current: typeof request) =>
+      this.signing.multilateralBegin({
+        signatureRequestId: current.id,
+        tenantId: current.tenantId,
+        signerId: body.signerId,
+        documentId: current.documentId,
+        certificatePem: Buffer.from(body.certificate, 'base64').toString('utf8'),
+        multilateralProcessId: current.multilateralProcessId ?? undefined,
+        // Quienes aún pueden firmar con firma avanzada. El servicio exige un número mayor que cero y cierra aunque
+        // falten firmas, así que es una referencia: el cierre lo decide Prestige al terminar la solicitud.
+        totalSigners: Math.max(1, current.signers.filter((s) => s.status !== 'RECHAZADO' && allowedMethodsForSigner(current, s).includes('MULTILATERAL')).length),
+        // Solo si hay que crear el proceso remoto: la copia presentada (con autógrafas previas) o, si no hay, el canónico.
+        loadPdf: () => {
+          const presented = current.document.presentedObjectKey;
+          return this.storage.getObject(
+            presented ?? current.document.objectKey,
+            (presented ? current.document.presentedEnc : current.document.enc) as unknown as EncMeta,
+            current.document.tenantId,
+          );
+        },
+      });
+    if (request.multilateralProcessId) return begin(request);
+
+    // Abrir el proceso remoto congela el PDF que tendrá el servicio. Se hace con el documento bloqueado (el mismo
+    // candado que la firma): una autógrafa concurrente o termina antes y entra en la copia, o espera y, al ver el
+    // proceso abierto, ya no se permite. El proceso se anota en la solicitud fuera de esta transacción (ledger).
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Document" WHERE "id" = ${request.documentId} AND "tenantId" = ${request.tenantId} FOR UPDATE`;
+      const current = await tx.signatureRequest.findUnique({
+        where: { id, tenantId },
+        include: { ...INCLUDE_SIGNERS, document: true },
+      });
+      if (!current || CLOSED_REQUEST.includes(current.status)) {
+        throw new ConflictException({ error: 'REQUEST_CLOSED', message: 'La solicitud de firma ya está cerrada' });
+      }
+      assertMultilateralCanStart(current);
+      return begin(current);
+    }, MULTILATERAL_SIGN_TX_OPTIONS);
   }
 
   /** Igual que `beginMultilateral`, desde el portal público: el firmante sale del enlace y el tenant de la solicitud. */
@@ -1233,7 +1256,13 @@ export class SignatureRequestsService {
           )
         : canonicalPdf;
 
-      const signed = await this.signing.sign({
+      // ¿Con este paso termina la solicitud? (sin pasos pendientes para él y todos los demás ya firmaron)
+      const completedAfter = [...new Set([...(signer.completedMethods ?? []), body.method])];
+      const completesRequest =
+        !pendingSteps(effectiveRule(signer.methodRule, request.methods), completedAfter).length &&
+        request.signers.every((s) => s.id === signer.id || s.status === 'FIRMADO');
+
+      let signed = await this.signing.sign({
         method: body.method,
         signerId: body.signerId,
         signerName: (onBehalfOf ? signer.delegatedToName : signer.name) ?? signer.name ?? undefined,
@@ -1264,12 +1293,30 @@ export class SignatureRequestsService {
           ? {
               // El PKCS#7 lo firmó el navegador; el BFF nunca recibe la llave ni la contraseña.
               multilateral: { pkcs7: body.multilateral?.pkcs7 ? Buffer.from(body.multilateral.pkcs7, 'base64') : undefined },
-              // Mismo criterio que `allSigned`: ningún otro firmante sin firmar.
-              isLastSigner: request.signers.every((s) => s.id === signer.id || s.status === 'FIRMADO'),
+              // Solo quien termina la solicitud cierra el proceso remoto.
+              isLastSigner: completesRequest,
             }
           : {}),
       });
       const processData = signed.multilateralProcessId ? { multilateralProcessId: signed.multilateralProcessId } : {};
+
+      // La solicitud termina con OTRO método y hay proceso de firma avanzada: se cierra ahora para que el PDF final
+      // del servicio (con las firmas avanzadas y su constancia) sea el documento firmado. Los métodos que tocan el
+      // PDF ya no se permiten con el proceso abierto, así que este firmante no trae PDF propio que se pierda.
+      if (completesRequest && body.method !== 'MULTILATERAL' && !signed.pending && request.multilateralProcessId) {
+        const processId = request.multilateralProcessId;
+        const closed = await this.signing.multilateralClose(processId, request.id, request.tenantId);
+        if (!closed) {
+          signed = {
+            ...signed,
+            pending: true,
+            pendingRef: `${MULTILATERAL_CLOSE_PREFIX}${processId}`,
+            detail: 'Firma aplicada; falta el PDF final del servicio de firma avanzada',
+          };
+        } else if (!('skipped' in closed)) {
+          signed = { ...signed, signedPdf: closed.signedPdf, proofs: [...(signed.proofs ?? []), ...closed.proofs] };
+        }
+      }
 
       // Pruebas de ceremonia para el manifiesto, en la MISMA transacción: si la firma hace rollback, no quedan.
       const proofScope = { tenantId: request.tenantId, signatureRequestId: request.id, signerId: body.signerId };
@@ -1302,6 +1349,8 @@ export class SignatureRequestsService {
             usedMethod: body.method,
             pendingRef: signed.pendingRef ?? `pending-${signer.id}`,
             pendingSince: new Date(),
+            // Solo falta el cierre remoto: su paso ya quedó hecho.
+            ...(signed.pendingRef?.startsWith(MULTILATERAL_CLOSE_PREFIX) ? { completedMethods: completedAfter } : {}),
           },
         });
         const stillPending = await tx.signatureRequest.update({
@@ -1582,6 +1631,20 @@ export class SignatureRequestsService {
         payload: { reason: r.reason, reconciled: true },
       });
       return;
+    }
+
+    // Una firma asíncrona (biometría) que termina la solicitud con proceso de firma avanzada abierto: el documento
+    // firmado es el PDF final del servicio. Si todavía no lo entrega, el firmante sigue pendiente y el reconciliador
+    // lo reintenta en la siguiente vuelta (la consulta al proveedor es repetible).
+    const pendingRef = signer.pendingRef ?? '';
+    const remoteRef = pendingRef === request.multilateralProcessId || pendingRef.startsWith(MULTILATERAL_CLOSE_PREFIX);
+    if (request.multilateralProcessId && !remoteRef && request.signers.every((s) => s.id === signer.id || s.status === 'FIRMADO')) {
+      const closed = await this.signing.multilateralClose(request.multilateralProcessId, request.id, request.tenantId);
+      if (!closed) {
+        this.log.warn(`Solicitud ${request.id}: el servicio de firma avanzada aún no entrega el PDF final; se reintenta`);
+        return;
+      }
+      if (!('skipped' in closed)) r = { ...r, signedPdf: closed.signedPdf, proofs: [...(r.proofs ?? []), ...closed.proofs] };
     }
 
     // completed

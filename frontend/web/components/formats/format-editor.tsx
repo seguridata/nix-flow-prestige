@@ -59,7 +59,7 @@ const METHOD_HINT: Record<SignatureMethod, string> = {
   BIOMETRICA: "Prueba de vida (proveedor pendiente).",
   ACCEPT: "Confirma sobre el hash, sin trazo.",
   PASSKEY: "Identidad con la passkey del dispositivo.",
-  MULTILATERAL: "Cada firmante usa su propio certificado y llave. Todo o nada: no se combina con otros métodos.",
+  MULTILATERAL: "Cada firmante usa su propio certificado y llave. No se combina con Digital ni certificado único; la autógrafa va antes.",
   SSH: "Firma el hash del PDF con su llave SSH (ssh-keygen).",
   CERTIFICADO_UNICO: "Certificado X.509 que se emite solo para esta firma, tras validar con código o passkey.",
   VIDEOFIRMA: "Lee en cámara una frase aleatoria; se graba, transcribe y sella.",
