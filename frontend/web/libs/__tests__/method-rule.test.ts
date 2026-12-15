@@ -21,6 +21,15 @@ describe("reglas Y/O en la web (ADR-009)", () => {
     expect(sequentialConflict([[["AUTOGRAFA"]], [["DIGITAL"]]])).toBeNull();
   });
 
+  it("la firma avanzada se combina en la regla salvo con PAdES, y tras ella ya no se estampa en secuencial", () => {
+    expect(ruleProblem([["MULTILATERAL", "ACCEPT"]])).toBeNull();
+    expect(ruleProblem([["AUTOGRAFA"], ["MULTILATERAL"]])).toBeNull();
+    expect(ruleProblem([["MULTILATERAL"], ["CERTIFICADO_UNICO"]])).toMatch(/certificado de un solo uso/);
+    expect(sequentialConflict([[["MULTILATERAL"]], [["AUTOGRAFA"]]])).toBe(1);
+    expect(sequentialConflict([[["AUTOGRAFA"]], [["MULTILATERAL"]]])).toBeNull();
+    expect(sequentialConflict([[["MULTILATERAL", "ACCEPT"]], [["AUTOGRAFA"]]])).toBeNull();
+  });
+
   it("lee los pasos que faltan de la respuesta de firmar", () => {
     expect(remainingAfterSign({ pendingSteps: [["DIGITAL"]] })).toEqual([["DIGITAL"]]);
     expect(remainingAfterSign({ status: "FIRMADO" })).toEqual([]);
