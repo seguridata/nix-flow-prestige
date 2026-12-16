@@ -20,3 +20,9 @@ CVE-2026-102554
 CVE-2026-119373
 CVE-2026-119379
 CVE-2026-119586
+
+# login/passwd (shadow-utils) de Debian 12 en la imagen node:bookworm-slim: escalada local vía AccountsService y una carrera
+# de symlinks en herramientas setuid. Los contenedores no tienen AccountsService, corren como usuario sin privilegios y no
+# usan su/login/passwd. La corrección (1:4.13.1+dfsg1-0+deb12u1) solo está en bookworm-proposed-updates; el `apt-get
+# upgrade` del Dockerfile la tomará en cuanto llegue a bookworm. Retirar entonces.
+CVE-2026-150246
