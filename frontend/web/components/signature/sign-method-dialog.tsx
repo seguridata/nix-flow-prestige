@@ -51,7 +51,7 @@ const METHOD_INFO: Record<
   },
   MULTILATERAL: {
     label: "Firma avanzada",
-    description: "Firmas con tu propio certificado y llave (PEM). Todos los firmantes de la solicitud firman así.",
+    description: "Firmas con tu e.firma: certificado (.cer) y llave (.key). Todos los firmantes de la solicitud firman así.",
     icon: Users,
   },
   CERTIFICADO_UNICO: {
