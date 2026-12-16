@@ -1,4 +1,5 @@
 import { runWithTenant } from '../prisma/rls';
+import { assertCanViewRequest, type RequestViewer } from '../common/request-visibility';
 import { runAsSystem } from '../prisma/tenant-guard';
 import { temporalConnectionConfig } from '../temporal/connection-config';
 import {
@@ -238,7 +239,8 @@ export class WorkflowService {
     }
   }
 
-  async describe(signatureRequestId: string, tenantId: string) {
+  async describe(signatureRequestId: string, tenantId: string, viewer?: RequestViewer) {
+    await assertCanViewRequest(this.prisma, signatureRequestId, tenantId, viewer);
     const owned = await this.prisma.signatureRequest.findFirst({
       where: { id: signatureRequestId, tenantId },
       select: { id: true },

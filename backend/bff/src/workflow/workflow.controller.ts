@@ -64,6 +64,6 @@ export class WorkflowController {
 
   @Get('workflows/by-request/:signatureRequestId')
   describe(@Param('signatureRequestId') signatureRequestId: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.workflow.describe(signatureRequestId, user.tenantId);
+    return this.workflow.describe(signatureRequestId, user.tenantId, { actorId: user.actorId, roles: user.roles });
   }
 }

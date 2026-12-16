@@ -1,3 +1,4 @@
+import { assertCanViewRequest, type RequestViewer } from '../common/request-visibility';
 import {
   BadRequestException,
   ConflictException,
@@ -643,7 +644,8 @@ export class SignatureRequestsService {
   }
 
   /** Estado de la solicitud + `allowedMethodsNow` (métodos usables hoy según el estado del PDF). */
-  async getStatus(id: string, tenantId: string) {
+  async getStatus(id: string, tenantId: string, viewer?: RequestViewer) {
+    await assertCanViewRequest(this.prisma, id, tenantId, viewer);
     const found = await this.getOrThrow(id, tenantId);
     return { ...withSignerRules(found), allowedMethodsNow: allowedMethodsForRequest(found) };
   }
