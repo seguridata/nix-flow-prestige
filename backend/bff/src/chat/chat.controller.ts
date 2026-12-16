@@ -5,7 +5,7 @@ import type { AuthenticatedUser } from '../auth/jwt-auth.guard';
 import { Roles } from '../auth/roles.decorator';
 import { AI_THROTTLE } from '../common/throttle-tracker';
 import { CORRELATION_HEADER, resolveCorrelationId } from '../common/log-context';
-import { ChatRequestDto, SaveDraftDto } from './chat.dto';
+import { ActionLogDto, ChatRequestDto, SaveDraftDto } from './chat.dto';
 import { ChatService, type ChatActor } from './chat.service';
 
 type ReqLike = { id?: unknown; headers?: Record<string, unknown> };
@@ -43,6 +43,12 @@ export class ChatController {
   @Post('messages')
   message(@Body() body: ChatRequestDto, @CurrentUser() user: AuthenticatedUser, @Req() req: ReqLike) {
     return this.chat.converse(actorOf(user, req), body.message, body.history, body.conversationId);
+  }
+
+  /** Constancia de que una acción propuesta en el chat se confirmó en la web (la ejecución va por la ruta normal). */
+  @Post('actions/log')
+  logAction(@Body() body: ActionLogDto, @CurrentUser() user: AuthenticatedUser, @Req() req: ReqLike) {
+    return this.chat.recordAction(actorOf(user, req), body);
   }
 
   /** Guarda una propuesta como borrador (flujo sin publicar o borrador de formato). */

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Module, ValidationPipe, type INestApplication } from '@nestjs/common';
 import { NestFactory, Reflector } from '@nestjs/core';
 import { ChatController } from './chat.controller';
-import { ChatRequestDto, SaveDraftDto } from './chat.dto';
+import { ActionLogDto, ChatRequestDto, SaveDraftDto } from './chat.dto';
 import { ChatService } from './chat.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantContextGuard } from '../auth/tenant-context.guard';
@@ -12,12 +12,13 @@ import { RolesGuard } from '../auth/roles.guard';
 const { verify } = vi.hoisted(() => ({ verify: vi.fn() }));
 vi.mock('jose', () => ({ createRemoteJWKSet: vi.fn(() => ({})), jwtVerify: verify }));
 
-const service = { converse: vi.fn(async () => ({ reply: 'Revisa la propuesta', proposals: [] })), saveDraft: vi.fn(async () => ({ published: false })), listTemplateDrafts: vi.fn(async () => []) };
+const service = { converse: vi.fn(async () => ({ reply: 'Revisa la propuesta', proposals: [] })), saveDraft: vi.fn(async () => ({ published: false })), listTemplateDrafts: vi.fn(async () => []), recordAction: vi.fn(async () => ({ recorded: true })) };
 // Vitest/esbuild does not emit decorator type metadata. Supply the same metadata
 // tsc emits; routing, DTO validation and all three authorization guards are real.
 Reflect.defineMetadata('design:paramtypes', [ChatService], ChatController);
 Reflect.defineMetadata('design:paramtypes', [ChatRequestDto, Object, Object], ChatController.prototype, 'message');
 Reflect.defineMetadata('design:paramtypes', [SaveDraftDto, Object, Object], ChatController.prototype, 'save');
+Reflect.defineMetadata('design:paramtypes', [ActionLogDto, Object, Object], ChatController.prototype, 'logAction');
 @Module({ controllers: [ChatController], providers: [{ provide: ChatService, useValue: service }] })
 class HttpTestModule {}
 
@@ -92,5 +93,10 @@ describe('ChatController HTTP, DTOs and guards', () => {
     expect(await response.json()).toEqual({ published: false });
     expect(service.saveDraft).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'acme', actorId: 'ana' }), expect.objectContaining({ kind: 'template' }));
     expect((await request('publish', {})).status).toBe(404);
+  });
+  it('registra una acción confirmada solo con tipos conocidos', async () => {
+    expect((await request('actions/log', { type: 'cancelar_solicitud', ok: true, ref: 'r1' })).status).toBe(201);
+    expect(service.recordAction).toHaveBeenCalledWith(expect.objectContaining({ actorId: 'ana' }), { type: 'cancelar_solicitud', ok: true, ref: 'r1' });
+    expect((await request('actions/log', { type: 'firmar', ok: true })).status).toBe(400);
   });
 });

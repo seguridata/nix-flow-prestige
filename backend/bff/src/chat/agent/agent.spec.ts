@@ -222,3 +222,78 @@ describe('assertCanViewRequest (A-07 en estado y bloqueantes)', () => {
     expect(JSON.stringify(where.OR)).toContain('luis');
   });
 });
+
+describe('Acciones propuestas (fase 2): el agente prepara, la persona confirma', () => {
+  const finalWith = (actions: unknown[]) => say({ reply: 'Quedó lista para que la confirmes.', tool_calls: [], actions });
+
+  it('nunca escribe: preparar solo hace GET y devuelve una tarjeta', async () => {
+    const { svc, calls } = setup([finalWith([{ type: 'crear_expediente', args: { titulo: 'Contrato proveedor 2027' } }])]);
+    const r = await svc.converse(actor(), 'crea un expediente');
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+    expect(r.actions).toEqual([expect.objectContaining({ type: 'crear_expediente', ready: true, destructive: false, payload: { title: 'Contrato proveedor 2027' } })]);
+  });
+
+  it('descarta tipos fuera de la lista (firmar, aprobar, delegar…) y lo dice', async () => {
+    const { svc } = setup([finalWith([{ type: 'firmar', args: { solicitud: 'r1' } }, { type: 'aprobar_tarea', args: {} }])]);
+    const r = await svc.converse(actor(), 'firma y aprueba');
+    expect(r.actions).toEqual([]);
+    expect(r.rejected.join(' ')).toMatch(/firmar/);
+  });
+
+  it('cancelar: si el usuario no ve la solicitud, no se propone', async () => {
+    const { svc } = setup([finalWith([{ type: 'cancelar_solicitud', args: { solicitud: 'ajena' } }])], {
+      '/signature-requests/ajena/status': { ok: false, status: 404, body: {} },
+    });
+    const r = await svc.converse(actor(['sender']), 'cancela la ajena');
+    expect(r.actions[0]).toMatchObject({ ready: false, warnings: ['No existe o no tienes acceso.'] });
+  });
+
+  it('cancelar: tarjeta destructiva con resumen; cerrada no se puede', async () => {
+    const open = setup([finalWith([{ type: 'cancelar_solicitud', args: { solicitud: 'r1' } }])], {
+      '/signature-requests/r1/status': { ok: true, status: 200, body: { id: 'r1', status: 'EN_FIRMA', documentId: 'd1', signers: [{ status: 'FIRMADO' }, { status: 'PENDIENTE' }] } },
+      '/documents/d1': { ok: true, status: 200, body: { filename: 'Contrato.pdf' } },
+    });
+    const r = await open.svc.converse(actor(['sender']), 'cancela r1');
+    expect(r.actions[0]).toMatchObject({ ready: true, destructive: true, title: 'Cancelar la solicitud de «Contrato.pdf»', payload: { requestId: 'r1' } });
+    const closed = setup([finalWith([{ type: 'cancelar_solicitud', args: { solicitud: 'r1' } }])], {
+      '/signature-requests/r1/status': { ok: true, status: 200, body: { id: 'r1', status: 'COMPLETADA', signers: [] } },
+    });
+    expect((await closed.svc.converse(actor(['sender']), 'cancela r1')).actions[0]).toMatchObject({ ready: false });
+  });
+
+  it('formato: valores enmascarados u opciones inválidas se dejan vacíos para que la persona los escriba', async () => {
+    const template = {
+      id: 't1', name: 'Vacaciones', published: true, fields: [{ key: 'nombre', prefill: 'user.name' }],
+      flow: {
+        variables: [
+          { key: 'nombre', label: 'Nombre', type: 'text', required: true },
+          { key: 'rfc', label: 'RFC', type: 'text', required: true },
+          { key: 'tipo', label: 'Tipo', type: 'select', required: true, options: ['Días', 'Medio día'] },
+          { key: 'inicio', label: 'Inicio', type: 'date', required: true },
+        ],
+        steps: [{ id: 'jefe', label: 'Jefe', role: 'FIRMANTE', who: { type: 'ask', prompt: '¿Quién es tu jefe?' } }],
+      },
+    };
+    const { svc } = setup(
+      [finalWith([{ type: 'llenar_formato', args: { formato: 't1', valores: { rfc: '[RFC]', tipo: 'Semana', inicio: '2027-01-05' }, firmantes: { jefe: 'Beto' } } }])],
+      { '/document-templates/t1': { ok: true, status: 200, body: template } },
+    );
+    const r = await svc.converse(actor(), 'pide vacaciones desde el 5 de enero, mi jefe es Beto');
+    const a = r.actions[0]!;
+    expect(a).toMatchObject({ type: 'llenar_formato', ready: true, payload: { templateId: 't1' }, askSteps: [{ stepId: 'jefe', hint: 'Beto', prompt: '¿Quién es tu jefe?' }] });
+    const byKey = Object.fromEntries((a.fields ?? []).map((f) => [f.key, f]));
+    expect(byKey.rfc!.value).toBe('');
+    expect(byKey.tipo!.value).toBe('');
+    expect(byKey.inicio!.value).toBe('2027-01-05');
+    expect(byKey.nombre!.prefill).toBe('user.name');
+    expect(a.warnings.join(' ')).toMatch(/RFC/);
+  });
+
+  it('formato con anexos obligatorios: no se confirma en el chat, se manda a la pantalla', async () => {
+    const { svc } = setup([finalWith([{ type: 'llenar_formato', args: { formato: 't2' } }])], {
+      '/document-templates/t2': { ok: true, status: 200, body: { id: 't2', name: 'Gasto', published: true, flow: { variables: [], steps: [] }, attachmentSpecs: [{ key: 'f', label: 'Factura', required: true }] } },
+    });
+    const a = (await svc.converse(actor(), 'gasto')).actions[0]!;
+    expect(a).toMatchObject({ ready: false, link: { href: '/formatos/t2' } });
+  });
+});

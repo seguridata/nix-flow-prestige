@@ -20,12 +20,39 @@ export interface ChatLink {
   href: string;
 }
 
+export type ChatActionType = "crear_expediente" | "llenar_formato" | "cancelar_solicitud";
+
+export interface ChatActionField {
+  key: string;
+  label: string;
+  type: "text" | "date" | "number" | "select";
+  required: boolean;
+  options?: string[];
+  value: string;
+  prefill?: string;
+}
+
+/** Acción que el asistente PROPONE. No se ejecuta hasta que la persona pulsa «Confirmar», por la ruta normal de la web. */
+export interface ChatAction {
+  type: ChatActionType;
+  title: string;
+  summary: string[];
+  warnings: string[];
+  ready: boolean;
+  destructive: boolean;
+  link?: ChatLink;
+  payload: { title?: string; folderId?: string; requestId?: string; templateId?: string };
+  fields?: ChatActionField[];
+  askSteps?: { stepId: string; label: string; prompt: string; hint?: string }[];
+}
+
 export interface ChatReply {
   reply: string;
   proposals: ChatProposal[];
   rejected: string[];
   warnings: string[];
   links?: ChatLink[];
+  actions?: ChatAction[];
   /** Consultas que hizo el asistente (solo nombres), para transparencia. */
   tools?: string[];
   notice: string;
@@ -55,3 +82,7 @@ export const saveChatDraft = (p: ChatProposal, conversationId: string) =>
     flow: p.flow,
     conversationId,
   });
+
+/** Constancia de que una acción del chat se confirmó (la acción ya se ejecutó por su ruta normal). Falla en silencio. */
+export const logChatAction = (body: { type: ChatActionType; ok: boolean; ref?: string; conversationId?: string }) =>
+  apiClient.post<{ recorded: boolean }>("/chat/actions/log", body).catch(() => undefined);

@@ -10,8 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { describeWhen, describeWho } from "@/libs/flow";
 import { useDictation } from "@/hooks/use-dictation";
-import { saveChatDraft, sendChatMessage, type ChatLink, type ChatProposal, type ChatTurn, type SavedDraft } from "@/services/chat-service";
+import { saveChatDraft, sendChatMessage, type ChatAction, type ChatLink, type ChatProposal, type ChatTurn, type SavedDraft } from "@/services/chat-service";
 
+import { ActionCard } from "@/components/chat/action-card";
 import { TemplateDrafts } from "@/components/chat/template-drafts";
 
 export const AI_NOTICE = "Borrador generado por IA; requiere revisión humana";
@@ -25,6 +26,7 @@ interface Entry {
   notes?: string[];
   links?: ChatLink[];
   tools?: string[];
+  actions?: ChatAction[];
 }
 
 /** Solo rutas internas: el servidor ya las filtra, aquí se vuelve a comprobar antes de pintar un enlace. */
@@ -39,6 +41,7 @@ const TOOL_LABELS: Record<string, string> = {
   documento: "el documento",
   buscar_expedientes: "tus expedientes",
   documentos_de_expediente: "los documentos del expediente",
+  detalle_formato: "el formato",
   procesos_disponibles: "los procesos disponibles",
   formatos_disponibles: "los formatos disponibles",
 };
@@ -178,6 +181,7 @@ export function ChatPanel({ canDraft = false }: { canDraft?: boolean }) {
           notes: [...r.warnings, ...r.rejected],
           links: (r.links ?? []).filter((l) => safeHref(l.href)),
           tools: r.tools,
+          actions: (r.actions ?? []).map((a) => (a.link && !safeHref(a.link.href) ? { ...a, link: undefined } : a)),
         },
       ]),
     onError: (e: Error) => toast.error(e.message),
@@ -218,7 +222,8 @@ export function ChatPanel({ canDraft = false }: { canDraft?: boolean }) {
             <h2 className="text-base font-semibold">Asistente de IA</h2>
             <AiDraftLabel />
             <p className="text-xs text-muted-foreground">
-              Consulta con tus mismos permisos. No firma, aprueba ni rechaza: eso siempre lo haces tú.
+              Consulta y prepara acciones con tus mismos permisos; nada se ejecuta sin tu confirmación. No firma, aprueba ni rechaza:
+              eso siempre lo haces tú.
             </p>
           </div>
           <SheetClose asChild>
@@ -237,6 +242,7 @@ export function ChatPanel({ canDraft = false }: { canDraft?: boolean }) {
                 <li>«¿Qué tengo pendiente de firmar?»</li>
                 <li>«¿Por qué no avanza el contrato que envié ayer?»</li>
                 <li>«¿Qué formatos puedo llenar?»</li>
+                <li>«Pide mis vacaciones del 5 al 9 de enero.»</li>
                 {canDraft ? <li>«Arma un flujo de gasto: firma quien la pide y, si pasa de 50 mil, finanzas.»</li> : null}
               </ul>
             </div>
@@ -269,6 +275,7 @@ export function ChatPanel({ canDraft = false }: { canDraft?: boolean }) {
                   {n}
                 </p>
               ))}
+              {e.actions?.map((a, j) => <ActionCard key={`a${j}`} action={a} conversationId={conversationId} />)}
               {e.proposals?.map((p, j) => <ProposalCard key={j} p={p} conversationId={conversationId} />)}
             </div>
           ))}

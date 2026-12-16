@@ -1,7 +1,7 @@
 import type { BffLoopback, CallerCredentials, LoopbackResult } from './bff-loopback';
 
 /**
- * Herramientas del agente de chat. Fase 1: SOLO CONSULTA.
+ * Herramientas del agente de chat: SOLO CONSULTA. Las acciones que escriben están en `agent-actions.ts` y no se ejecutan aquí.
  *
  * Reglas que no se relajan:
  *  - Cada herramienta llama a una ruta del BFF que ya usa la web, con el token del usuario (ver `BffLoopback`).
@@ -290,6 +290,35 @@ export const AGENT_TOOLS: AgentTool[] = [
         };
       });
       return { ok: true, data, links: [{ label: 'Nuevo envío', href: '/new' }] };
+    },
+  },
+  {
+    name: 'detalle_formato',
+    description: 'Datos que pide un formato (clave, etiqueta, tipo, opciones) y sus pasos, para poder proponer llenarlo.',
+    args: '{ "formato": "id del formato" }',
+    async run(ctx, args) {
+      const id = idArg(args, 'formato');
+      if (!id) return { ok: false, data: { error: 'Falta el id del formato (búscalo con formatos_disponibles).' } };
+      const r = await ctx.loopback.get(`/document-templates/${enc(id)}`, ctx.creds);
+      if (!r.ok || !isObj(r.body)) return failure(r, 'leer ese formato');
+      const t = r.body;
+      const flow = isObj(t.flow) ? t.flow : {};
+      return {
+        ok: true,
+        links: [{ label: `Abrir ${s(t.name, 60)}`, href: `/formatos/${id}` }].filter((l) => isAllowedLink(l.href)),
+        data: {
+          formato: t.id, nombre: s(t.name), publicado: t.published === true, descripcion: s(t.description, 300),
+          datos: (Array.isArray(flow.variables) ? flow.variables : []).filter(isObj).map((v) => ({
+            clave: v.key, etiqueta: s(v.label), tipo: v.type, obligatorio: v.required === true,
+            ...(Array.isArray(v.options) ? { opciones: v.options.slice(0, 50) } : {}),
+            ...(v.dependsOn || v.lookup ? { depende: true } : {}),
+          })),
+          pasos: (Array.isArray(flow.steps) ? flow.steps : []).filter(isObj).map((st) => ({
+            paso: st.id, nombre: s(st.label), rol: st.role, quien: isObj(st.who) ? (st.who.type === 'ask' ? `pregunta: ${s(st.who.prompt)}` : st.who.type) : null,
+          })),
+          anexos: (Array.isArray(t.attachmentSpecs) ? t.attachmentSpecs : []).filter(isObj).map((a) => ({ nombre: s(a.label), obligatorio: a.required === true })),
+        },
+      };
     },
   },
   {

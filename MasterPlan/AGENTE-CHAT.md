@@ -1,6 +1,6 @@
 # Agente de chat de Prestige
 
-Estado: fase 1 en curso (diciembre 2026). Rama de trabajo `claude/project-thread-nno0il` → `develop`.
+Estado: fases 1 y 2 en el PR #49 (diciembre 2026). Rama de trabajo `claude/project-thread-nno0il` → `develop`.
 
 ## Principio
 
@@ -28,9 +28,14 @@ El agente ve y hace **exactamente lo que la persona puede ver y hacer en la web*
    (`processLocally`); el servicio en la nube del navegador solo con permiso explícito de la persona.
    Arreglo A-07: `/signature-requests/:id/status` y `/workflows/by-request/:id` ahora exigen participación a quien no es
    `sender`/`admin`/`auditor` (antes bastaba el tenant).
-2. **Acciones con confirmación.** Crear expediente, adjuntar documento, iniciar proceso o formato, enviar a firma, cancelar.
-   El modelo solo *propone* la acción; la web muestra una tarjeta con el resumen exacto y la ejecuta el clic de la persona,
-   por la misma ruta de la web y con su token.
+2. **Acciones con confirmación (`chat/agent/agent-actions.ts`, `components/chat/action-card.tsx`).** El modelo solo
+   *propone* (`actions`): `crear_expediente`, `llenar_formato` (enviar un formato a firma) y `cancelar_solicitud`.
+   El BFF la prepara con consultas del propio usuario (si no ve el formato o la solicitud, no se propone), deja vacíos los
+   datos que se enmascararon a la IA y marca como "terminar en la pantalla" los formatos con anexos obligatorios o datos
+   dependientes. La web muestra la tarjeta; la persona corrige datos, elige firmantes en su directorio y confirma con dos
+   clics. La ejecución la hace la web con sus funciones de siempre (`createCase`, `instantiateFormat`, `cancelRequest`),
+   así que el BFF vuelve a aplicar permisos. `POST /chat/actions/log` solo deja constancia (`AI_CHAT_ACTION_CONFIRMED`).
+   Lectura nueva: `detalle_formato`.
 3. **Guía de envío y preguntas.** Revisión previa (qué falta antes de enviar) y respuestas sobre la plataforma.
 
 ## Configuración
