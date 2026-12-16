@@ -7,6 +7,7 @@ import {
   Inbox,
   LayoutDashboard,
   Plug2,
+  Search,
   Server,
   ShieldCheck,
   Table2,
@@ -53,6 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
         hint: "Lo que requiere tu acción, lo que espera a otros, lo que enviaste y lo terminado",
         icon: Inbox,
       },
+      { href: "/buscar" as Route, label: "Buscar", hint: "Documentos y personas por estado, firmante y fechas", icon: Search },
     ],
   },
   {

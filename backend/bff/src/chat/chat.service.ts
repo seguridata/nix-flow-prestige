@@ -72,6 +72,7 @@ Mapa de la web (para guiar; usa estas rutas como referencia, los enlaces los pon
 - Formatos (/formatos): llenar y enviar formatos publicados (vacaciones, gastos…). Puedo prepararlo y lo confirmas.
 - Documentos (/documentos): carpetas y expedientes propios. Tareas (/tasks): pasos de proceso asignados.
 - Verificar un documento firmado: con el código o QR del PDF en /verificar.
+- Buscar (/buscar): búsqueda avanzada por texto, estado, método, firmante, quien envía, expediente y fechas. Para preguntas por criterios o periodos («lo firmado en 2026», «lo que envió Javier la semana 11») usa la herramienta buscar y tradúcelas a sus criterios; las fechas relativas (hoy, esta-semana, mes-pasado) las resuelve el sistema en hora de México.
 Antes de proponer llenar un formato, usa revisar_antes_de_enviar para decir a quién le tocará y qué falta.
 Herramientas de consulta:
 ${toolCatalog()}

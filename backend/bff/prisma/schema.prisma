@@ -160,6 +160,9 @@ model SignatureRequest {
   @@index([status])
   @@index([tenantId])
   @@index([tenantId, createdAt])
+  /// Búsqueda avanzada: estado + rango "enviado" dentro del tenant, y "lo que pedí yo" (participación).
+  @@index([tenantId, status, createdAt])
+  @@index([requestedBy])
 }
 
 /// Firma multilateral — libro durable de lo que el servicio remoto YA tiene registrado. Se escribe FUERA de la
@@ -231,6 +234,8 @@ model Signer {
   @@unique([signatureRequestId, signerId])
   @@index([signerId])
   @@index([status, pendingSince])
+  /// Búsqueda avanzada: rango "firmado" (`firmado:2026`).
+  @@index([status, signedAt])
 }
 
 enum SignatureFieldType {
