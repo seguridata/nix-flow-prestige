@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { Route } from "next";
 import Link from "next/link";
 import { ArrowUpRight, CheckCircle2, MessageSquareText, Mic, MicOff, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -261,7 +262,7 @@ export function ChatPanel({ canDraft = false }: { canDraft?: boolean }) {
                   {e.links.map((l) => (
                     <li key={l.href}>
                       <Link
-                        href={l.href}
+                        href={l.href as Route}
                         className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium hover:bg-muted"
                       >
                         {l.label} <ArrowUpRight className="size-3.5" aria-hidden />

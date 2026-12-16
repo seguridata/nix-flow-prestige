@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { Route } from "next";
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpRight, CheckCircle2 } from "lucide-react";
@@ -140,7 +141,7 @@ export function ActionCard({ action, conversationId }: { action: ChatAction; con
         <p role="status" className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
           <CheckCircle2 className="size-4" aria-hidden /> {done.message}
           {done.href ? (
-            <Link href={done.href} className="inline-flex items-center gap-1 underline underline-offset-2">
+            <Link href={done.href as Route} className="inline-flex items-center gap-1 underline underline-offset-2">
               {done.label ?? "Abrir"} <ArrowUpRight className="size-3.5" aria-hidden />
             </Link>
           ) : null}
@@ -170,7 +171,7 @@ export function ActionCard({ action, conversationId }: { action: ChatAction; con
             )
           ) : null}
           {action.link ? (
-            <Link href={action.link.href} className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2">
+            <Link href={action.link.href as Route} className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2">
               {action.ready ? action.link.label : `Terminar en la pantalla: ${action.link.label}`} <ArrowUpRight className="size-3.5" aria-hidden />
             </Link>
           ) : null}
