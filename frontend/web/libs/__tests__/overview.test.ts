@@ -60,7 +60,8 @@ describe("openEnvelopes", () => {
     const out = openEnvelopes(
       {
         action: [row("a1", { expiresAt: at(2, 9) }), row("a2", { expiresAt: at(0, 15) })],
-        inProgress: [row("p1"), row("p2", { expiresAt: at(1, 10) })],
+        waiting: [row("p1")],
+        sent: [row("p2", { expiresAt: at(1, 10) })],
         closed: [row("c1")],
       },
       10,
@@ -68,7 +69,7 @@ describe("openEnvelopes", () => {
     expect(out.map((r) => r.signatureRequestId)).toEqual(["a2", "a1", "p2", "p1"]);
   });
   it("respeta el límite y no incluye cerrados", () => {
-    const groups = { action: [], inProgress: [row("1"), row("2"), row("3")], closed: [row("c")] };
+    const groups = { action: [], waiting: [row("1"), row("2")], sent: [row("3")], closed: [row("c")] };
     expect(openEnvelopes(groups, 2)).toHaveLength(2);
   });
 });
