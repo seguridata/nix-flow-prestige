@@ -104,7 +104,7 @@ describe('Documents: anexos (ADR-008)', () => {
     const ctl = new DocumentsController(svc);
     const res: any = { status: () => res, setHeader: () => res, end: () => undefined };
     await ctl.getContent('ann', res, { tenantId: 'A', actorId: 'carlos', roles: [] } as any);
-    expect(spy).toHaveBeenCalledWith('ann', 'A', { actorId: 'carlos' });
+    expect(spy).toHaveBeenCalledWith('ann', 'A', { actorId: 'carlos', roles: [] });
     await expect(ctl.getContent('ann', res, { tenantId: 'A', actorId: 'zoe', roles: ['admin'] } as any)).rejects.toBeInstanceOf(NotFoundException);
   });
 });

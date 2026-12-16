@@ -70,12 +70,12 @@ export class DocumentsController {
     @Query() query: ListDocumentsQueryDto,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<PublicDocument[] | Page<PublicDocument>> {
-    return this.documents.list(query.caseId, user.tenantId, query);
+    return this.documents.list(query.caseId, user.tenantId, query, { actorId: user.actorId, roles: user.roles });
   }
 
   @Get(':id')
   get(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser): Promise<PublicDocument> {
-    return this.documents.get(id, user.tenantId, { actorId: user.actorId });
+    return this.documents.get(id, user.tenantId, { actorId: user.actorId, roles: user.roles });
   }
 
   /**
@@ -88,7 +88,7 @@ export class DocumentsController {
     @Res() res: Response,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<void> {
-    const { bytes, mimeType, filename } = await this.documents.getContent(id, user.tenantId, { actorId: user.actorId });
+    const { bytes, mimeType, filename } = await this.documents.getContent(id, user.tenantId, { actorId: user.actorId, roles: user.roles });
     res
       .status(200)
       .setHeader('Content-Type', mimeType)
@@ -106,7 +106,7 @@ export class DocumentsController {
     @Res() res: Response,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<void> {
-    const { bytes, mimeType, filename } = await this.documents.getPresented(id, user.tenantId);
+    const { bytes, mimeType, filename } = await this.documents.getPresented(id, user.tenantId, { actorId: user.actorId, roles: user.roles });
     res
       .status(200)
       .setHeader('Content-Type', mimeType)

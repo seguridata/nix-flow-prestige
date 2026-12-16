@@ -2,14 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, MessageSquareText, Send, Sparkles } from "lucide-react";
+import type { Route } from "next";
+import Link from "next/link";
+import { ArrowUpRight, CheckCircle2, MessageSquareText, Mic, MicOff, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { describeWhen, describeWho } from "@/libs/flow";
-import { saveChatDraft, sendChatMessage, type ChatProposal, type ChatTurn, type SavedDraft } from "@/services/chat-service";
+import { useDictation } from "@/hooks/use-dictation";
+import { saveChatDraft, sendChatMessage, type ChatAction, type ChatLink, type ChatProposal, type ChatTurn, type SavedDraft } from "@/services/chat-service";
 
+import { ActionCard } from "@/components/chat/action-card";
 import { TemplateDrafts } from "@/components/chat/template-drafts";
 
 export const AI_NOTICE = "Borrador generado por IA; requiere revisión humana";
@@ -21,7 +25,28 @@ interface Entry {
   turn: ChatTurn;
   proposals?: ChatProposal[];
   notes?: string[];
+  links?: ChatLink[];
+  tools?: string[];
+  actions?: ChatAction[];
 }
+
+/** Solo rutas internas: el servidor ya las filtra, aquí se vuelve a comprobar antes de pintar un enlace. */
+const safeHref = (href: string) => href.startsWith("/") && !href.startsWith("//") && !href.includes("..");
+
+const TOOL_LABELS: Record<string, string> = {
+  mi_resumen: "tu resumen",
+  mis_pendientes_de_firma: "tu bandeja",
+  mis_envios: "tus envíos",
+  mis_tareas: "tus tareas",
+  estado_de_solicitud: "el estado de la solicitud",
+  documento: "el documento",
+  buscar_expedientes: "tus expedientes",
+  documentos_de_expediente: "los documentos del expediente",
+  detalle_formato: "el formato",
+  revisar_antes_de_enviar: "la vista previa del formato",
+  procesos_disponibles: "los procesos disponibles",
+  formatos_disponibles: "los formatos disponibles",
+};
 
 /** Etiqueta visible (texto + icono, no solo color) de todo lo que genera la IA. */
 export function AiDraftLabel() {
@@ -87,13 +112,63 @@ function ProposalCard({ p, conversationId }: { p: ChatProposal; conversationId: 
 const inputClass =
   "flex min-h-11 w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50";
 
+function DictationButton({ onText, disabled }: { onText: (text: string, final: boolean) => void; disabled?: boolean }) {
+  const d = useDictation(onText);
+  if (!d.supported) return null;
+  const listening = d.state === "listening";
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant={listening ? "default" : "outline"}
+        disabled={disabled || d.state === "preparing"}
+        aria-pressed={listening}
+        aria-label={listening ? "Detener dictado" : "Dictar con el micrófono"}
+        onClick={() => (listening ? d.stop() : void d.start())}
+      >
+        {listening ? <MicOff aria-hidden /> : <Mic aria-hidden />}
+        {listening ? "Detener" : d.state === "preparing" ? "Preparando…" : "Dictar"}
+      </Button>
+      {listening ? (
+        <span role="status" className="text-xs text-muted-foreground">
+          Escuchando{d.local ? " · se transcribe en tu equipo" : " · servicio de voz del navegador"}
+        </span>
+      ) : null}
+      {d.state === "needs-consent" ? (
+        <div role="alertdialog" aria-label="Permiso para dictar" className="basis-full space-y-2 rounded-md border border-border bg-muted p-2.5 text-xs">
+          <p>
+            Este navegador no puede transcribir en tu equipo. Si continúas, el navegador envía el audio a su propio servicio de voz
+            (en Chrome, de Google). No dictes datos sensibles.
+          </p>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" onClick={() => void d.start({ allowCloud: true })}>
+              Usar el servicio del navegador
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={d.dismiss}>
+              Mejor escribo
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {d.state === "error" && d.error ? (
+        <span role="alert" className="text-xs text-destructive">
+          {d.error}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /**
- * Chat interno de IA en un panel lateral. Solo propone borradores; guardarlos y publicarlos es decisión de una persona.
- * Se muestra a administradores (el BFF exige el rol `admin`).
+ * Asistente de IA en un panel lateral. Consulta Prestige con los permisos de la sesión (el BFF decide qué se ve).
+ * Firmar, aprobar y rechazar siempre los hace la persona; el asistente solo lleva a la pantalla.
+ * `canDraft`: solo administradores ven y guardan borradores de flujos y formatos.
  */
-export function ChatPanel() {
+export function ChatPanel({ canDraft = false }: { canDraft?: boolean }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [text, setText] = useState("");
+  const [interim, setInterim] = useState("");
   const [conversationId] = useState(newConversationId);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -102,7 +177,14 @@ export function ChatPanel() {
     onSuccess: (r) =>
       setEntries((prev) => [
         ...prev,
-        { turn: { role: "assistant", content: r.reply }, proposals: r.proposals, notes: [...r.warnings, ...r.rejected] },
+        {
+          turn: { role: "assistant", content: r.reply },
+          proposals: r.proposals,
+          notes: [...r.warnings, ...r.rejected],
+          links: (r.links ?? []).filter((l) => safeHref(l.href)),
+          tools: r.tools,
+          actions: (r.actions ?? []).map((a) => (a.link && !safeHref(a.link.href) ? { ...a, link: undefined } : a)),
+        },
       ]),
     onError: (e: Error) => toast.error(e.message),
   });
@@ -110,6 +192,12 @@ export function ChatPanel() {
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [entries.length, send.isPending]);
+
+  const onDictation = (spoken: string, final: boolean) => {
+    if (!final) return setInterim(spoken);
+    setInterim("");
+    if (spoken) setText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}${spoken}`.slice(0, MAX));
+  };
 
   const submit = () => {
     const message = text.trim();
@@ -135,7 +223,10 @@ export function ChatPanel() {
           <div className="space-y-1.5">
             <h2 className="text-base font-semibold">Asistente de IA</h2>
             <AiDraftLabel />
-            <p className="text-xs text-muted-foreground">Solo propone borradores. No publica, firma, envía ni borra nada.</p>
+            <p className="text-xs text-muted-foreground">
+              Consulta y prepara acciones con tus mismos permisos; nada se ejecuta sin tu confirmación. No firma, aprueba ni rechaza:
+              eso siempre lo haces tú.
+            </p>
           </div>
           <SheetClose asChild>
             <Button type="button" variant="outline" size="sm">
@@ -145,11 +236,18 @@ export function ChatPanel() {
         </div>
 
         <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite" aria-busy={send.isPending}>
-          <TemplateDrafts compact />
+          {canDraft ? <TemplateDrafts compact /> : null}
           {entries.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Ej.: «Arma un flujo de solicitud de gasto: firma quien la pide y, si pasa de 50 mil pesos, también finanzas.»
-            </p>
+            <div className="space-y-1 text-sm text-muted-foreground">
+              <p>Puedes preguntar, por ejemplo:</p>
+              <ul className="list-disc space-y-0.5 pl-5">
+                <li>«¿Qué tengo pendiente de firmar?»</li>
+                <li>«¿Por qué no avanza el contrato que envié ayer?»</li>
+                <li>«¿Qué formatos puedo llenar?»</li>
+                <li>«Pide mis vacaciones del 5 al 9 de enero.»</li>
+                {canDraft ? <li>«Arma un flujo de gasto: firma quien la pide y, si pasa de 50 mil, finanzas.»</li> : null}
+              </ul>
+            </div>
           ) : null}
           {entries.map((e, i) => (
             <div key={i} className="space-y-2">
@@ -157,11 +255,29 @@ export function ChatPanel() {
                 <span className="sr-only">{e.turn.role === "user" ? "Tú: " : "Asistente: "}</span>
                 {e.turn.content}
               </p>
+              {e.tools?.length ? (
+                <p className="text-xs text-muted-foreground">Consulté {e.tools.map((t) => TOOL_LABELS[t] ?? t).join(", ")} con tus permisos.</p>
+              ) : null}
+              {e.links?.length ? (
+                <ul className="flex flex-wrap gap-2" aria-label="Enlaces sugeridos">
+                  {e.links.map((l) => (
+                    <li key={l.href}>
+                      <Link
+                        href={l.href as Route}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium hover:bg-muted"
+                      >
+                        {l.label} <ArrowUpRight className="size-3.5" aria-hidden />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               {e.notes?.map((n) => (
                 <p key={n} className="text-xs text-muted-foreground">
                   {n}
                 </p>
               ))}
+              {e.actions?.map((a, j) => <ActionCard key={`a${j}`} action={a} conversationId={conversationId} />)}
               {e.proposals?.map((p, j) => <ProposalCard key={j} p={p} conversationId={conversationId} />)}
             </div>
           ))}
@@ -185,7 +301,7 @@ export function ChatPanel() {
             rows={2}
             value={text}
             maxLength={MAX}
-            placeholder="Describe el flujo o formato que necesitas"
+            placeholder={canDraft ? "Pregunta o describe el flujo o formato que necesitas" : "Pregunta por tus pendientes, envíos o documentos"}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -194,8 +310,16 @@ export function ChatPanel() {
               }
             }}
           />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">Los datos personales se ocultan antes de enviarse.</span>
+          {interim ? (
+            <p className="text-xs italic text-muted-foreground" aria-live="polite">
+              {interim}…
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <DictationButton onText={onDictation} disabled={send.isPending} />
+              <span className="text-xs text-muted-foreground">Los datos personales se ocultan antes de enviarse.</span>
+            </div>
             <Button type="submit" size="sm" disabled={!text.trim() || send.isPending}>
               <Send aria-hidden /> Enviar
             </Button>

@@ -125,7 +125,7 @@ export class SignatureRequestsController {
 
   @Get(':id/status')
   status(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.signatureRequests.getStatus(id, user.tenantId);
+    return this.signatureRequests.getStatus(id, user.tenantId, { actorId: user.actorId, roles: user.roles });
   }
 
   @Post(':id/actions/consent')

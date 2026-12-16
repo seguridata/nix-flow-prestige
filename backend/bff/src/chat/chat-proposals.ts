@@ -132,3 +132,25 @@ export function parseModelReply(text: string): ParsedReply {
   });
   return { reply: reply || 'Listo.', proposals, rejected };
 }
+
+/** Llamada a herramienta pedida por el modelo. Solo se ejecutan nombres de la lista blanca (`TOOL_BY_NAME`). */
+export interface ToolCallRequest {
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export const MAX_TOOL_CALLS_PER_TURN = 4;
+
+/**
+ * Además de `reply` y `proposals`, lee `tool_calls`. El nombre y los argumentos son datos no confiables: el servicio los
+ * vuelve a validar contra la lista blanca y cada herramienta valida sus propios argumentos.
+ */
+export function parseToolCalls(text: string): { calls: ToolCallRequest[]; dropped: number } {
+  const raw = extractJson(text);
+  if (!isObj(raw) || !Array.isArray(raw.tool_calls)) return { calls: [], dropped: 0 };
+  const calls = raw.tool_calls
+    .filter(isObj)
+    .filter((c) => typeof c.name === 'string' && /^[a-z_]{1,60}$/.test(c.name))
+    .map((c) => ({ name: c.name as string, args: isObj(c.args) ? c.args : {} }));
+  return { calls: calls.slice(0, MAX_TOOL_CALLS_PER_TURN), dropped: Math.max(0, raw.tool_calls.length - calls.slice(0, MAX_TOOL_CALLS_PER_TURN).length) };
+}

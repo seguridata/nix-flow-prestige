@@ -1,3 +1,4 @@
+import { assertCanViewCase, caseVisibleWhere, restrictsCases } from '../common/request-visibility';
 import { createHash } from 'node:crypto';
 import {
   BadRequestException,
@@ -80,6 +81,8 @@ type DocumentRow = {
 /** Quién pide leer un documento (solo importa para los anexos). */
 export interface DocumentViewer {
   actorId: string;
+  /** Con roles (peticiones HTTP) se aplica la regla de expediente visible; sin roles, solo la de anexos. */
+  roles?: string[];
 }
 
 export function sha256Hex(bytes: Buffer): string {
@@ -260,11 +263,17 @@ export class DocumentsService {
     caseId: string | undefined,
     tenantId: string,
     page?: PageQueryDto,
+    viewer?: DocumentViewer,
   ): Promise<PublicDocument[] | Page<PublicDocument>> {
     const args = pageArgs(page);
     const rows = await this.prisma.document.findMany({
       // Los anexos (ADR-008) no son documentos a firmar: se listan por `GET /cases/:id/attachments`.
-      where: { tenantId, ...(caseId ? { caseId } : {}), attachmentKey: null },
+      where: {
+        tenantId,
+        ...(caseId ? { caseId } : {}),
+        attachmentKey: null,
+        ...(restrictsCases(viewer) ? { case: caseVisibleWhere(viewer.actorId) } : {}),
+      },
       orderBy: STABLE_ORDER,
       select: ROW_SELECT,
       ...prismaPage(args),
@@ -292,6 +301,7 @@ export class DocumentsService {
   async get(id: string, tenantId: string, viewer?: DocumentViewer): Promise<PublicDocument> {
     const found = await this.find(id, tenantId);
     if (!found) throw new NotFoundException(`Documento ${id} no encontrado`);
+    await this.assertCaseReadable(id, found.caseId, tenantId, viewer);
     if (found.attachmentKey) await this.assertAttachmentReadable(id, found.caseId, tenantId, viewer);
     return found;
   }
@@ -303,6 +313,7 @@ export class DocumentsService {
       select: { objectKey: true, enc: true, mimeType: true, filename: true, hash: true, caseId: true, attachmentKey: true },
     });
     if (!doc) throw new NotFoundException(`Documento ${id} no encontrado`);
+    await this.assertCaseReadable(id, doc.caseId, tenantId, viewer);
     if (doc.attachmentKey) await this.assertAttachmentReadable(id, doc.caseId, tenantId, viewer);
     assertTenantKey(tenantId, doc.objectKey);
     const bytes = await this.storage.getObject(doc.objectKey, doc.enc as unknown as EncMeta, tenantId);
@@ -310,7 +321,16 @@ export class DocumentsService {
   }
 
   /** Copia de ceremonia, si la firma ya escribió una. */
-  async getPresented(id: string, tenantId: string): Promise<DocumentContent> {
+  /** Quien no es sender/admin/auditor solo lee documentos de expedientes que puede ver (404 si no). */
+  private async assertCaseReadable(id: string, caseId: string, tenantId: string, viewer?: DocumentViewer): Promise<void> {
+    try {
+      await assertCanViewCase(this.prisma, caseId, tenantId, viewer);
+    } catch {
+      throw new NotFoundException(`Documento ${id} no encontrado`);
+    }
+  }
+
+  async getPresented(id: string, tenantId: string, viewer?: DocumentViewer): Promise<DocumentContent> {
     const doc = await this.prisma.document.findFirst({
       where: { id, tenantId },
       select: {
@@ -319,8 +339,10 @@ export class DocumentsService {
         presentedHash: true,
         mimeType: true,
         filename: true,
+        caseId: true,
       },
     });
+    if (doc) await this.assertCaseReadable(id, doc.caseId, tenantId, viewer);
     if (!doc?.presentedObjectKey || !doc.presentedEnc) {
       throw new NotFoundException(`Documento ${id} no tiene copia firmada`);
     }

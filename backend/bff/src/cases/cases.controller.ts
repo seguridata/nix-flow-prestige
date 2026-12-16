@@ -65,7 +65,7 @@ export class CasesController {
 
   @Get()
   list(@Query() query: ListCasesQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<Case[] | Page<Case>> {
-    return this.cases.list(user.tenantId, query);
+    return this.cases.list(user.tenantId, query, { actorId: user.actorId, roles: user.roles });
   }
 
   @Roles('sender', 'admin')
@@ -86,6 +86,6 @@ export class CasesController {
 
   @Get(':id')
   get(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser): Promise<Case> {
-    return this.cases.getOrThrow(id, user.tenantId);
+    return this.cases.getOrThrow(id, user.tenantId, { actorId: user.actorId, roles: user.roles });
   }
 }
