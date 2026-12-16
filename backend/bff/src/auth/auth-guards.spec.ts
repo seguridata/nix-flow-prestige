@@ -3,7 +3,7 @@ import type { Reflector } from '@nestjs/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import { ROLES_KEY } from './roles.decorator';
-import { STEP_UP_KEY } from './step-up.decorator';
+import { assertStepUpOrSigningSession, STEP_UP_DEFERRED_KEY, STEP_UP_KEY } from './step-up.decorator';
 import { JwtAuthGuard, type AuthenticatedUser } from './jwt-auth.guard';
 import { RolesGuard } from './roles.guard';
 import { StepUpGuard } from './step-up.guard';
@@ -13,7 +13,7 @@ function contextFor(opts: {
   user?: Partial<AuthenticatedUser>;
   authorization?: string;
 }) {
-  const request: { user?: Partial<AuthenticatedUser>; headers: { authorization?: string } } = {
+  const request: { user?: Partial<AuthenticatedUser>; headers: { authorization?: string }; stepUp?: unknown } = {
     user: opts.user,
     headers: { authorization: opts.authorization },
   };
@@ -119,5 +119,29 @@ describe('StepUpGuard', () => {
     expect(new StepUpGuard(missing.reflector).canActivate(missing.ctx)).toBe(true);
     process.env.STEP_UP_ENFORCE = 'true';
     expect(() => new StepUpGuard(missing.reflector).canActivate(missing.ctx)).toThrow(ForbiddenException);
+  });
+
+  it('en rutas deferred no corta: deja el resultado en req.stepUp para que la ruta decida', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const stale = contextFor({ metadata: { [STEP_UP_KEY]: 300, [STEP_UP_DEFERRED_KEY]: true }, user: { authTime: now - 900 } });
+    expect(new StepUpGuard(stale.reflector).canActivate(stale.ctx)).toBe(true);
+    expect(stale.request.stepUp).toMatchObject({ stale: true, maxAgeSeconds: 300 });
+    const fresh = contextFor({ metadata: { [STEP_UP_KEY]: 300, [STEP_UP_DEFERRED_KEY]: true }, user: { authTime: now - 10 } });
+    new StepUpGuard(fresh.reflector).canActivate(fresh.ctx);
+    expect(fresh.request.stepUp).toMatchObject({ stale: false });
+  });
+});
+
+describe('assertStepUpOrSigningSession', () => {
+  const stale = { stale: true, maxAgeSeconds: 300, authAgeSeconds: 900 };
+
+  it('firma con sesión de firma: no vuelve a pedir autenticación a la mitad', () => {
+    expect(() => assertStepUpOrSigningSession(stale, 'ss-1')).not.toThrow();
+  });
+
+  it('firma suelta sin sesión: la regla de siempre (403 step_up_required)', () => {
+    expect(() => assertStepUpOrSigningSession(stale, undefined)).toThrow(ForbiddenException);
+    expect(() => assertStepUpOrSigningSession({ ...stale, stale: false }, undefined)).not.toThrow();
+    expect(() => assertStepUpOrSigningSession(undefined, undefined)).not.toThrow();
   });
 });

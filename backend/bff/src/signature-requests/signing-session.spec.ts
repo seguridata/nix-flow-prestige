@@ -141,6 +141,39 @@ describe('SigningSessionService.open', () => {
   });
 });
 
+describe('SigningSessionService.open: autenticación reciente al empezar, no a la mitad', () => {
+  const stale = { stale: true, maxAgeSeconds: 300, authAgeSeconds: 900 };
+
+  it('sin passkey ni código en el lote, una autenticación vieja pide re-login al abrir (403 step_up_required)', async () => {
+    const t = setup([request('sr-1', { requirePasskey: false, otpChannel: 'NONE' })]);
+    const err = await t.sessions
+      .open({ tenantId: 't1', signerId: 'maria', signatureRequestIds: ['sr-1'], stepUp: stale })
+      .catch((e: { getStatus(): number; getResponse(): unknown }) => e);
+    expect((err as { getStatus(): number }).getStatus()).toBe(403);
+    expect((err as { getResponse(): unknown }).getResponse()).toMatchObject({ error: 'step_up_required', maxAgeSeconds: 300 });
+    expect(t.prisma.signingSession.rows).toHaveLength(0);
+  });
+
+  it('si el lote exige passkey o código, ese factor basta y la sesión se abre aunque el login sea viejo', async () => {
+    for (const over of [{ requirePasskey: true, otpChannel: 'NONE' }, { requirePasskey: false, otpChannel: 'EMAIL' }]) {
+      const t = setup([request('sr-1', over)]);
+      const s = await t.sessions.open({ tenantId: 't1', signerId: 'maria', signatureRequestIds: ['sr-1'], stepUp: stale });
+      expect(s.live).toBe(true);
+    }
+  });
+
+  it('con autenticación reciente se abre igual que siempre', async () => {
+    const t = setup([request('sr-1', { requirePasskey: false, otpChannel: 'NONE' })]);
+    const s = await t.sessions.open({
+      tenantId: 't1',
+      signerId: 'maria',
+      signatureRequestIds: ['sr-1'],
+      stepUp: { stale: false, maxAgeSeconds: 300, authAgeSeconds: 10 },
+    });
+    expect(s.live).toBe(true);
+  });
+});
+
 describe('SigningSessionService: una verificación para todo el lote', () => {
   it('un solo correo y una sola passkey autorizan cada documento del lote, las veces que haga falta', async () => {
     const t = setup();
