@@ -47,7 +47,9 @@ El agente ve y hace **exactamente lo que la persona puede ver y hacer en la web*
 - Cuotas de IA por tenant (`AI_RPM_PER_TENANT`, `AI_MONTHLY_PER_TENANT`): cuenta un uso por mensaje, aunque el agente
   consulte varias herramientas. Al abrir el chat a todos los roles conviene revisar el tope mensual (300 por defecto).
 
-## Huecos conocidos de la web (fuera del agente)
+## Alcance de expedientes y documentos (decisión de Dave, 16 dic 2026)
 
-`GET /cases`, `GET /cases/:id`, `GET /documents?caseId=` y `GET /workflows` filtran solo por tenant. El agente no los usa
-sin puerta; cerrarlos en la web es decisión aparte.
+Quien no es `sender`/`admin`/`auditor` solo ve expedientes propios, los anteriores a las carpetas (`ownerId` nulo, como ya
+los muestra Drive) y los que tienen una solicitud en la que pidió, firma o es delegado. Aplica a `GET /cases`,
+`GET /cases/:id`, `GET /documents`, `GET /documents/:id`, `/content`, `/presented` y `GET /workflows`
+(`common/request-visibility.ts`). Responde 404, no 403.

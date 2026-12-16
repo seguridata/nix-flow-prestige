@@ -32,3 +32,32 @@ export async function assertCanViewRequest(prisma: PrismaService, id: string, te
   const found = await prisma.signatureRequest.findFirst({ where: { id, tenantId, ...participantWhere(viewer.actorId) }, select: { id: true } });
   if (!found) throw new NotFoundException('Solicitud de firma no encontrada');
 }
+
+/** Participación directa en una solicitud (sin pasar por el expediente; útil dentro de otros filtros). */
+export const requestParticipantWhere = (actorId: string) => ({
+  OR: [{ requestedBy: actorId }, { signers: { some: { OR: [{ signerId: actorId }, { delegatedTo: actorId }] } } }],
+});
+
+/**
+ * Expedientes que ve quien no es `sender`/`admin`/`auditor`: los suyos, los anteriores a las carpetas (`ownerId` nulo, que
+ * la vista Drive ya muestra a todo el tenant) y aquellos con una solicitud en la que pidió, firma o es delegado.
+ * Antes `GET /cases`, `GET /cases/:id`, `GET /documents` y `GET /documents/:id[/content|/presented]` solo filtraban por tenant.
+ */
+export const caseVisibleWhere = (actorId: string) => ({
+  OR: [
+    { ownerId: actorId },
+    { ownerId: null },
+    { documents: { some: { signatureRequests: { some: requestParticipantWhere(actorId) } } } },
+  ],
+});
+
+/** Restringe solo si hay usuario con roles (peticiones HTTP); las llamadas internas sin roles no cambian. */
+export const restrictsCases = (viewer?: RequestViewer): viewer is RequestViewer & { roles: string[] } =>
+  Boolean(viewer && Array.isArray(viewer.roles) && !isRequestPrivileged(viewer));
+
+/** 404 si el usuario no puede ver el expediente. */
+export async function assertCanViewCase(prisma: PrismaService, caseId: string, tenantId: string, viewer?: RequestViewer): Promise<void> {
+  if (!restrictsCases(viewer)) return;
+  const found = await prisma.case.findFirst({ where: { id: caseId, tenantId, ...caseVisibleWhere(viewer.actorId) }, select: { id: true } });
+  if (!found) throw new NotFoundException('No encontrado');
+}

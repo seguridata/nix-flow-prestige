@@ -1,5 +1,5 @@
 import { runWithTenant } from '../prisma/rls';
-import { assertCanViewRequest, type RequestViewer } from '../common/request-visibility';
+import { assertCanViewRequest, participantWhere, restrictsCases, type RequestViewer } from '../common/request-visibility';
 import { runAsSystem } from '../prisma/tenant-guard';
 import { temporalConnectionConfig } from '../temporal/connection-config';
 import {
@@ -265,11 +265,12 @@ export class WorkflowService {
     return { run, tasks, live };
   }
 
-  async listRuns(tenantId: string, page?: PageQueryDto) {
+  async listRuns(tenantId: string, page?: PageQueryDto, viewer?: RequestViewer) {
     // Antes: take 50 fijo. Sin limit/cursor sigue devolviendo array (tope 200).
     const args = pageArgs(page);
     const rows = await this.prisma.workflowRun.findMany({
-      where: { tenantId },
+      // Quien no es sender/admin/auditor solo ve las ejecuciones de solicitudes en las que participa.
+      where: { tenantId, ...(restrictsCases(viewer) ? { signatureRequest: participantWhere(viewer.actorId) } : {}) },
       orderBy: STABLE_ORDER,
       ...prismaPage(args),
     });
