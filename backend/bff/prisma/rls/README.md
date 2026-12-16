@@ -6,10 +6,21 @@ Qué hay: el tenant se fija por consulta (`src/prisma/rls.ts`) y Postgres filtra
 ## Activarlo en un ambiente (etapa 4 en staging, luego producción)
 1. Como DUEÑO de la base: `psql "$OWNER_URL" -v app_password="$APP_PASSWORD" -f prisma/rls/app-role.sql`.
 2. `prisma migrate deploy` sigue corriendo con el rol dueño.
+2b. Llave del modo sistema: genera `RLS_SYSTEM_KEY` (`openssl rand -base64 48`). En contenedor, el entrypoint registra su SHA-256
+   al migrar (con `MIGRATE_DATABASE_URL`, etiqueta `entrypoint`). A mano, como dueño:
+   `psql "$OWNER_URL" -v system_key="$RLS_SYSTEM_KEY" -v label=<ambiente-fecha> -f prisma/rls/system-key.sql`. La base guarda
+   solo su SHA-256 en `prestige_rls.system_key`, que `prestige_app` no puede leer; la misma llave va en el BFF y el worker.
 3. La app usa `DATABASE_URL` con el rol `prestige_app` y `RLS_ENABLED=true` (al arrancar verifica que el rol esté sujeto a RLS;
    en producción falla si es dueño o tiene BYPASSRLS).
 4. Revisar el log: el aviso «SQL crudo sin tenant…» marca consultas que con RLS no devolverían filas.
 5. Rollback: volver `DATABASE_URL` al rol dueño y quitar `RLS_ENABLED`.
+
+## Modo sistema (`runAsSystem`)
+Desde la migración `20261214220000_rls_rol_de_sistema` las políticas ya no aceptan `app.bypass`: piden
+`(SELECT prestige_rls.is_system())`, que solo es verdadero si la transacción fijó `app.system_key` con la llave registrada.
+Una inyección de SQL con el rol de la app no puede leer la tabla de llaves ni adivinar la llave, así que no cruza tenants.
+Rotación: registrar la llave nueva, cambiar `RLS_SYSTEM_KEY`, reiniciar BFF y worker y borrar la fila vieja por su etiqueta.
+Política nueva: usa `(SELECT prestige_rls.is_system())`, nunca `app.bypass` (`rls.sweep.spec.ts` lo revisa).
 
 ## Reglas para código nuevo
 - Consultas de modelos con tenant: llevan `tenantId` en `where`/`data` (la guarda ADR-004 ya lo exige); RLS lo toma de ahí.

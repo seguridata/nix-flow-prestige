@@ -4,6 +4,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type { Document } from '@prisma/client';
 import { CollaborationService } from '../collaboration/collaboration.service';
@@ -12,6 +13,7 @@ import { StorageService, assertTenantKey } from '../storage/storage.service';
 import { STABLE_ORDER, finishPage, pageArgs, prismaPage, type Page, type PageQueryDto } from '../common/pagination';
 import type { EncMeta } from '../storage/object-crypto';
 import { ATTACHMENT_MIMES } from '../attachments/content-sniff';
+import { TenantQuotaService } from '../tenant-quotas/tenant-quota.service';
 
 export type { Document };
 
@@ -95,6 +97,7 @@ export class DocumentsService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly collab: CollaborationService,
+    @Optional() private readonly quotas?: TenantQuotaService,
   ) {}
 
   /**
@@ -131,6 +134,7 @@ export class DocumentsService {
     });
     if (!kase || kase.tenantId !== tenantId) throw new NotFoundException(`Caso ${caseId} no encontrado`);
 
+    await this.quotas?.assertCanStore(tenantId, bytes.length);
     const sha256 = sha256Hex(bytes);
     const stored = await this.storage.putObject({
       prefix: `documents/${tenantId}/${caseId}`,

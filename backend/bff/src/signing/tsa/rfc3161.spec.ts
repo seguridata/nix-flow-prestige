@@ -1,7 +1,10 @@
-import { createHash } from 'node:crypto';
+import { createHash, X509Certificate } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import forge from 'node-forge';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startLocalTsa } from './local-tsa.fixture';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { startLocalTsa, type LocalTsa } from './local-tsa.fixture';
 import { requestTimestamp, verifyTimestampToken } from './rfc3161';
 
 /**
@@ -13,10 +16,11 @@ import { requestTimestamp, verifyTimestampToken } from './rfc3161';
  */
 let TSA = process.env.TSA_TEST_URL?.trim() ?? '';
 let closeTsa: (() => Promise<void>) | undefined;
+let local: LocalTsa | undefined;
 
 beforeAll(async () => {
   if (!TSA) {
-    const local = await startLocalTsa();
+    local = await startLocalTsa();
     TSA = local.url;
     closeTsa = local.close;
   }
@@ -24,6 +28,11 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeTsa?.();
+});
+
+const TSA_ENV = ['TSA_URL', 'TSA_USERNAME', 'TSA_PASSWORD', 'TSA_POLICY_OID', 'TSA_TRUST_PEM_FILE'] as const;
+afterEach(() => {
+  for (const k of TSA_ENV) delete process.env[k];
 });
 
 describe('RFC 3161 — sello de tiempo real', () => {
@@ -82,5 +91,65 @@ describe('RFC 3161 — sello de tiempo real', () => {
     const check = verifyTimestampToken(forgedToken, hash);
     expect(check.valid).toBe(false);
     expect(check.signatureVerified).toBe(false);
+  }, 20_000);
+});
+
+describe.skipIf(Boolean(process.env.TSA_TEST_URL?.trim()))('RFC 3161 — TSA propia (autenticación, política, nonce y confianza)', () => {
+  const hashOf = (label: string) => createHash('sha256').update(`${label}-${Date.now()}`).digest();
+  const pemFile = (pem: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'prestige-tsa-trust-'));
+    const file = join(dir, 'trust.pem');
+    writeFileSync(file, pem);
+    return file;
+  };
+
+  it('con la raíz de la TSA en TSA_TRUST_PEM_FILE el sello queda con cadena de confianza', async () => {
+    process.env.TSA_URL = TSA;
+    process.env.TSA_TRUST_PEM_FILE = pemFile(local!.rootPem);
+    const hash = hashOf('confianza');
+    const result = await requestTimestamp(hash);
+    expect(result?.info.nonce).toMatch(/^[0-9a-f]+$/);
+    const check = verifyTimestampToken(result!.token, hash);
+    expect(check).toMatchObject({ valid: true, signatureVerified: true, trustedChain: true });
+    // Sin lista de confianza la firma sigue siendo válida, pero no se sabe de quién es.
+    expect(verifyTimestampToken(result!.token, hash, []).trustedChain).toBe(false);
+  }, 20_000);
+
+  it('rechaza un sello cuya TSA no encadena a la raíz configurada', async () => {
+    const other = await startLocalTsa();
+    try {
+      process.env.TSA_URL = other.url;
+      process.env.TSA_TRUST_PEM_FILE = pemFile(local!.rootPem);
+      await expect(requestTimestamp(hashOf('ajena'))).rejects.toThrow(/no encadena/);
+      const result = await (async () => {
+        delete process.env.TSA_TRUST_PEM_FILE;
+        return requestTimestamp(hashOf('ajena-2'));
+      })();
+      expect(verifyTimestampToken(result!.token, result!.info.hashedMessage, [new X509Certificate(local!.rootPem)]).trustedChain).toBe(false);
+    } finally {
+      await other.close();
+    }
+  }, 30_000);
+
+  it('manda autenticación básica cuando la TSA la exige', async () => {
+    const guarded = await startLocalTsa({ basicAuth: 'prestige:clave-de-prueba' });
+    try {
+      process.env.TSA_URL = guarded.url;
+      await expect(requestTimestamp(hashOf('sin-auth'))).rejects.toThrow(/401/);
+      process.env.TSA_USERNAME = 'prestige';
+      process.env.TSA_PASSWORD = 'clave-de-prueba';
+      await expect(requestTimestamp(hashOf('con-auth'))).resolves.toMatchObject({ tsaUrl: guarded.url });
+    } finally {
+      await guarded.close();
+    }
+  }, 30_000);
+
+  it('pide la política configurada y rechaza un sello con otra', async () => {
+    process.env.TSA_URL = TSA;
+    process.env.TSA_POLICY_OID = '1.3.6.1.4.1.99999.1';
+    await expect(requestTimestamp(hashOf('politica'))).resolves.toMatchObject({ info: { policy: '1.3.6.1.4.1.99999.1' } });
+    // La TSA de pruebas solo conoce su política: openssl rechaza otra (PKIStatus 2) y la petición falla.
+    process.env.TSA_POLICY_OID = '1.3.6.1.4.1.99999.7';
+    await expect(requestTimestamp(hashOf('politica-ajena'))).rejects.toThrow();
   }, 20_000);
 });

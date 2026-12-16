@@ -15,6 +15,7 @@ import {
   UserPlus,
   Workflow,
   type LucideIcon,
+  Building2,
 } from "lucide-react";
 
 export interface NavItem {
@@ -128,6 +129,13 @@ export const CONFIG_SECTIONS: NavGroup[] = [
     id: "sistema",
     label: "Sistema",
     items: [
+      {
+        href: "/configuracion/empresa" as Route,
+        label: "Tu empresa",
+        hint: "Marca para tus firmantes y uso del plan",
+        icon: Building2,
+        roles: ["admin"],
+      },
       {
         href: "/configuracion/operacion" as Route,
         label: "Operación",

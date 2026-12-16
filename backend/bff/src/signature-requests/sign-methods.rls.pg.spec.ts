@@ -8,7 +8,7 @@
  *   RLS_TEST_OWNER_URL     = URL del dueño (siembra y limpieza; ignora las políticas)
  * NUNCA apuntarlas a una base compartida: la prueba borra lo que siembra (solo sus tenants `rls-firma-*`).
  */
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { NotFoundException } from '@nestjs/common';
@@ -36,6 +36,9 @@ import { SigningSessionService } from './signing-session.service';
 const APP_URL = process.env.RLS_TEST_DATABASE_URL;
 const OWNER_URL = process.env.RLS_TEST_OWNER_URL;
 const enabled = Boolean(APP_URL && OWNER_URL);
+// Llave del modo sistema (el reconciliador barre como sistema): efímera, registrada como dueño y borrada al final.
+const SYSTEM_KEY = randomBytes(32).toString('hex');
+const SYSTEM_KEY_LABEL = 'sign-methods.rls.pg.spec';
 
 const A = 'rls-firma-a';
 const B = 'rls-firma-b';
@@ -106,7 +109,7 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
   let pdf: Buffer;
   const audit = vi.fn(async () => undefined);
   const previous: Record<string, string | undefined> = {};
-  const ENV = ['DATABASE_URL', 'RLS_ENABLED', 'TSA_URL', 'BIOMETRIC_PROVIDER_URL', 'BIOMETRIC_API_KEY', 'DYNSIG_ESCROW_PUBLIC_KEY'];
+  const ENV = ['DATABASE_URL', 'RLS_ENABLED', 'RLS_SYSTEM_KEY', 'TSA_URL', 'BIOMETRIC_PROVIDER_URL', 'BIOMETRIC_API_KEY', 'DYNSIG_ESCROW_PUBLIC_KEY'];
 
   const cleanup = async () => {
     const requests = await owner.signatureRequest.findMany({ where: { tenantId: { in: TENANTS } }, select: { id: true } });
@@ -165,6 +168,7 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
     bio = await startBiometricProvider();
     process.env.DATABASE_URL = APP_URL;
     process.env.RLS_ENABLED = 'true';
+    process.env.RLS_SYSTEM_KEY = SYSTEM_KEY;
     process.env.TSA_URL = tsa.url;
     process.env.BIOMETRIC_PROVIDER_URL = bio.url;
     process.env.BIOMETRIC_API_KEY = 'prueba';
@@ -172,6 +176,8 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
     app = new PrismaService();
     await app.$connect();
     owner = new PrismaClient({ datasources: { db: { url: OWNER_URL } } });
+    const keyHash = createHash('sha256').update(SYSTEM_KEY, 'utf8').digest();
+    await owner.$executeRaw`INSERT INTO prestige_rls.system_key (key_hash, label) VALUES (${keyHash}, ${SYSTEM_KEY_LABEL}) ON CONFLICT DO NOTHING`;
     pdf = await tinyPdf();
     storage = new MemoryStorage();
 
@@ -216,7 +222,10 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
   });
 
   afterAll(async () => {
-    if (owner) await cleanup();
+    if (owner) {
+      await cleanup();
+      await owner.$executeRaw`DELETE FROM prestige_rls.system_key WHERE label = ${SYSTEM_KEY_LABEL}`;
+    }
     await app?.$disconnect();
     await owner?.$disconnect();
     await tsa?.close();

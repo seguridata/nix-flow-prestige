@@ -4,6 +4,16 @@ import type { BeginResult } from "@/libs/multilateral-flow";
 
 const BASE = "/api/public-sign";
 
+/** Marca del tenant que envía la solicitud (la valida el BFF al guardarla). */
+export interface TenantBranding {
+  displayName: string;
+  primaryColor: string;
+  accentColor: string;
+  logoDataUrl?: string;
+  supportEmail?: string;
+  source: "tenant" | "default";
+}
+
 export interface PublicLinkContext {
   purpose: string;
   signerId: string;
@@ -26,6 +36,8 @@ export interface PublicLinkContext {
   otpChannel?: "NONE" | "EMAIL" | "TOTP";
   /** Pide escanear la INE (evidencia sin validar). */
   requireIdScan?: boolean;
+  /** Marca del tenant; un BFF anterior no la manda. */
+  branding?: TenantBranding;
 }
 
 /** Error HTTP del portal público; conserva el status para mensajes específicos. */

@@ -109,10 +109,32 @@ export function inspectRuntimeSecrets(
   if (!env.SMTP_HOST?.trim()) {
     prod('SMTP_HOST no está definido: la bandeja de correo no se despacharía.');
   }
-  if (!env.TSA_URL?.trim()) {
+  if (env.RLS_ENABLED === 'true' && (env.RLS_SYSTEM_KEY?.trim().length ?? 0) < 32) {
+    prod('RLS_SYSTEM_KEY falta o tiene menos de 32 caracteres: con RLS activo, runAsSystem no podría operar (prisma/rls/system-key.sql).');
+  }
+  const tsaUrl = env.TSA_URL?.trim() ?? '';
+  if (!tsaUrl) {
     prod('TSA_URL no está definido: el manifiesto se sellaría sin RFC 3161.');
+  } else if (isPublicThirdPartyTsa(tsaUrl)) {
+    prod(`TSA_URL apunta a una TSA pública de terceros (${tsaUrl}): usa la TSA de SeguriData.`);
+  } else if (!env.TSA_TRUST_PEM_FILE?.trim()) {
+    warnings.push('TSA_TRUST_PEM_FILE no está definido: los sellos se verifican por firma, pero no hasta la raíz de la TSA.');
+  } else if (!fileExists(env.TSA_TRUST_PEM_FILE.trim())) {
+    prod(`TSA_TRUST_PEM_FILE (${env.TSA_TRUST_PEM_FILE.trim()}) no existe.`);
   }
   return { fatal, warnings };
+}
+
+/** TSA públicas de terceros conocidas: sirven para pruebas, no para evidencia de un PSC. */
+const PUBLIC_TSA_HOSTS = ['freetsa.org', 'timestamp.digicert.com', 'timestamp.sectigo.com', 'tsa.swisssign.net', 'rfc3161.ai.moda', 'zeitstempel.dfn.de'];
+export function isPublicThirdPartyTsa(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return PUBLIC_TSA_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
 }
 
 export function assertRuntimeSecrets(

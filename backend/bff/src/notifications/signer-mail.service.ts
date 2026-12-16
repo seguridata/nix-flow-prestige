@@ -1,5 +1,6 @@
 import { runAsSystem } from '../prisma/tenant-guard';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { TenantBrandingService } from '../tenant-branding/tenant-branding.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { LINK_PLACEHOLDER, NotificationOutboxService } from './notification-outbox.service';
 import { OneTimeLinkService } from './one-time-link.service';
@@ -18,6 +19,7 @@ export class SignerMailService {
     private readonly prisma: PrismaService,
     private readonly outbox: NotificationOutboxService,
     private readonly links: OneTimeLinkService,
+    @Optional() private readonly branding?: TenantBrandingService,
   ) {}
 
   private appUrl(path: string): string {
@@ -38,6 +40,7 @@ export class SignerMailService {
     return {
       request,
       documentTitle: request.document?.filename ?? 'documento',
+      brand: this.branding ? await this.branding.get(request.tenantId) : undefined,
     };
   }
 
@@ -73,6 +76,7 @@ export class SignerMailService {
     if (!signer || signer.delegatedTo || !signer.email) return;
     const url = await this.linkUrlFor(signatureRequestId, signer.signerId);
     const t = templates.signInvite({
+      brand: ctx.brand,
       signerName: signer.name ?? undefined,
       requesterName: ctx.request.requestedByName ?? undefined,
       documentTitle: ctx.documentTitle,
@@ -89,6 +93,7 @@ export class SignerMailService {
     if (!to) return;
     const url = await this.linkUrlFor(signatureRequestId, signerId);
     const t = templates.reminder({
+      brand: ctx.brand,
       signerName: signer?.delegatedToName ?? signer?.name ?? undefined,
       documentTitle: ctx.documentTitle,
       url: LINK_PLACEHOLDER,
@@ -107,6 +112,7 @@ export class SignerMailService {
     const url = this.appUrl('/sent');
     for (const to of recipients) {
       const t = templates.escalation({
+      brand: ctx.brand,
         requesterName: ctx.request.requestedByName ?? undefined,
         signerLabel,
         documentTitle: ctx.documentTitle,
@@ -139,6 +145,7 @@ export class SignerMailService {
       // El emisor (sin `signerId`) usa la app; sólo los firmantes reciben enlace de descarga.
       const copy = sendCopy && who.signerId ? await this.copyLink(signatureRequestId, who.signerId) : undefined;
       const t = templates.completed({
+      brand: ctx.brand,
         name: who.name,
         documentTitle: ctx.documentTitle,
         url,

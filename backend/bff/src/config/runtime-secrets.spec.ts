@@ -71,8 +71,19 @@ describe('inspectRuntimeSecrets — endurecimiento de producción', () => {
     ['sin KEYCLOAK_ISSUER', { KEYCLOAK_ISSUER: '' }, /KEYCLOAK_ISSUER/],
     ['sin SMTP_HOST', { SMTP_HOST: '' }, /SMTP_HOST/],
     ['sin TSA_URL', { TSA_URL: '' }, /TSA_URL/],
+    ['TSA pública de terceros', { TSA_URL: 'https://freetsa.org/tsr' }, /terceros/],
+    ['RLS activo sin llave de sistema', { RLS_ENABLED: 'true', RLS_SYSTEM_KEY: '' }, /RLS_SYSTEM_KEY/],
+    ['RLS activo con llave corta', { RLS_ENABLED: 'true', RLS_SYSTEM_KEY: 'corta' }, /RLS_SYSTEM_KEY/],
   ])('production: %s es fatal', (_name, extra, re) => {
     expect(inspectRuntimeSecrets(prodOk(extra as NodeJS.ProcessEnv), keyPresent).fatal.join(' ')).toMatch(re);
+  });
+
+  it('production: TSA_TRUST_PEM_FILE que no existe es fatal; sin definir solo avisa', () => {
+    const exists = (p: string) => !p.includes('no/existe');
+    expect(inspectRuntimeSecrets(prodOk({ TSA_TRUST_PEM_FILE: '/no/existe.pem' }), exists).fatal.join(' ')).toMatch(/TSA_TRUST_PEM_FILE/);
+    const sinRaiz = inspectRuntimeSecrets(prodOk(), exists);
+    expect(sinRaiz.fatal).toEqual([]);
+    expect(sinRaiz.warnings.join(' ')).toMatch(/TSA_TRUST_PEM_FILE/);
   });
 
   it('production: falta la llave Ed25519 del manifiesto es fatal', () => {

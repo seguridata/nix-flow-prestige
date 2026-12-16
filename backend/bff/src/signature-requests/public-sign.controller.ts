@@ -14,6 +14,7 @@ import {
   UploadedFile,
   UploadedFiles,
   UseInterceptors,
+  Optional,
 } from '@nestjs/common';
 import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -41,6 +42,8 @@ import {
 } from './dto';
 import { SignatureCeremonyService } from './signature-ceremony.service';
 import { SigningSessionService } from './signing-session.service';
+import { TenantBrandingService } from '../tenant-branding/tenant-branding.service';
+import { DEFAULT_BRANDING } from '../tenant-branding/tenant-branding';
 import { ID_IMAGE_MAX_BYTES } from '../ceremony/id-capture.service';
 import { VIDEO_MAX_BYTES } from '../ceremony/video/video-sign.service';
 
@@ -71,6 +74,7 @@ export class PublicSignController {
     private readonly documents: DocumentsService,
     private readonly ceremony: SignatureCeremonyService,
     private readonly sessions: SigningSessionService,
+    @Optional() private readonly branding?: TenantBrandingService,
   ) {}
 
   /** Enlace vivo de firma → solicitud, tenant y firmante. No consume el enlace. */
@@ -137,6 +141,8 @@ export class PublicSignController {
       requirePasskey: request?.requirePasskey ?? false,
       otpChannel: request?.otpChannel ?? 'NONE',
       requireIdScan: request?.requireIdScan ?? false,
+      /** Marca del tenant que envía (nombre, colores, logo y contacto) para el portal. */
+      branding: this.branding ? await this.branding.get(request?.tenantId) : { ...DEFAULT_BRANDING },
     };
   }
 
