@@ -45,6 +45,9 @@ RUN mkdir -p /opt/prisma-cli && cd /opt/prisma-cli \
 
 # ---------- runtime ----------
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
+# Cambia a diario en CI: obliga a rehacer `apt-get upgrade` aunque la capa esté en caché.
+ARG APT_REFRESH=
+RUN echo "apt refresh: ${APT_REFRESH:-local}" > /dev/null
 # `upgrade` trae los parches de seguridad de Debian posteriores a la imagen base; npm/npx/corepack se quitan porque el
 # runtime solo ejecuta `node` (y sus dependencias empaquetadas arrastraban CVE sin usarse nunca).
 RUN apt-get update \
