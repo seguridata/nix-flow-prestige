@@ -6,6 +6,34 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { Toaster } from "sonner";
 import { resolveTenant } from "@/libs/tenant-claim";
 import { SessionContext, type SessionUser } from "@/store/session-store";
+import { KEEPALIVE_INTERVAL_MS, shouldKeepAlive } from "@/libs/session-refresh";
+
+/**
+ * Mantiene viva la sesión mientras el usuario está ACTIVO (tecleando, haciendo clic, dibujando el trazo): cada
+ * pocos minutos toca `/api/auth/me`, que renueva el token si toca y con eso reinicia el "SSO Session Idle" de
+ * Keycloak. Si el usuario deja la pestaña sin actividad, no se toca nada y la sesión vence con los tiempos del
+ * realm como siempre: no se alargan los límites de seguridad, solo se evita que venza a la mitad de una firma.
+ */
+function useActiveSessionKeepAlive(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    let lastActivity = Date.now();
+    const mark = () => {
+      lastActivity = Date.now();
+    };
+    const events = ["pointerdown", "keydown", "touchstart", "wheel"] as const;
+    for (const e of events) window.addEventListener(e, mark, { passive: true });
+    const timer = window.setInterval(() => {
+      if (!shouldKeepAlive(Date.now(), lastActivity, document.visibilityState === "visible")) return;
+      // Un 401 aquí no redirige: si la sesión ya venció, lo resuelve la siguiente acción del usuario.
+      void fetch("/api/auth/me", { cache: "no-store" }).catch(() => undefined);
+    }, KEEPALIVE_INTERVAL_MS);
+    return () => {
+      window.clearInterval(timer);
+      for (const e of events) window.removeEventListener(e, mark);
+    };
+  }, [enabled]);
+}
 
 function SessionProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -19,6 +47,7 @@ function SessionProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  useActiveSessionKeepAlive(!skip && ready);
 
   useEffect(() => {
     if (skip) return;
@@ -27,7 +56,7 @@ function SessionProvider({ children }: { children: React.ReactNode }) {
       .then(async (r) => {
         if (!alive) return;
         if (r.status === 401) {
-          window.location.href = `/login?returnTo=${encodeURIComponent(window.location.pathname)}`;
+          window.location.href = `/login?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`;
           return;
         }
         if (!r.ok) throw new Error(`auth/me ${r.status}`);

@@ -19,7 +19,7 @@ export default async function LoginPage({
 }) {
   const { error, returnTo = "/" } = await searchParams;
   const safeReturn = returnTo.startsWith("/") ? returnTo : "/";
-  if (await getValidSession()) redirect(safeReturn as Route);
+  if (await getValidSession().catch(() => null)) redirect(safeReturn as Route);
 
   const loginHref = `/api/auth/login?returnTo=${encodeURIComponent(safeReturn)}`;
 
