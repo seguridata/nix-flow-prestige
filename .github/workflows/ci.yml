@@ -126,6 +126,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      # La capa `apt-get upgrade` queda en la caché de GHA y esconde parches de Debian publicados después (p. ej. la DSA
+      # de shadow del 16 dic 2026). Con la fecha como build-arg esa capa se rehace una vez al día y el resto sigue en caché.
+      - name: Fecha para refrescar parches del sistema
+        id: apt
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Build production image
         uses: docker/build-push-action@v6
         with:
@@ -134,6 +139,7 @@ jobs:
           load: true
           push: false
           tags: prestige-${{ matrix.name }}:ci
+          build-args: APT_REFRESH=${{ steps.apt.outputs.day }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
       - name: Scan image vulnerabilities
