@@ -48,12 +48,20 @@ describe('ChatController HTTP, DTOs and guards', () => {
     expect((await request('drafts/templates', undefined, { authorization: '' })).status).toBe(401);
     expect(service.listTemplateDrafts).not.toHaveBeenCalled();
   });
-  it.each(['messages', 'drafts', 'drafts/templates'])('requires admin on %s', async (path) => {
+  it.each(['drafts', 'drafts/templates'])('requires admin on %s', async (path) => {
     verify.mockResolvedValue({ payload: { sub: 'user-id', tenant: 'acme', realm_access: { roles: ['user'] } } });
     expect((await request(path, path === 'drafts/templates' ? undefined : {})).status).toBe(403);
     expect(service.saveDraft).not.toHaveBeenCalled();
     expect(service.converse).not.toHaveBeenCalled();
     expect(service.listTemplateDrafts).not.toHaveBeenCalled();
+  });
+  it('lets any tenant member chat and forwards their own token and tenant (no privileged path)', async () => {
+    verify.mockResolvedValue({ payload: { sub: 'user-id', preferred_username: 'luis', tenant: 'acme', realm_access: { roles: ['signer'] } } });
+    expect((await request('messages', { message: '¿qué tengo pendiente?' }, { 'x-tenant-id': 'tenant-uuid' })).status).toBe(201);
+    expect(service.converse).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'acme', actorId: 'luis', roles: ['signer'], creds: expect.objectContaining({ authorization: 'Bearer test-token', tenant: 'tenant-uuid' }) }),
+      '¿qué tengo pendiente?', undefined, undefined,
+    );
   });
   it('rejects another tenant before invoking the service', async () => {
     expect((await request('drafts/templates', undefined, { 'x-tenant-id': 'other' })).status).toBe(403);
