@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Plug2,
+  Search,
   Send,
   Server,
   ShieldCheck,
@@ -52,6 +53,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/inbox", label: "Por firmar", hint: "Documentos que esperan tu firma o revisión", icon: Inbox },
       { href: "/sent", label: "Enviados", hint: "Seguimiento de lo que enviaste", icon: Send },
       { href: "/tasks", label: "Tareas", hint: "Tareas de los procesos asignadas a ti", icon: ListChecks },
+      { href: "/buscar" as Route, label: "Buscar", hint: "Documentos y personas por estado, firmante y fechas", icon: Search },
     ],
   },
   {
