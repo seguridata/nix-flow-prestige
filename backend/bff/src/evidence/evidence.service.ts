@@ -9,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, assertTenantKey } from '../storage/storage.service';
 import type { EncMeta } from '../storage/object-crypto';
 import { ManifestSigner } from './manifest-signer';
-import { requestTimestamp, verifyTimestampToken } from '../signing/tsa/rfc3161';
+import { requestTimestamp, tsaRequired, verifyTimestampToken } from '../signing/tsa/rfc3161';
 import { nom151Proof } from '../signing/multilateral/nom151';
 import { nom151ConfigFromEnv, requestNom151Constancia } from '../signing/nom151/nom151-constancia';
 import { WebhooksService } from '../webhooks/webhooks.service';
@@ -207,13 +207,20 @@ export class EvidenceService {
 
     const ceremonies = await this.ceremoniesFor(request.tenantId, request.id);
 
-    // Sello de tiempo RFC 3161 real sobre packageHash (si TSA_URL está configurada).
+    // Sello de tiempo RFC 3161 real sobre packageHash (TSA de SeguriData: TSA_URL o NOM151_URL).
+    // Con el sello obligatorio (producción), sin sello NO se emite el manifiesto: se lanza y el reconciliador
+    // (SignatureReconcileService) reintenta hasta obtenerlo, así ninguna solicitud queda cerrada sin sello.
     let tsa: Awaited<ReturnType<typeof requestTimestamp>> = null;
+    let tsaError = 'la TSA no está configurada';
     try {
       tsa = await requestTimestamp(Buffer.from(packageHash, 'hex'));
     } catch (error) {
-      this.log.warn(`TSA no disponible, el manifiesto se sella sin RFC 3161: ${(error as Error).message}`);
+      tsaError = (error as Error).message;
     }
+    if (!tsa && tsaRequired()) {
+      throw new Error(`Sin sello de tiempo para ${request.id} (${tsaError}); el expediente se reintentará`);
+    }
+    if (!tsa) this.log.warn(`TSA no disponible, el manifiesto se sella sin RFC 3161: ${tsaError}`);
     const timestampIssuedAt = tsa ? new Date(tsa.info.genTime) : new Date();
     const timestampProvider = tsa ? tsa.tsaUrl : 'sin-tsa';
     const timestampToken = tsa ? tsa.token.toString('base64') : null;

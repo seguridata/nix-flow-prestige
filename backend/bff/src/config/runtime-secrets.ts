@@ -112,11 +112,14 @@ export function inspectRuntimeSecrets(
   if (env.RLS_ENABLED === 'true' && (env.RLS_SYSTEM_KEY?.trim().length ?? 0) < 32) {
     prod('RLS_SYSTEM_KEY falta o tiene menos de 32 caracteres: con RLS activo, runAsSystem no podría operar (prisma/rls/system-key.sql).');
   }
-  const tsaUrl = env.TSA_URL?.trim() ?? '';
+  // TSA_URL o, en su defecto, NOM151_URL: SNotary de SeguriData da el sello RFC 3161 y la constancia NOM-151.
+  const tsaUrl = env.TSA_URL?.trim() || env.NOM151_URL?.trim() || '';
   if (!tsaUrl) {
-    prod('TSA_URL no está definido: el manifiesto se sellaría sin RFC 3161.');
+    // No es fatal: el BFF arranca y las solicitudes completadas quedan «pendientes de sello» (sin manifiesto); el
+    // reconciliador las sella en cuanto se configure la TSA. Ninguna se cierra sin sello (ver tsaRequired).
+    warnings.push('Ni TSA_URL ni NOM151_URL están definidos: las solicitudes completadas quedarán pendientes de sello hasta configurar la TSA de SeguriData (SNotary).');
   } else if (isPublicThirdPartyTsa(tsaUrl)) {
-    prod(`TSA_URL apunta a una TSA pública de terceros (${tsaUrl}): usa la TSA de SeguriData.`);
+    prod(`La TSA configurada es una TSA pública de terceros (${tsaUrl}): usa la TSA de SeguriData (SNotary).`);
   } else if (!env.TSA_TRUST_PEM_FILE?.trim()) {
     warnings.push('TSA_TRUST_PEM_FILE no está definido: los sellos se verifican por firma, pero no hasta la raíz de la TSA.');
   } else if (!fileExists(env.TSA_TRUST_PEM_FILE.trim())) {

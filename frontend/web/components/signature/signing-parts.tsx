@@ -16,7 +16,7 @@ export const SIGNING_METHOD_TEXT: Record<SigningMethod, { label: string; hint: s
   AUTOGRAFA: { label: "Autógrafa", hint: "Dibuja tu firma con el dedo o el mouse." },
   DIGITAL: { label: "Firma digital", hint: "Certificado emitido por la CA interna de SeguriData." },
   BIOMETRICA: { label: "Biométrica", hint: "Prueba de vida contra el motor de SeguriData." },
-  MULTILATERAL: { label: "Firma avanzada", hint: "Firmas con tu propio certificado y llave (PEM)." },
+  MULTILATERAL: { label: "Firma avanzada", hint: "Firmas con tu e.firma: certificado (.cer) y llave (.key)." },
   CERTIFICADO_UNICO: {
     label: "Certificado de un solo uso",
     hint: "Tras validarte, se emite un certificado solo para esta firma y se descarta la llave.",

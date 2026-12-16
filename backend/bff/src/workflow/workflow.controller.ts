@@ -59,11 +59,11 @@ export class WorkflowController {
 
   @Get('workflows')
   listRuns(@Query() page: PageQueryDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.workflow.listRuns(user.tenantId, page);
+    return this.workflow.listRuns(user.tenantId, page, { actorId: user.actorId, roles: user.roles });
   }
 
   @Get('workflows/by-request/:signatureRequestId')
   describe(@Param('signatureRequestId') signatureRequestId: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.workflow.describe(signatureRequestId, user.tenantId);
+    return this.workflow.describe(signatureRequestId, user.tenantId, { actorId: user.actorId, roles: user.roles });
   }
 }

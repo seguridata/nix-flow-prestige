@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auditLabel, groupEnvelopes, shortHash, signerLabel, statusSentence } from "@/libs/envelope-status";
+import { auditLabel, envelopeCategory, groupEnvelopes, shortHash, signerLabel, statusSentence } from "@/libs/envelope-status";
 import type { InboxItem } from "@/services/inbox-service";
 
 const base = {
@@ -21,16 +21,32 @@ const lucia = { signerId: "lucia", name: "Lucía Torres", status: "PENDIENTE" };
 const trio = [ana, carlos, lucia];
 
 describe("groupEnvelopes", () => {
-  it("lo que me toca firmar va a 'requieren tu acción'", () => {
+  it("lo que me toca firmar va a 'requiere mi acción'", () => {
     const g = groupEnvelopes([item({ myTurn: true })], []);
     expect(g.action).toHaveLength(1);
-    expect(g.inProgress).toHaveLength(0);
+    expect(g.waiting).toHaveLength(0);
   });
 
-  it("si espero mi turno NO requiere acción: queda en curso", () => {
+  it("si espero mi turno NO requiere acción: queda en espera de otros", () => {
     const g = groupEnvelopes([item({ myTurn: false })], []);
     expect(g.action).toHaveLength(0);
-    expect(g.inProgress).toHaveLength(1);
+    expect(g.waiting).toHaveLength(1);
+  });
+
+  it("si ya firmé y faltan otros: en espera de otros", () => {
+    const g = groupEnvelopes([item({ myStatus: "FIRMADO", myTurn: false })], []);
+    expect(g.waiting).toHaveLength(1);
+  });
+
+  it("si delegué mi firma no requiere acción", () => {
+    const g = groupEnvelopes([item({ myStatus: "DELEGADO", myTurn: false })], []);
+    expect(g.action).toHaveLength(0);
+    expect(g.waiting).toHaveLength(1);
+  });
+
+  it("sin turno explícito no se ofrece firmar", () => {
+    const g = groupEnvelopes([item({ myTurn: undefined })], []);
+    expect(g.action).toHaveLength(0);
   });
 
   it("un sobre cerrado nunca requiere acción, aunque mi estado siga pendiente", () => {
@@ -39,12 +55,39 @@ describe("groupEnvelopes", () => {
     expect(g.closed).toHaveLength(1);
   });
 
-  it("el mismo sobre en bandeja y enviados no se duplica y conserva que lo envié yo", () => {
+  it("un sobre terminado que no inicié va a terminados, nunca a 'requiere mi acción' (reporte de usuario)", () => {
+    const g = groupEnvelopes([item({ status: "COMPLETADA", myStatus: "FIRMADO", myTurn: false })], []);
+    expect(g.action).toHaveLength(0);
+    expect(g.waiting).toHaveLength(0);
+    expect(g.closed).toHaveLength(1);
+    expect(g.closed[0]?.mine).toBe(false);
+  });
+
+  it("lo que envié y sigue abierto va a 'enviados por mí'", () => {
+    const g = groupEnvelopes([], [item({ myStatus: "FALTAN 2" })]);
+    expect(g.sent).toHaveLength(1);
+    expect(g.waiting).toHaveLength(0);
+  });
+
+  it("lo que envié y me toca firmar gana 'requiere mi acción' y no se duplica", () => {
     const g = groupEnvelopes([item({ myTurn: true })], [item({ myStatus: "FIRMADO" })]);
-    const all = [...g.action, ...g.inProgress, ...g.closed];
+    const all = [...g.action, ...g.waiting, ...g.sent, ...g.closed];
     expect(all).toHaveLength(1);
     expect(all[0]?.mine).toBe(true);
     expect(all[0]?.actionable).toBe(true);
+    expect(g.action).toHaveLength(1);
+  });
+
+  it("lo que envié, ya firmé y espera a otros queda en 'enviados por mí'", () => {
+    const g = groupEnvelopes([item({ myStatus: "FIRMADO", myTurn: false })], [item({ myStatus: "FALTAN 1" })]);
+    expect(g.sent).toHaveLength(1);
+    expect(g.waiting).toHaveLength(0);
+  });
+
+  it("lo que envié y ya terminó va a terminados", () => {
+    const g = groupEnvelopes([], [item({ status: "RECHAZADA" }), item({ signatureRequestId: "r2", status: "EXPIRADA" })]);
+    expect(g.closed).toHaveLength(2);
+    expect(g.sent).toHaveLength(0);
   });
 
   it("ordena del más reciente al más antiguo dentro de cada grupo", () => {
@@ -52,11 +95,20 @@ describe("groupEnvelopes", () => {
       item({ signatureRequestId: "viejo", createdAt: "2026-10-01T00:00:00Z", myStatus: "FIRMADO" }),
       item({ signatureRequestId: "nuevo", createdAt: "2026-10-05T00:00:00Z", myStatus: "FIRMADO" }),
     ]);
-    expect(g.inProgress.map((r) => r.signatureRequestId)).toEqual(["nuevo", "viejo"]);
+    expect(g.sent.map((r) => r.signatureRequestId)).toEqual(["nuevo", "viejo"]);
   });
 
   it("tolera listas vacías o ausentes", () => {
-    expect(groupEnvelopes(undefined, undefined)).toEqual({ action: [], inProgress: [], closed: [] });
+    expect(groupEnvelopes(undefined, undefined)).toEqual({ action: [], sent: [], waiting: [], closed: [] });
+  });
+});
+
+describe("envelopeCategory", () => {
+  it("la acción gana sobre todo; luego terminado; luego enviado o en espera", () => {
+    expect(envelopeCategory({ actionable: true, mine: true, status: "EN_FIRMA" })).toBe("action");
+    expect(envelopeCategory({ actionable: false, mine: true, status: "COMPLETADA" })).toBe("closed");
+    expect(envelopeCategory({ actionable: false, mine: true, status: "EN_FIRMA" })).toBe("sent");
+    expect(envelopeCategory({ actionable: false, mine: false, status: "PENDIENTE" })).toBe("waiting");
   });
 });
 

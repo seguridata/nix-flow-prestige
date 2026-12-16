@@ -9,6 +9,7 @@ import {
 import type { OtpChannel, SigningSession } from '@prisma/client';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { PrismaService } from '../prisma/prisma.service';
+import { stepUpRequired, type StepUpState } from '../auth/step-up.decorator';
 import { CollaborationService } from '../collaboration/collaboration.service';
 import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { OtpService } from '../ceremony/otp.service';
@@ -78,7 +79,7 @@ export class SigningSessionService {
     private readonly collab: CollaborationService,
   ) {}
 
-  async open(p: { tenantId: string; signerId: string; signatureRequestIds: string[] }) {
+  async open(p: { tenantId: string; signerId: string; signatureRequestIds: string[]; stepUp?: StepUpState }) {
     const ids = [...new Set(p.signatureRequestIds.map((x) => x.trim()).filter(Boolean))];
     if (ids.length === 0) throw new BadRequestException('Elige al menos un documento para firmar');
     if (ids.length > SIGNING_SESSION_MAX_ITEMS) {
@@ -109,6 +110,10 @@ export class SigningSessionService {
       .sort((a, b) => (a.signatureRequestId < b.signatureRequestId ? -1 : 1));
     const manifestHash = sessionManifestHash(items);
     const otpChannels = [...new Set(requests.map((r) => r.otpChannel).filter((c) => c !== 'NONE'))] as OtpChannel[];
+    const requirePasskey = requests.some((r) => r.requirePasskey);
+    // A-11 — abrir la sesión es el punto de autenticación reciente. Con passkey o código obligatorios en el lote,
+    // ese factor (verificado dentro de la sesión antes de cada firma) cumple; sin ninguno, se pide re-login ya.
+    if (p.stepUp?.stale && !requirePasskey && otpChannels.length === 0) throw stepUpRequired(p.stepUp);
 
     const session = await this.prisma.signingSession.create({
       data: {
@@ -116,7 +121,7 @@ export class SigningSessionService {
         signerId: p.signerId,
         items: items as unknown as object,
         manifestHash,
-        requirePasskey: requests.some((r) => r.requirePasskey),
+        requirePasskey,
         otpChannels,
         requireIdScan: requests.some((r) => r.requireIdScan),
         expiresAt: new Date(now + signingSessionTtlMs()),

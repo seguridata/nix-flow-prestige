@@ -49,6 +49,44 @@ describe('InboxService: vencimiento y firmantes', () => {
   });
 });
 
+describe('InboxService: a quién le toca (Bandeja)', () => {
+  it('quien delegó su firma ya no tiene acción pendiente', async () => {
+    const delegated = request({
+      order: 'PARALELO',
+      signers: [{ signerId: 'carlos', name: 'Carlos', status: 'PENDIENTE', sortOrder: 0, delegatedTo: 'lucia' }],
+    });
+    const [item] = await svc([delegated]).forSigner('carlos', 'T');
+    expect(item!.myTurn).toBe(false);
+    expect(item!.myStatus).toBe('DELEGADO');
+  });
+
+  it('el delegado sí tiene el turno', async () => {
+    const delegated = request({
+      signers: [{ signerId: 'carlos', name: 'Carlos', status: 'PENDIENTE', sortOrder: 0, delegatedTo: 'lucia' }],
+    });
+    const [item] = await svc([delegated]).forSigner('lucia', 'T');
+    expect(item!.myTurn).toBe(true);
+    expect(item!.myStatus).toBe('PENDIENTE');
+  });
+
+  it('quien ya firmó no tiene el turno aunque el sobre siga abierto', async () => {
+    const [item] = await svc([request({ order: 'PARALELO' })]).forSigner('maria', 'T');
+    expect(item!.myStatus).toBe('FIRMADO');
+    expect(item!.myTurn).toBe(false);
+  });
+
+  it('secuencial: no me toca si va otro antes', async () => {
+    const seq = request({
+      signers: [
+        { signerId: 'maria', name: 'María', status: 'PENDIENTE', sortOrder: 0, delegatedTo: null },
+        { signerId: 'carlos', name: 'Carlos', status: 'PENDIENTE', sortOrder: 1, delegatedTo: null },
+      ],
+    });
+    const [item] = await svc([seq]).forSigner('carlos', 'T');
+    expect(item!.myTurn).toBe(false);
+  });
+});
+
 describe('InboxService: el tenant viaja a TODAS las consultas', () => {
   it('forSigner pasa el tenant a solicitudes, documentos y casos', async () => {
     const signatureRequests = { listAll: vi.fn(async () => [request()]) };

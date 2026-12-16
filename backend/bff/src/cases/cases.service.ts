@@ -1,3 +1,4 @@
+import { caseVisibleWhere, restrictsCases, type RequestViewer } from '../common/request-visibility';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Case } from '@prisma/client';
 import { FoldersService } from '../folders/folders.service';
@@ -55,12 +56,12 @@ export class CasesService {
     });
   }
 
-  async list(tenantId: string, page?: PageQueryDto): Promise<Case[] | Page<Case>> {
+  async list(tenantId: string, page?: PageQueryDto, viewer?: RequestViewer): Promise<Case[] | Page<Case>> {
     const args = pageArgs(page);
     // Prisma ignora `tenantId: undefined` (equivale a SIN filtro): sin tenant, nada.
     if (!tenantId) return finishPage([], args);
     const rows = await this.prisma.case.findMany({
-      where: { tenantId },
+      where: { tenantId, ...(restrictsCases(viewer) ? caseVisibleWhere(viewer.actorId) : {}) },
       orderBy: STABLE_ORDER,
       ...prismaPage(args),
     });
@@ -82,8 +83,10 @@ export class CasesService {
     return this.prisma.case.findFirst({ where: { id, tenantId } });
   }
 
-  async getOrThrow(id: string, tenantId: string): Promise<Case> {
-    const found = await this.find(id, tenantId);
+  async getOrThrow(id: string, tenantId: string, viewer?: RequestViewer): Promise<Case> {
+    const found = restrictsCases(viewer)
+      ? await this.prisma.case.findFirst({ where: { id, tenantId, ...caseVisibleWhere(viewer.actorId) } })
+      : await this.find(id, tenantId);
     if (!found) throw new NotFoundException(`Caso ${id} no encontrado`);
     return found;
   }

@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Param, Post, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/jwt-auth.guard';
+import { StepUp, type StepUpState } from '../auth/step-up.decorator';
 import { ID_IMAGE_MAX_BYTES } from '../ceremony/id-capture.service';
 import { SigningSessionService } from './signing-session.service';
 import { OpenSigningSessionDto, PasskeyFinishDto, SessionOtpVerifyDto } from './dto';
@@ -15,10 +16,20 @@ import { OpenSigningSessionDto, PasskeyFinishDto, SessionOtpVerifyDto } from './
 export class SigningSessionsController {
   constructor(private readonly sessions: SigningSessionService) {}
 
+  /**
+   * A-11 — la autenticación reciente se exige AQUÍ, al empezar, y no a la mitad: la firma dentro de la sesión ya no
+   * vuelve a pedirla. Si el lote exige passkey o código, ese factor (fresco y obligatorio antes de firmar) basta.
+   */
+  @StepUp(300, { deferred: true })
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post()
-  open(@Body() body: OpenSigningSessionDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.sessions.open({ tenantId: user.tenantId, signerId: user.actorId, signatureRequestIds: body.signatureRequestIds });
+  open(@Body() body: OpenSigningSessionDto, @CurrentUser() user: AuthenticatedUser, @Req() req?: { stepUp?: StepUpState }) {
+    return this.sessions.open({
+      tenantId: user.tenantId,
+      signerId: user.actorId,
+      signatureRequestIds: body.signatureRequestIds,
+      stepUp: req?.stepUp,
+    });
   }
 
   @Get(':id')

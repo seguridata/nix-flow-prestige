@@ -1,7 +1,7 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, Logger } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from './public.decorator';
-import { STEP_UP_KEY } from './step-up.decorator';
+import { STEP_UP_DEFERRED_KEY, STEP_UP_KEY, stepUpRequired, type StepUpState } from './step-up.decorator';
 import type { AuthenticatedUser } from './jwt-auth.guard';
 
 /**
@@ -33,7 +33,8 @@ export class StepUpGuard implements CanActivate {
     ]);
     if (!maxAge) return true;
 
-    const user = ctx.switchToHttp().getRequest<{ user?: AuthenticatedUser }>().user;
+    const req = ctx.switchToHttp().getRequest<{ user?: AuthenticatedUser; stepUp?: StepUpState }>();
+    const user = req.user;
     const nowSec = Math.floor(Date.now() / 1000);
 
     // Sin `auth_time` en el token: si STEP_UP_ENFORCE=true exigimos step-up
@@ -45,14 +46,21 @@ export class StepUpGuard implements CanActivate {
       : enforce
         ? Number.POSITIVE_INFINITY
         : 0;
-    if (authAge > maxAge) {
-      throw new ForbiddenException({
-        error: 'step_up_required',
-        message: 'Esta acción requiere volver a autenticarte',
-        maxAgeSeconds: maxAge,
-        authAgeSeconds: Number.isFinite(authAge) ? authAge : null,
-      });
+    const state: StepUpState = {
+      stale: authAge > maxAge,
+      maxAgeSeconds: maxAge,
+      authAgeSeconds: Number.isFinite(authAge) ? authAge : null,
+    };
+    const deferred = this.reflector.getAllAndOverride<boolean>(STEP_UP_DEFERRED_KEY, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
+    if (deferred) {
+      // La ruta decide con el cuerpo ya parseado (multipart incluido): ver `assertStepUpOrSigningSession`.
+      req.stepUp = state;
+      return true;
     }
+    if (state.stale) throw stepUpRequired(state);
     return true;
   }
 }

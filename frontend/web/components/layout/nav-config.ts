@@ -6,9 +6,8 @@ import {
   GitBranch,
   Inbox,
   LayoutDashboard,
-  ListChecks,
   Plug2,
-  Send,
+  Search,
   Server,
   ShieldCheck,
   Table2,
@@ -49,9 +48,13 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Mi trabajo",
     items: [
       { href: "/overview", label: "Inicio", hint: "Qué necesita tu atención hoy", icon: LayoutDashboard },
-      { href: "/inbox", label: "Por firmar", hint: "Documentos que esperan tu firma o revisión", icon: Inbox },
-      { href: "/sent", label: "Enviados", hint: "Seguimiento de lo que enviaste", icon: Send },
-      { href: "/tasks", label: "Tareas", hint: "Tareas de los procesos asignadas a ti", icon: ListChecks },
+      {
+        href: "/inbox",
+        label: "Bandeja",
+        hint: "Lo que requiere tu acción, lo que espera a otros, lo que enviaste y lo terminado",
+        icon: Inbox,
+      },
+      { href: "/buscar" as Route, label: "Buscar", hint: "Documentos y personas por estado, firmante y fechas", icon: Search },
     ],
   },
   {

@@ -4,14 +4,10 @@ import { useEffect, useState } from "react";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
-import { FilePlus2, Files, FileText, GitBranch, Inbox, LayoutDashboard, ListChecks, Send, ShieldCheck, UserPlus } from "lucide-react";
-import { apiClient } from "@/services/api-client";
+import { FilePlus2, Files, FileText, GitBranch, Inbox, LayoutDashboard, Search, Send, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { searchAll, type SearchResult } from "@/services/search-service";
 
-interface SearchHit {
-  documents: { id: string; filename: string }[];
-  onboarding: { id: string; fullName: string; email: string }[];
-  requests: { id: string; documentId: string; status: string; requestedByName: string | null }[];
-}
+type SearchHit = Pick<SearchResult, "documentos" | "personas">;
 
 export function useCommandPalette() {
   const [open, setOpen] = useState(false);
@@ -47,8 +43,8 @@ export function CommandPalette({
     if (!open) return;
     if (trimmed.length < 2) return;
     const handle = window.setTimeout(() => {
-      apiClient
-        .get<SearchHit>(`/operations/search?q=${encodeURIComponent(trimmed)}`)
+      // Misma búsqueda y mismo alcance que /buscar (tenant, rol y participación).
+      searchAll(trimmed, { limit: 8 })
         .then((data) => setResult({ q: trimmed, data }))
         .catch(() => setResult(null));
     }, 180);
@@ -74,35 +70,36 @@ export function CommandPalette({
           autoFocus
           value={query}
           onValueChange={setQuery}
-          placeholder="Buscar documento, persona o ir a…"
+          placeholder="Buscar documento, persona o criterio (firmado:2026)…"
           className="h-12 w-full border-b border-border bg-transparent px-4 text-sm outline-none"
         />
         <Command.List className="max-h-80 overflow-y-auto p-2">
-          {hits?.documents.map((doc) => (
+          {trimmed.length >= 2 ? (
+            <Command.Item
+              value="busqueda-avanzada"
+              className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted"
+              onSelect={() => go(`/buscar?q=${encodeURIComponent(trimmed)}`)}
+            >
+              <Search className="size-4" /> Buscar «{trimmed}» con filtros
+            </Command.Item>
+          ) : null}
+          {hits?.documentos.map((doc) => (
             <Command.Item
               key={doc.id}
               className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted"
               onSelect={() => go(`/documents/${doc.id}`)}
             >
-              <FileText className="size-4" /> {doc.filename}
+              <FileText className="size-4" /> {doc.nombre}
+              {doc.solicitud ? <span className="ml-auto text-xs text-muted-foreground">{doc.solicitud.estado.toLowerCase().replace("_", " ")}</span> : null}
             </Command.Item>
           ))}
-          {hits?.onboarding.map((row) => (
+          {hits?.personas.map((row) => (
             <Command.Item
-              key={row.id}
+              key={`${row.tipo}-${row.id}`}
               className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted"
-              onSelect={() => go(`/onboarding/${row.id}`)}
+              onSelect={() => go(row.tipo === "alta" ? `/onboarding/${row.id}` : `/buscar?q=${encodeURIComponent(`firmante:${row.id}`)}`)}
             >
-              <UserPlus className="size-4" /> {row.fullName}
-            </Command.Item>
-          ))}
-          {hits?.requests.map((row) => (
-            <Command.Item
-              key={row.id}
-              className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted"
-              onSelect={() => go(`/documents/${row.documentId}`)}
-            >
-              <Send className="size-4" /> {row.requestedByName ?? row.id.slice(0, 8)} · {row.status}
+              {row.tipo === "alta" ? <UserPlus className="size-4" /> : <Users className="size-4" />} {row.nombre}
             </Command.Item>
           ))}
           <Command.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted" onSelect={() => go("/overview")}>
@@ -120,8 +117,8 @@ export function CommandPalette({
           <Command.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted" onSelect={() => go("/onboarding")}>
             <UserPlus className="size-4" /> Onboarding
           </Command.Item>
-          <Command.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted" onSelect={() => go("/tasks")}>
-            <ListChecks className="size-4" /> Tareas
+          <Command.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted" onSelect={() => go("/inbox?ver=enviados")}>
+            <Send className="size-4" /> Enviados por mí
           </Command.Item>
           <Command.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted" onSelect={() => go("/process")}>
             <GitBranch className="size-4" /> Proceso BPMN

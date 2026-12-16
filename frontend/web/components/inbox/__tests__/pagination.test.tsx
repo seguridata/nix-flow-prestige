@@ -3,11 +3,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import InboxPage from "@/app/inbox/page";
-import SentPage from "@/app/sent/page";
 import { SessionContext, type SessionUser } from "@/store/session-store";
 import { type InboxItem, type InboxPage as ResultPage, filterInboxItems, mergeInboxPages } from "@/services/inbox-service";
 
-const { inboxPage, sentPage } = vi.hoisted(() => ({ inboxPage: vi.fn(), sentPage: vi.fn() }));
+const { inboxPage, sentPage, nav } = vi.hoisted(() => ({ inboxPage: vi.fn(), sentPage: vi.fn(), nav: { search: "", replace: vi.fn() } }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/inbox",
+  useSearchParams: () => new URLSearchParams(nav.search),
+  useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
+}));
 vi.mock("@/services/inbox-service", async original => ({ ...await original<typeof import("@/services/inbox-service")>(), fetchInboxPage: inboxPage, fetchSentPage: sentPage }));
 vi.mock("@/components/layout/app-shell", () => ({ AppShell: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
 vi.mock("@/components/inbox/evidence-panel", () => ({ EvidencePanel: () => <div>Detalle de evidencia</div> }));
@@ -23,7 +27,7 @@ function mount(component: ReactNode = <InboxPage />) {
   return { client, changeSession: (user: SessionUser) => rendered.rerender(tree(user)) };
 }
 beforeEach(() => {
-  inboxPage.mockReset(); sentPage.mockReset();
+  inboxPage.mockReset(); sentPage.mockReset(); nav.search = ""; nav.replace.mockReset();
   inboxPage.mockResolvedValue({ items: [], nextCursor: null }); sentPage.mockResolvedValue({ items: [], nextCursor: null });
 });
 afterEach(cleanup);
@@ -79,13 +83,27 @@ describe("Inbox pagination", () => {
     await screen.findByText("Gasto de otro espacio"); expect(screen.queryByText("Actual")).toBeNull();
     expect(client.getQueryCache().findAll().some(query => query.queryKey[2] === "tenant-b")).toBe(true);
   });
-  it("paginates sent entries with a visible action even when the current filter is empty", async () => {
-    sentPage.mockImplementation(async (cursor?: string) => cursor ? { items: [item(2, "Renovación")], nextCursor: null } : { items: [item(1, "Papelería")], nextCursor: "old" });
-    mount(<SentPage />); await screen.findAllByText("Papelería");
+  it("paginates sent entries in the 'enviados por mí' category", async () => {
+    nav.search = "ver=enviados";
+    const open = (n: number, title: string): InboxItem => ({ ...item(n, title), status: "EN_FIRMA", myStatus: "FALTAN 1" });
+    sentPage.mockImplementation(async (cursor?: string) => cursor ? { items: [open(2, "Renovación")], nextCursor: null } : { items: [open(1, "Papelería")], nextCursor: "old" });
+    mount(); await screen.findAllByText("Papelería");
+    expect(screen.getByRole("heading", { name: /Enviados por ti/ })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Renovación" } });
-    await screen.findByText("Sin coincidencias en los envíos cargados");
-    fireEvent.click(screen.getByRole("button", { name: "Cargar más envíos" }));
+    await screen.findByText("Sin coincidencias en los sobres cargados");
+    fireEvent.click(screen.getByRole("button", { name: "Cargar más sobres" }));
     await screen.findAllByText("Renovación"); expect(screen.getByRole("searchbox")).toHaveValue("Renovación");
+  });
+  it("a finished envelope someone else started never shows under 'requiere mi acción'", async () => {
+    inboxPage.mockResolvedValue({ items: [{ ...item(1, "Contrato ajeno"), requestedByName: "Javier" }], nextCursor: null });
+    mount(); await screen.findAllByText("Contrato ajeno");
+    expect(screen.getByRole("heading", { name: /Terminados/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Requieren tu acción/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Requiere mi acción/ }));
+    expect(nav.replace).toHaveBeenCalledWith("/inbox?ver=accion", { scroll: false });
+    cleanup(); nav.search = "ver=accion"; mount();
+    await screen.findByText("Nada requiere tu acción");
+    expect(screen.queryByText("Contrato ajeno")).toBeNull();
   });
   it("deduplicates pages without mutating records and filters people without exposing pagination state", () => {
     const first = item(1); const second = item(2);

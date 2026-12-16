@@ -7,9 +7,11 @@ import forge from 'node-forge';
  * `TimeStampReq` DER a `TSA_URL` y devuelve el `TimeStampToken` (CMS
  * SignedData) tal cual, más su `TSTInfo` decodificado.
  *
- * La TSA es la que opera SeguriData como PSC (en producción no se acepta una TSA pública de terceros; ver
+ * La TSA es la que opera SeguriData como PSC: SNotary, el mismo servidor RFC 3161 que firma las constancias NOM2016
+ * que devuelve SeguriSign al cerrar la firma avanzada (en producción no se acepta una TSA pública de terceros; ver
  * `config/runtime-secrets.ts`). Configuración:
- *  - `TSA_URL`: endpoint RFC 3161 (HTTP POST application/timestamp-query).
+ *  - `TSA_URL`: endpoint RFC 3161 (HTTP POST application/timestamp-query). Si no se da, se usa `NOM151_URL`
+ *    (con `NOM151_USERNAME`/`NOM151_PASSWORD`): SNotary da el sello y la constancia con una sola configuración.
  *  - `TSA_USERNAME` / `TSA_PASSWORD`: autenticación básica, si la TSA la exige.
  *  - `TSA_POLICY_OID`: política de sellado que se pide (reqPolicy) y que la respuesta debe traer.
  *  - `TSA_TRUST_PEM_FILE`: certificados de confianza (raíz e intermedias de la TSA) en PEM. Con él, un sello solo es
@@ -367,16 +369,34 @@ export interface TsaConfig {
 }
 
 export function tsaConfigFromEnv(env: NodeJS.ProcessEnv = process.env): TsaConfig | null {
-  const url = env.TSA_URL?.trim();
-  if (!url) return null;
   const opt = (v?: string) => v?.trim() || undefined;
+  const trustPemFile = opt(env.TSA_TRUST_PEM_FILE);
+  const policyOid = opt(env.TSA_POLICY_OID);
+  const url = opt(env.TSA_URL);
+  if (url) {
+    return { url, username: opt(env.TSA_USERNAME), password: env.TSA_PASSWORD || undefined, policyOid, trustPemFile };
+  }
+  // Sin TSA_URL: el servicio de constancias NOM-151 de SeguriData (SNotary) también es la TSA RFC 3161.
+  const nom151 = opt(env.NOM151_URL);
+  if (!nom151) return null;
   return {
-    url,
-    username: opt(env.TSA_USERNAME),
-    password: env.TSA_PASSWORD || undefined,
-    policyOid: opt(env.TSA_POLICY_OID),
-    trustPemFile: opt(env.TSA_TRUST_PEM_FILE),
+    url: nom151,
+    username: opt(env.NOM151_USERNAME),
+    password: env.NOM151_PASSWORD || undefined,
+    policyOid: policyOid ?? opt(env.NOM151_POLICY_OID),
+    trustPemFile,
   };
+}
+
+/**
+ * ¿Es obligatorio el sello de tiempo del expediente? En producción siempre (ninguna solicitud se cierra sin sello);
+ * fuera de producción solo con `TSA_REQUIRED=true`. `TSA_REQUIRED=false` lo apaga explícitamente (p. ej. pruebas).
+ */
+export function tsaRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  const flag = env.TSA_REQUIRED?.trim().toLowerCase();
+  if (flag === 'true') return true;
+  if (flag === 'false') return false;
+  return env.NODE_ENV === 'production';
 }
 
 const trustCache = new Map<string, X509Certificate[]>();

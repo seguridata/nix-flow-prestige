@@ -4,13 +4,19 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { type MultilateralMaterial, needsPassword, readPemFile } from "@/libs/multilateral-material";
+import {
+  type MultilateralMaterial,
+  needsPassword,
+  readCertificateFile,
+  readPrivateKeyFile,
+} from "@/libs/multilateral-material";
 
 type Slot = "certificatePem" | "privateKeyPem";
 
 /**
- * Certificado, llave privada (PEM) y contraseña de la firma multilateral. Los archivos se leen en el
- * navegador y el estado es del padre, que lo limpia al enviar, al cerrar y ante error.
+ * Certificado (.cer), llave privada (.key) y contraseña de la firma avanzada, como los entrega el SAT para la
+ * e.firma; también acepta PEM. Los archivos se leen en el navegador (se normalizan a PEM ahí mismo) y el estado es
+ * del padre, que lo limpia al enviar, al cerrar y ante error. La llave nunca sale del navegador.
  */
 export function MultilateralFields({
   value,
@@ -37,7 +43,7 @@ export function MultilateralFields({
   async function load(slot: Slot, file: File | undefined) {
     if (!file) return;
     try {
-      const pem = await readPemFile(file);
+      const pem = slot === "certificatePem" ? await readCertificateFile(file) : await readPrivateKeyFile(file);
       setErrors((e) => ({ ...e, [slot]: "" }));
       setNames((n) => ({ ...n, [slot]: file.name }));
       onChange({ ...latest.current, [slot]: pem });
@@ -50,11 +56,11 @@ export function MultilateralFields({
   return (
     <div className="space-y-3 rounded-md border border-border bg-muted/40 p-3">
       <p className="text-xs text-muted-foreground">
-        Usa tu certificado y tu llave en formato PEM. Se leen en tu navegador y se usan solo para esta firma:
-        no se guardan.
+        Usa el certificado (.cer) y la llave privada (.key) de tu e.firma, con la contraseña de la llave. Se leen
+        en tu navegador y se usan solo para esta firma: la llave y la contraseña no se envían ni se guardan.
       </p>
       <Field
-        label="Certificado (PEM)"
+        label="Certificado (.cer)"
         htmlFor={ids.cert}
         error={errors.certificatePem}
         hint={value.certificatePem ? names.certificatePem : undefined}
@@ -63,13 +69,13 @@ export function MultilateralFields({
           id={ids.cert}
           ref={inputs.certificatePem}
           type="file"
-          accept=".pem,.crt,.cer,text/plain"
+          accept=".cer,.crt,.der,.pem"
           disabled={disabled}
           onChange={(e) => void load("certificatePem", e.target.files?.[0])}
         />
       </Field>
       <Field
-        label="Llave privada (PEM)"
+        label="Llave privada (.key)"
         htmlFor={ids.key}
         error={errors.privateKeyPem}
         hint={value.privateKeyPem ? names.privateKeyPem : undefined}
@@ -78,7 +84,7 @@ export function MultilateralFields({
           id={ids.key}
           ref={inputs.privateKeyPem}
           type="file"
-          accept=".pem,.key,text/plain"
+          accept=".key,.pem"
           disabled={disabled}
           onChange={(e) => void load("privateKeyPem", e.target.files?.[0])}
         />

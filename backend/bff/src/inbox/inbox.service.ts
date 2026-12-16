@@ -26,6 +26,25 @@ export interface InboxItem {
   expiresAt?: string | null;
 }
 
+interface SignerRow {
+  signerId: string;
+  status: string;
+  sortOrder: number;
+  delegatedTo: string | null;
+}
+
+/**
+ * Fila en la que el usuario de la bandeja puede actuar: la suya si no la delegó, o la que le delegaron.
+ * Prefiere la abierta de menor orden (alguien puede figurar dos veces). La misma regla que aplica el
+ * servicio de firma, para que la bandeja no ofrezca «Firmar» a quien ya delegó.
+ */
+function actingSigner<T extends SignerRow>(signers: T[], actorId: string): T | undefined {
+  const mine = signers
+    .filter((s) => (s.delegatedTo ? s.delegatedTo === actorId : s.signerId === actorId))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  return mine.find((s) => s.status === 'PENDIENTE') ?? mine[0];
+}
+
 /**
  * Compone la vista "bandeja de entrada" de un firmante uniendo
  * solicitudes de firma + documento + caso. Vive en el BFF (no en el
@@ -74,9 +93,7 @@ export class InboxService {
     const items = await Promise.all(
       requests.map(async (request) => {
         const document = docs.get(request.documentId) ?? null;
-        const signer = request.signers.find(
-          (s) => s.signerId === signerId || s.delegatedTo === signerId,
-        );
+        const signer = actingSigner(request.signers, signerId);
         const kase = document ? (kases.get(document.caseId) ?? null) : null;
 
         const currentSignerId =
@@ -85,10 +102,12 @@ export class InboxService {
                 .sort((a, b) => a.sortOrder - b.sortOrder)
                 .find((s) => s.status === 'PENDIENTE')?.signerId
             : undefined;
-        const myStatus = signer?.status ?? 'PENDIENTE';
+        // Sin fila propia es porque delegué mi firma: ya no me toca nada (el BFF respondería 403 al firmar).
+        const myStatus = signer?.status ?? 'DELEGADO';
         const myTurn =
+          !!signer &&
           myStatus === 'PENDIENTE' &&
-          (request.order !== 'SECUENCIAL' || currentSignerId === signer?.signerId);
+          (request.order !== 'SECUENCIAL' || currentSignerId === signer.signerId);
 
         return {
           signatureRequestId: request.id,

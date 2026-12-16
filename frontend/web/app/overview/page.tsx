@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { Route } from "next";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, CircleAlert, CircleCheck, FileText, Send, UserRound, Workflow } from "lucide-react";
@@ -90,7 +91,7 @@ export default function OverviewPage() {
       }),
     [signRows, attention],
   );
-  const inProgress = useMemo(() => [...groups.inProgress].sort(byDue), [groups.inProgress]);
+  const inProgress = useMemo(() => [...groups.sent].sort(byDue), [groups.sent]);
 
   const loading = inbox.isLoading || (isOperator && board.isLoading);
   // Si algo no cargó no se puede afirmar que todo está al día.
@@ -159,8 +160,8 @@ export default function OverviewPage() {
               Mis envíos en curso
             </h2>
             {inProgress.length > IN_PROGRESS_LIMIT ? (
-              <Link href="/sent" className="rounded-sm text-sm underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                Ver los {inProgress.length} en Enviados
+              <Link href={"/inbox?ver=enviados" as Route} className="rounded-sm text-sm underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Ver los {inProgress.length} en la Bandeja
               </Link>
             ) : null}
           </div>
@@ -247,8 +248,8 @@ function ActionQueue({
       {items.length > QUEUE_LIMIT ? (
         <p className="mt-3 text-sm text-muted-foreground">
           Hay {items.length - QUEUE_LIMIT} más.{" "}
-          <Link href="/inbox" className="underline underline-offset-4">
-            Verlos en Por firmar
+          <Link href={"/inbox?ver=accion" as Route} className="underline underline-offset-4">
+            Verlos en la Bandeja
           </Link>
         </p>
       ) : null}
@@ -405,9 +406,9 @@ function SystemBlock({
       </summary>
       <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 border-t border-border px-4 py-4 text-sm">
         <dl className="flex flex-wrap gap-x-8 gap-y-2">
-          <Total label="solicitudes" value={summary?.requests} href="/sent" />
-          <Total label="completadas" value={summary?.completed} href="/sent" />
-          <Total label="tareas abiertas" value={summary?.pendingTasks} href="/tasks" />
+          <Total label="solicitudes" value={summary?.requests} href={"/inbox?ver=enviados" as Route} />
+          <Total label="completadas" value={summary?.completed} href={"/inbox?ver=terminados" as Route} />
+          <Total label="tareas abiertas" value={summary?.pendingTasks} href={"/inbox?ver=accion" as Route} />
           <Total label="altas" value={altas} href="/onboarding" />
         </dl>
         <Link href="/configuracion/operacion" className="rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
