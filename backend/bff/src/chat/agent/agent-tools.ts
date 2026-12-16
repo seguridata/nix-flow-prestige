@@ -12,6 +12,7 @@ import type { BffLoopback, CallerCredentials, LoopbackResult } from './bff-loopb
  */
 
 export interface ToolContext {
+  // `loopback.previewPost` solo admite rutas de vista previa sin efectos (lista cerrada en BffLoopback).
   creds: CallerCredentials;
   loopback: BffLoopback;
   /** Usuario de la sesión (solo para decir "es tu turno"; el alcance lo decide el BFF). */
@@ -317,6 +318,33 @@ export const AGENT_TOOLS: AgentTool[] = [
             paso: st.id, nombre: s(st.label), rol: st.role, quien: isObj(st.who) ? (st.who.type === 'ask' ? `pregunta: ${s(st.who.prompt)}` : st.who.type) : null,
           })),
           anexos: (Array.isArray(t.attachmentSpecs) ? t.attachmentSpecs : []).filter(isObj).map((a) => ({ nombre: s(a.label), obligatorio: a.required === true })),
+        },
+      };
+    },
+  },
+  {
+    name: 'revisar_antes_de_enviar',
+    description: 'Vista previa de un formato con ciertos datos: qué pasos se activan, a quién le tocaría y qué datos obligatorios faltan. No envía nada.',
+    args: '{ "formato": "id", "valores": { "clave": "valor" } }',
+    async run(ctx, args) {
+      const id = idArg(args, 'formato');
+      if (!id) return { ok: false, data: { error: 'Falta el id del formato.' } };
+      const raw = isObj(args.valores) ? args.valores : {};
+      const values = Object.fromEntries(
+        Object.entries(raw).slice(0, 60).filter(([k, v]) => /^[A-Za-z0-9_]{1,80}$/.test(k) && (typeof v === 'string' || typeof v === 'number')).map(([k, v]) => [k, typeof v === 'string' ? v.slice(0, 500) : v]),
+      );
+      const r = await ctx.loopback.previewPost(`/document-templates/${enc(id)}/preview-flow`, ctx.creds, { values });
+      if (!r.ok || !isObj(r.body)) return failure(r, 'revisar ese formato');
+      const steps = (Array.isArray(r.body.steps) ? r.body.steps : []).filter(isObj);
+      return {
+        ok: true,
+        links: [{ label: 'Abrir el formato', href: `/formatos/${id}` }].filter((l) => isAllowedLink(l.href)),
+        data: {
+          faltanObligatorios: Array.isArray(r.body.missing) ? r.body.missing.map((k) => s(k)) : [],
+          pasos: steps.map((st) => ({
+            paso: st.stepId, nombre: s(st.label), rol: st.role, activo: st.active !== false,
+            quien: isObj(st.resolved) ? s(st.resolved.name) ?? 'resuelto por tabla' : st.unresolved ? 'la tabla no encontró a nadie' : Array.isArray(st.awaiting) ? 'faltan datos para saberlo' : isObj(st.who) ? s(st.who.type) : null,
+          })),
         },
       };
     },

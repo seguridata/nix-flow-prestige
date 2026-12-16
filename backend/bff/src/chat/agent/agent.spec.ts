@@ -22,6 +22,11 @@ function fakeLoopback(routes: Record<string, LoopbackResult>) {
     get(path: string, creds: CallerCredentials) {
       return lb.request('GET', path, creds);
     },
+    // Igual que el real: solo la vista previa de formato.
+    previewPost(path: string, creds: CallerCredentials) {
+      if (!/^\/document-templates\/[A-Za-z0-9_-]+\/preview-flow$/.test(path)) throw new Error('Ruta POST no permitida');
+      return lb.request('POST', path, creds);
+    },
   };
   return { lb: lb as unknown as BffLoopback, calls };
 }
@@ -94,15 +99,22 @@ describe('Agente de chat: herramientas con el alcance del usuario', () => {
     expect(names).not.toMatch(/firmar$|sign|aprobar|rechazar|cancel|delegar|complet/);
   });
 
-  it('las herramientas solo hacen GET', async () => {
-    const all = AGENT_TOOLS.map((t) => ({ name: t.name, args: { solicitud: 'r1', documento: 'd1', expediente: 'c1', texto: 'x' } }));
+  it('las herramientas solo hacen GET, salvo la vista previa sin efectos', async () => {
+    const all = AGENT_TOOLS.map((t) => ({ name: t.name, args: { solicitud: 'r1', documento: 'd1', expediente: 'c1', formato: 't1', texto: 'x' } }));
     const ok = { ok: true, status: 200, body: { items: [], id: 'r1', documentId: 'd1', signers: [] } };
     const { svc, calls } = setup([say({ reply: '…', tool_calls: all.slice(0, 4) }), say({ reply: '…', tool_calls: all.slice(4, 8) }), say({ reply: '…', tool_calls: all.slice(8) }), say({ reply: 'fin', tool_calls: [] })], {
       '/': ok,
     });
     await svc.converse(actor(), 'todo');
     expect(calls.length).toBeGreaterThan(AGENT_TOOLS.length - 1);
-    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => c.path)).toEqual(['/document-templates/t1/preview-flow']);
+    expect(calls.filter((c) => c.method !== 'GET').every((c) => /\/preview-flow$/.test(c.path))).toBe(true);
+  });
+
+  it('el loopback real rechaza cualquier POST que no sea vista previa', async () => {
+    const lb = new BffLoopback();
+    expect(() => lb.previewPost('/signature-requests/r1/actions/sign', creds, {})).toThrow();
+    expect(() => lb.previewPost('/document-templates/t1/instantiate', creds, {})).toThrow();
   });
 
   it('un 404/403 del BFF se le dice al modelo como "no tienes acceso", sin buscar por otro lado', async () => {

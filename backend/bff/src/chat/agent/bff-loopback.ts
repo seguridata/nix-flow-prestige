@@ -64,4 +64,13 @@ export class BffLoopback {
   get(path: string, creds: CallerCredentials) {
     return this.request('GET', path, creds);
   }
+
+  /**
+   * Únicas rutas POST que una herramienta puede usar: cálculos sin efectos que la web también llama antes de enviar.
+   * Cualquier otra ruta POST se rechaza aquí, antes de salir.
+   */
+  previewPost(path: string, creds: CallerCredentials, body: unknown) {
+    if (!/^\/document-templates\/[A-Za-z0-9_-]{1,100}\/preview-flow$/.test(path)) throw new Error('Ruta POST no permitida para el agente');
+    return this.request('POST', path, creds, body);
+  }
 }

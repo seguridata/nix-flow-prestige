@@ -1,6 +1,6 @@
 # Agente de chat de Prestige
 
-Estado: fases 1 y 2 en el PR #49 (diciembre 2026). Rama de trabajo `claude/project-thread-nno0il` → `develop`.
+Estado: fases 1, 2 y 3 en el PR #49 (diciembre 2026). Rama de trabajo `claude/project-thread-nno0il` → `develop`.
 
 ## Principio
 
@@ -36,7 +36,10 @@ El agente ve y hace **exactamente lo que la persona puede ver y hacer en la web*
    clics. La ejecución la hace la web con sus funciones de siempre (`createCase`, `instantiateFormat`, `cancelRequest`),
    así que el BFF vuelve a aplicar permisos. `POST /chat/actions/log` solo deja constancia (`AI_CHAT_ACTION_CONFIRMED`).
    Lectura nueva: `detalle_formato`.
-3. **Guía de envío y preguntas.** Revisión previa (qué falta antes de enviar) y respuestas sobre la plataforma.
+3. **Guía de envío y preguntas.** Herramienta `revisar_antes_de_enviar` (usa `POST /document-templates/:id/preview-flow`,
+   la misma vista previa sin efectos de la web; `BffLoopback.previewPost` rechaza cualquier otra ruta POST) para decir a
+   quién le tocará y qué datos faltan. El prompt lleva un mapa de la web para guiar (bandeja, enviados, nuevo envío,
+   formatos, documentos, tareas, verificación). Enviar un PDF propio sigue en `/new`: subir y colocar firmas es en pantalla.
 
 ## Configuración
 

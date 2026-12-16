@@ -43,6 +43,7 @@ const TOOL_LABELS: Record<string, string> = {
   buscar_expedientes: "tus expedientes",
   documentos_de_expediente: "los documentos del expediente",
   detalle_formato: "el formato",
+  revisar_antes_de_enviar: "la vista previa del formato",
   procesos_disponibles: "los procesos disponibles",
   formatos_disponibles: "los formatos disponibles",
 };
