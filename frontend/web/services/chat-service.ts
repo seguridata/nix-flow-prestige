@@ -14,11 +14,20 @@ export interface ChatProposal {
   status: "PROPUESTA";
 }
 
+/** Enlace interno a la pantalla donde la persona hace la acción (p. ej. firmar). Lo genera el servidor, no el modelo. */
+export interface ChatLink {
+  label: string;
+  href: string;
+}
+
 export interface ChatReply {
   reply: string;
   proposals: ChatProposal[];
   rejected: string[];
   warnings: string[];
+  links?: ChatLink[];
+  /** Consultas que hizo el asistente (solo nombres), para transparencia. */
+  tools?: string[];
   notice: string;
   meta: { model: string | null };
 }

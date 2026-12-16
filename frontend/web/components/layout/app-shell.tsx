@@ -219,7 +219,8 @@ export function AppShell({
           {children}
         </motion.main>
       </div>
-      {roles.includes("admin") ? <ChatPanel /> : null}
+      {/* El asistente consulta con los permisos de la sesión; solo admin puede guardar borradores. */}
+      {roles.length ? <ChatPanel canDraft={roles.includes("admin")} /> : null}
       <CommandPalette open={palette.open} onOpenChange={palette.setOpen} />
     </div>
   );

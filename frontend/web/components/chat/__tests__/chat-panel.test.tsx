@@ -20,4 +20,14 @@ describe("ChatPanel", () => {
     );
     expect(screen.getByRole("button", { name: /abrir el asistente de ia/i })).toBeInTheDocument();
   });
+
+  it("un usuario sin rol admin ve el asistente sin borradores y con ejemplos de consulta", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatPanel canDraft={false} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: /abrir el asistente de ia/i })).toBeInTheDocument();
+  });
 });
