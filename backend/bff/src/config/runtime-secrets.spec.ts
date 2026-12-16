@@ -70,8 +70,8 @@ describe('inspectRuntimeSecrets — endurecimiento de producción', () => {
     ],
     ['sin KEYCLOAK_ISSUER', { KEYCLOAK_ISSUER: '' }, /KEYCLOAK_ISSUER/],
     ['sin SMTP_HOST', { SMTP_HOST: '' }, /SMTP_HOST/],
-    ['sin TSA_URL', { TSA_URL: '' }, /TSA_URL/],
     ['TSA pública de terceros', { TSA_URL: 'https://freetsa.org/tsr' }, /terceros/],
+    ['NOM151_URL de terceros como TSA', { TSA_URL: '', NOM151_URL: 'https://freetsa.org/tsr' }, /terceros/],
     ['RLS activo sin llave de sistema', { RLS_ENABLED: 'true', RLS_SYSTEM_KEY: '' }, /RLS_SYSTEM_KEY/],
     ['RLS activo con llave corta', { RLS_ENABLED: 'true', RLS_SYSTEM_KEY: 'corta' }, /RLS_SYSTEM_KEY/],
   ])('production: %s es fatal', (_name, extra, re) => {
@@ -84,6 +84,18 @@ describe('inspectRuntimeSecrets — endurecimiento de producción', () => {
     const sinRaiz = inspectRuntimeSecrets(prodOk(), exists);
     expect(sinRaiz.fatal).toEqual([]);
     expect(sinRaiz.warnings.join(' ')).toMatch(/TSA_TRUST_PEM_FILE/);
+  });
+
+  it('production: sin TSA_URL ni NOM151_URL arranca, con aviso de «pendientes de sello»', () => {
+    const res = inspectRuntimeSecrets(prodOk({ TSA_URL: '', NOM151_URL: '' }), keyPresent);
+    expect(res.fatal).toEqual([]);
+    expect(res.warnings.join(' ')).toMatch(/pendientes de sello/);
+  });
+
+  it('production: NOM151_URL (SNotary) basta como TSA', () => {
+    const res = inspectRuntimeSecrets(prodOk({ TSA_URL: '', NOM151_URL: 'https://snotary.interno/tsp' }), keyPresent);
+    expect(res.fatal).toEqual([]);
+    expect(res.warnings.join(' ')).not.toMatch(/pendientes de sello/);
   });
 
   it('production: falta la llave Ed25519 del manifiesto es fatal', () => {

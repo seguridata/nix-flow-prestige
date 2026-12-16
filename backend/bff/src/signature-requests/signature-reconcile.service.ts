@@ -32,12 +32,25 @@ export class SignatureReconcileService {
     if (this.running) return;
     this.running = true;
     try {
-      await withTickLock({ redis: this.redis, prisma: this.prisma }, 'prestige:signature-reconcile', () => this.reconcileDue());
+      await withTickLock({ redis: this.redis, prisma: this.prisma }, 'prestige:signature-reconcile', async () => {
+        await this.reconcileDue();
+        await this.sealPending();
+      });
     } catch (error) {
       this.log.error(`reconcileDue: ${(error as Error).message}`);
     } finally {
       this.running = false;
     }
+  }
+
+  /**
+   * Solicitudes completadas «pendientes de sello»: si la TSA de SeguriData (SNotary) estuvo caída o sin configurar, el
+   * expediente no se emitió. Aquí se reintenta en cada ciclo; la firma ya está guardada y no se pierde.
+   */
+  async sealPending() {
+    const r = await this.signatureRequests.retryMissingEvidence();
+    if (r.sealed) this.log.log(`Sellado diferido: ${r.sealed} expediente(s) emitidos`);
+    return r;
   }
 
   async reconcileDue(minAgeSeconds = 20) {
