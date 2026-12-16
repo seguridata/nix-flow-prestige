@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { getValidSession } from "@/libs/auth";
+import { SessionUnavailableError } from "@/libs/session-refresh";
 import { filterRequestHeaders } from "@/libs/proxy-headers";
 
 export const dynamic = "force-dynamic";
@@ -7,7 +8,16 @@ export const dynamic = "force-dynamic";
 const BFF_URL = process.env.BFF_URL ?? "http://localhost:3000";
 
 async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
-  const session = await getValidSession();
+  let session: Awaited<ReturnType<typeof getValidSession>>;
+  try {
+    session = await getValidSession();
+  } catch (error) {
+    if (error instanceof SessionUnavailableError) {
+      // Pasajero (Keycloak lento o sin red): la sesión sigue viva; el navegador reintenta sin ir al login.
+      return NextResponse.json({ message: "No se pudo renovar tu sesión. Reintenta en unos segundos.", error: "session_unavailable" }, { status: 503 });
+    }
+    throw error;
+  }
   if (!session) {
     return NextResponse.json({ message: "No autenticado" }, { status: 401 });
   }

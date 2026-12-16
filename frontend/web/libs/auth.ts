@@ -9,6 +9,12 @@ import {
   sessionStoreEnabled,
 } from "./session-store";
 import { resolveTenant } from "./tenant-claim";
+import {
+  classifyRefreshFailure,
+  RefreshRejectedError,
+  singleFlight,
+  TokenEndpointError,
+} from "./session-refresh";
 
 /**
  * OIDC (Authorization Code + PKCE) contra Keycloak, patrón BFF: el navegador
@@ -91,7 +97,7 @@ async function tokenRequest(body: Record<string, string>): Promise<TokenResponse
     cache: "no-store",
   });
   if (!res.ok) {
-    throw new Error(`Keycloak token endpoint ${res.status}: ${await res.text()}`);
+    throw new TokenEndpointError(res.status, await res.text());
   }
   return (await res.json()) as TokenResponse;
 }
@@ -161,9 +167,9 @@ export function sessionFromTokens(t: TokenResponse): Session {
  * completo (tokens incluidos) vive en Redis — evita el límite de 4 KB de cookie.
  * Sin `REDIS_URL`: se firma el `Session` entero en la cookie (modo degradado).
  */
-export async function sealSession(session: Session): Promise<string> {
+export async function sealSession(session: Session, reuseSid?: string): Promise<string> {
   if (sessionStoreEnabled()) {
-    const sid = randomBytes(18).toString("base64url");
+    const sid = reuseSid ?? randomBytes(18).toString("base64url");
     await putSession(sid, session);
     return new SignJWT({ sid })
       .setProtectedHeader({ alg: "HS256" })
@@ -203,9 +209,9 @@ async function currentSid(): Promise<string | null> {
   }
 }
 
-export async function writeSessionCookie(session: Session) {
+export async function writeSessionCookie(session: Session, reuseSid?: string) {
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, await sealSession(session), {
+  jar.set(SESSION_COOKIE, await sealSession(session, reuseSid), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -222,21 +228,56 @@ export async function clearSessionCookie() {
 }
 
 /**
- * Devuelve la sesión vigente, refrescando el access token si está por vencer.
- * Persiste la cookie renovada. `null` si no hay sesión o el refresh falló.
+ * Devuelve la sesión vigente, renovando el access token si está por vencer.
+ *
+ * - `null`: no hay sesión, o Keycloak rechazó el refresh token (sesión vencida o revocada); se borra la cookie.
+ * - Lanza `SessionUnavailableError` si la renovación falló por algo pasajero (red, 5xx): la sesión se conserva
+ *   y el llamador responde 503 para que el navegador reintente sin perder lo que el usuario estaba haciendo.
+ *
+ * Con Redis la renovación reescribe la MISMA `sid` (no crea otra), y las renovaciones simultáneas de una sesión
+ * se juntan en una; antes de pedir tokens nuevos se relee Redis por si otra petición ya renovó.
  */
 export async function getValidSession(): Promise<Session | null> {
   const jar = await cookies();
-  const session = await unsealSession(jar.get(SESSION_COOKIE)?.value);
+  const raw = jar.get(SESSION_COOKIE)?.value;
+  const session = await unsealSession(raw);
   if (!session) return null;
   if (Date.now() < session.accessExpiresAt) return session;
   if (!session.refreshToken) return null;
+
+  const sid = await currentSid();
+  const refreshToken = session.refreshToken;
   try {
-    const renewed = sessionFromTokens(await refresh(session.refreshToken));
-    await writeSessionCookie(renewed);
-    return renewed;
-  } catch {
-    await clearSessionCookie();
-    return null;
+    return await singleFlight(sid ?? createHash("sha256").update(refreshToken).digest("hex"), async () => {
+      if (sid) {
+        const latest = await readSession(sid);
+        if (latest && Date.now() < latest.accessExpiresAt) return latest;
+      }
+      let renewed: Session;
+      try {
+        renewed = sessionFromTokens(await refresh(refreshToken));
+      } catch (error) {
+        throw classifyRefreshFailure(error);
+      }
+      // Guarda los tokens nuevos (con Redis, en la misma `sid`) y desliza la vigencia de la cookie. En un Server
+      // Component no se pueden escribir cookies: con Redis da igual (Redis ya se actualizó y la `sid` no cambia);
+      // sin Redis la próxima petición a un route handler la reescribe.
+      try {
+        await writeSessionCookie(renewed, sid ?? undefined);
+      } catch {
+        /* contexto de solo lectura */
+      }
+      return renewed;
+    });
+  } catch (error) {
+    if (error instanceof RefreshRejectedError) {
+      try {
+        await clearSessionCookie();
+      } catch {
+        if (sid) await dropSession(sid);
+      }
+      return null;
+    }
+    throw error;
   }
 }

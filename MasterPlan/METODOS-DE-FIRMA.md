@@ -45,6 +45,14 @@ y el tope de 5 correos por hora se alcanzaba rápido. Ahora se verifican **una v
   `.../otp/send|verify`, `.../id-capture`, `.../close`. Enlace: `POST /public/links/:token/session` y
   `/public/links/:token/session/:sid/...` (passkey y código).
 - Los caminos anteriores (`passkeyAssertionId`, `otpVerificationId` de un solo uso) siguen funcionando.
+- **Autenticación reciente (A-11) al empezar, no a la mitad.** La re-autenticación de los últimos 5 min se exige al
+  abrir la sesión (`POST /signing-sessions`), no en cada firma: antes, a quien llevaba más de 5 min conectado se le
+  mandaba al login de Keycloak a la mitad del lote. Si el lote exige passkey o código, ese factor (obligatorio antes
+  de firmar) cumple. La firma o `multilateral/begin` SIN `signingSessionId` mantienen la regla de 5 min.
+- **Sesión web.** Mientras el usuario esté activo (clic, tecla, trazo) la web toca `/api/auth/me` cada 4 min, que
+  renueva el token y reinicia el «SSO Session Idle» de Keycloak; sin actividad, vence con los tiempos del realm. Un
+  fallo pasajero al renovar responde 503 y se reintenta; solo un `invalid_grant` cierra la sesión. Las renovaciones
+  simultáneas se juntan en una y conservan la misma `sid` en Redis.
 
 ## Métodos de firma nuevos o cambiados
 

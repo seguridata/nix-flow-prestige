@@ -4,7 +4,8 @@ import { clearSessionCookie, endSessionUrl, getValidSession } from "@/libs/auth"
 export const dynamic = "force-dynamic";
 
 async function handle() {
-  const session = await getValidSession();
+  // Cerrar sesión no depende de poder renovar el token.
+  const session = await getValidSession().catch(() => null);
   await clearSessionCookie();
   return NextResponse.redirect(endSessionUrl(session?.idToken));
 }
