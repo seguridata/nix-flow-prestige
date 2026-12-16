@@ -1092,3 +1092,51 @@ describe('SignatureRequestsService.create — advertencia VISUAL_AFTER_DIGITAL_O
     expect((await create('SECUENCIAL', ['DIGITAL', 'ACCEPT'])).warnings).toEqual([]);
   });
 });
+
+describe('retryMissingEvidence — solicitudes completadas pendientes de sello', () => {
+  function svcWith(rows: { id: string; tenantId: string; signers: { signedAt: Date | null }[] }[], generate: ReturnType<typeof vi.fn>) {
+    const findMany = vi.fn(async () => rows);
+    const sendCompleted = vi.fn().mockResolvedValue(undefined);
+    const svc = Object.create(SignatureRequestsService.prototype) as SignatureRequestsService;
+    Object.assign(svc as unknown as Record<string, unknown>, {
+      prisma: { signatureRequest: { findMany } },
+      evidence: { generateForRequest: generate },
+      mail: { sendCompleted },
+      log: { warn: vi.fn(), log: vi.fn(), error: vi.fn() },
+    });
+    return { svc, findMany, sendCompleted };
+  }
+
+  it('busca COMPLETADAS sin manifiesto y las sella; avisa por correo solo si la firma es reciente', async () => {
+    const generate = vi.fn().mockResolvedValue({});
+    const vieja = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+    const { svc, findMany, sendCompleted } = svcWith(
+      [
+        { id: 'r1', tenantId: 't1', signers: [{ signedAt: new Date() }] },
+        { id: 'r2', tenantId: 't2', signers: [{ signedAt: vieja }] },
+      ],
+      generate,
+    );
+    expect(await svc.retryMissingEvidence()).toEqual({ checked: 2, sealed: 2 });
+    const where = (findMany.mock.calls[0] as unknown as [{ where: unknown }])[0].where;
+    expect(where).toEqual({ status: 'COMPLETADA', evidenceManifest: { is: null } });
+    expect(generate).toHaveBeenCalledWith('r1', 't1');
+    expect(generate).toHaveBeenCalledWith('r2', 't2');
+    expect(sendCompleted).toHaveBeenCalledTimes(1);
+    expect(sendCompleted).toHaveBeenCalledWith('r1');
+  });
+
+  it('si la TSA no responde, deja de insistir en este ciclo y no manda correo (la firma sigue guardada)', async () => {
+    const generate = vi.fn().mockRejectedValue(new Error('Sin sello de tiempo para r1 (TSA caída); el expediente se reintentará'));
+    const { svc, sendCompleted } = svcWith(
+      [
+        { id: 'r1', tenantId: 't1', signers: [{ signedAt: new Date() }] },
+        { id: 'r2', tenantId: 't1', signers: [{ signedAt: new Date() }] },
+      ],
+      generate,
+    );
+    expect(await svc.retryMissingEvidence()).toEqual({ checked: 2, sealed: 0 });
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(sendCompleted).not.toHaveBeenCalled();
+  });
+});

@@ -143,6 +143,9 @@ function pickSigner<T extends ActorSigner>(candidates: T[]): T | undefined {
   return open[0] ?? candidates[0];
 }
 
+/** Límite para mandar tarde el correo de «completado» de un expediente sellado en diferido. */
+const MAIL_LATE_LIMIT_MS = 7 * 24 * 3600 * 1000;
+
 @Injectable()
 export class SignatureRequestsService {
   private readonly log = new Logger(SignatureRequestsService.name);
@@ -1718,6 +1721,44 @@ export class SignatureRequestsService {
         take: 50,
       }),
     );
+  }
+
+  /**
+   * Solicitudes COMPLETADAS sin expediente (manifiesto): típicamente «pendientes de sello» porque la TSA de SeguriData
+   * (SNotary) no respondió o aún no está configurada. Las más antiguas primero, de todos los tenants.
+   */
+  completedWithoutEvidence(limit = 20) {
+    return runAsSystem('Reconciliador: solicitudes completadas pendientes de sello de todos los tenants', () =>
+      this.prisma.signatureRequest.findMany({
+        where: { status: 'COMPLETADA', evidenceManifest: { is: null } },
+        select: { id: true, tenantId: true, signers: { select: { signedAt: true } } },
+        orderBy: { createdAt: 'asc' },
+        take: limit,
+      }),
+    );
+  }
+
+  /**
+   * Reintenta el expediente (con su sello de tiempo) de las solicitudes completadas que no lo tienen. Idempotente:
+   * `generateForRequest` no regenera un manifiesto existente. Al obtenerlo se manda el correo de «completado».
+   */
+  async retryMissingEvidence(limit = 20): Promise<{ checked: number; sealed: number }> {
+    const due = await this.completedWithoutEvidence(limit);
+    let sealed = 0;
+    for (const request of due) {
+      try {
+        await runWithTenant(request.tenantId, () => this.evidence.generateForRequest(request.id, request.tenantId));
+        sealed += 1;
+        // El aviso de «completado» se debía desde que se firmó; si fue hace más de una semana ya no se manda.
+        const lastSigned = Math.max(0, ...request.signers.map((x) => x.signedAt?.getTime() ?? 0));
+        if (Date.now() - lastSigned < MAIL_LATE_LIMIT_MS) await this.mail.sendCompleted(request.id).catch(() => undefined);
+      } catch (error) {
+        // Sigue pendiente de sello; se reintenta en el siguiente ciclo. Basta con un aviso por ciclo.
+        this.log.warn(`Expediente pendiente de sello ${request.id}: ${(error as Error).message}`);
+        if (/sello de tiempo/i.test((error as Error).message)) break; // la TSA no responde: no insistir en este ciclo
+      }
+    }
+    return { checked: due.length, sealed };
   }
 
   /** Portal público por token: el tenant sale de la solicitud ligada al enlace. */
