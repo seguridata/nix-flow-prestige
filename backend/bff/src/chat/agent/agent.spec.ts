@@ -100,15 +100,49 @@ describe('Agente de chat: herramientas con el alcance del usuario', () => {
   });
 
   it('las herramientas solo hacen GET, salvo la vista previa sin efectos', async () => {
-    const all = AGENT_TOOLS.map((t) => ({ name: t.name, args: { solicitud: 'r1', documento: 'd1', expediente: 'c1', formato: 't1', texto: 'x' } }));
+    const all = AGENT_TOOLS.map((t) => ({ name: t.name, args: { solicitud: 'r1', documento: 'd1', expediente: 'c1', formato: 't1', texto: 'x', consulta: 'firmado:2026' } }));
     const ok = { ok: true, status: 200, body: { items: [], id: 'r1', documentId: 'd1', signers: [] } };
-    const { svc, calls } = setup([say({ reply: '…', tool_calls: all.slice(0, 4) }), say({ reply: '…', tool_calls: all.slice(4, 8) }), say({ reply: '…', tool_calls: all.slice(8) }), say({ reply: 'fin', tool_calls: [] })], {
-      '/': ok,
-    });
-    await svc.converse(actor(), 'todo');
-    expect(calls.length).toBeGreaterThan(AGENT_TOOLS.length - 1);
+    // Máximo 4 herramientas por ronda y MAX_TOOL_ROUNDS rondas por mensaje: se reparten en varias conversaciones.
+    const chunks: (typeof all)[] = [];
+    for (let i = 0; i < all.length; i += 4) chunks.push(all.slice(i, i + 4));
+    const turns: string[] = [];
+    for (let i = 0; i < chunks.length; i += MAX_TOOL_ROUNDS) {
+      for (const c of chunks.slice(i, i + MAX_TOOL_ROUNDS)) turns.push(say({ reply: '…', tool_calls: c }));
+      turns.push(say({ reply: 'fin', tool_calls: [] }));
+    }
+    const { svc, calls } = setup(turns, { '/': ok });
+    for (let i = 0; i < chunks.length; i += MAX_TOOL_ROUNDS) await svc.converse(actor(), 'todo');
+    expect(new Set(calls.map((c) => c.path.split('?')[0]!.split('/')[1])).size).toBeGreaterThan(5);
+    expect(calls.some((c) => c.path.startsWith('/search?q=firmado%3A2026'))).toBe(true);
     expect(calls.filter((c) => c.method !== 'GET').map((c) => c.path)).toEqual(['/document-templates/t1/preview-flow']);
     expect(calls.filter((c) => c.method !== 'GET').every((c) => /\/preview-flow$/.test(c.path))).toBe(true);
+  });
+
+  it('buscar: pasa la consulta al BFF con el token del usuario y solo enlaza rutas permitidas', async () => {
+    const tool = AGENT_TOOLS.find((t) => t.name === 'buscar')!;
+    const { lb, calls } = fakeLoopback({
+      '/search': {
+        ok: true,
+        status: 200,
+        body: {
+          criterios: [{ etiqueta: 'Firmado: 2026' }],
+          avisos: [],
+          documentos: [{ id: 'd1', nombre: 'contrato.pdf', creado: '2026-03-02T18:00:00Z', expediente: { titulo: 'C' }, solicitud: { id: 'r1', estado: 'COMPLETADA', firmantes: [{ nombre: 'Olga', estado: 'FIRMADO', firmo: '2026-03-04T18:00:00Z' }] } }],
+          personas: [],
+          siguiente: null,
+        },
+      },
+    });
+    const creds = { authorization: 'Bearer t', tenantId: 'acme' } as unknown as CallerCredentials;
+    const out = await tool.run({ creds, loopback: lb, actorId: 'olga' }, { consulta: 'firmado:2026 firmante:"Olga R"' });
+    expect(calls[0]!.path).toBe(`/search?q=${encodeURIComponent('firmado:2026 firmante:"Olga R"')}&limit=10`);
+    expect(calls[0]!.creds).toBe(creds);
+    expect(out.ok).toBe(true);
+    expect(JSON.stringify(out.data)).toContain('Olga: FIRMADO (2026-03-04)');
+    expect(out.links!.map((l) => l.href)).toEqual([`/buscar?q=${encodeURIComponent('firmado:2026 firmante:"Olga R"')}`, '/documents/d1']);
+    expect(out.links!.every((l) => isAllowedLink(l.href))).toBe(true);
+    expect(isAllowedLink('/buscar?q=<script>')).toBe(false);
+    expect((await tool.run({ creds, loopback: lb, actorId: 'olga' }, {})).ok).toBe(false);
   });
 
   it('el loopback real rechaza cualquier POST que no sea vista previa', async () => {

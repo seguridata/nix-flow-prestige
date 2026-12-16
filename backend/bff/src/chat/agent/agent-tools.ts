@@ -61,6 +61,7 @@ const LINK_PATTERNS: RegExp[] = [
   /^\/formatos\/[A-Za-z0-9_-]{1,100}$/,
   /^\/(inbox|sent|tasks|documentos|new|overview|formatos|flujos)$/,
   /^\/documentos\?folder=[A-Za-z0-9_-]{1,100}$/,
+  /^\/buscar(\?q=[A-Za-z0-9%._~*'()!-]{1,1500})?$/,
 ];
 export const isAllowedLink = (href: unknown): href is string => typeof href === 'string' && LINK_PATTERNS.some((re) => re.test(href));
 
@@ -238,6 +239,45 @@ export const AGENT_TOOLS: AgentTool[] = [
         data: { documento: d.id, nombre: s(d.filename), expediente: d.caseId, version: d.version, congelado: d.locked === true, tipo: d.mimeType, tamanoBytes: d.sizeBytes, creado: d.createdAt, esAnexo: Boolean(d.attachmentKey) },
         links: [{ label: `Abrir ${s(d.filename, 60)}`, href: `/documents/${id}` }].filter((l) => isAllowedLink(l.href)),
       };
+    },
+  },
+  {
+    name: 'buscar',
+    description:
+      'Búsqueda avanzada de documentos y personas con el alcance del usuario. Traduce la pregunta a criterios: texto libre + ' +
+      'estado:(pendiente|en-firma|completada|rechazada|expirada|sin-enviar) metodo:(digital|autografa|passkey|avanzada|ssh|…) ' +
+      'firmante:"nombre" emisor:"quien envía" expediente:"título" proceso:clave y fechas creado:/enviado:/firmado:/vence: con ' +
+      'valor 2026, 2026-03, 2026-03-10, 2026-S11 (semana ISO), 2026-03-01..2026-03-15, hoy, ayer, esta-semana, semana-pasada, ' +
+      'este-mes, mes-pasado, 30d. Ej.: "todo lo firmado en 2026" → firmado:2026; "lo que Olga firmó la semana 11" → firmante:olga firmado:2026-S11.',
+    args: '{ "consulta": "texto con criterios", "limit"?: 1-25 }',
+    async run(ctx, args) {
+      const q = typeof args.consulta === 'string' ? args.consulta.trim().slice(0, 500) : '';
+      if (!q) return { ok: false, data: { error: 'Falta la consulta (p. ej. firmado:2026 estado:completada).' } };
+      const r = await ctx.loopback.get(`/search?q=${enc(q)}&limit=${limitOf(args)}`, ctx.creds);
+      if (!r.ok || !isObj(r.body)) return failure(r, 'buscar');
+      const b = r.body;
+      const docs = (Array.isArray(b.documentos) ? b.documentos : []).filter(isObj);
+      const data = {
+        criterios: (Array.isArray(b.criterios) ? b.criterios : []).filter(isObj).map((c) => s(c.etiqueta)),
+        avisos: Array.isArray(b.avisos) ? b.avisos.map((a) => s(a, 300)) : [],
+        documentos: docs.map((d) => {
+          const sol = isObj(d.solicitud) ? d.solicitud : null;
+          const exp = isObj(d.expediente) ? d.expediente : {};
+          return {
+            documento: d.id, nombre: s(d.nombre), creado: d.creado, expediente: s(exp.titulo),
+            solicitud: sol ? { id: sol.id, estado: sol.estado, envia: s(sol.envia), enviada: sol.enviada, vence: sol.vence,
+              firmantes: (Array.isArray(sol.firmantes) ? sol.firmantes : []).filter(isObj).map((f) => `${s(f.nombre)}: ${s(f.estado)}${f.firmo ? ` (${String(f.firmo).slice(0, 10)})` : ''}`) } : null,
+          };
+        }),
+        hayMas: Boolean(b.siguiente),
+        personas: (Array.isArray(b.personas) ? b.personas : []).filter(isObj).map((p) => ({ tipo: p.tipo, nombre: s(p.nombre) })),
+      };
+      const links: ChatLink[] = [{ label: 'Ver la búsqueda completa', href: `/buscar?q=${enc(q)}` }];
+      for (const d of docs.slice(0, 4)) {
+        const href = docRoute(d.id);
+        if (href) links.push({ label: `Abrir ${s(d.nombre, 60)}`, href });
+      }
+      return { ok: true, data, links: links.filter((l) => isAllowedLink(l.href)) };
     },
   },
   {
