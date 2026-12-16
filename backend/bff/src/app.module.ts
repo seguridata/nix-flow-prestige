@@ -42,6 +42,7 @@ import { LookupTablesModule } from './lookup-tables/lookup-tables.module';
 import { TenantObservabilityInterceptor } from './common/tenant-observability.interceptor';
 import { LOG_REDACT_PATHS } from './common/log-redaction';
 import { McpModule } from './mcp/mcp.module';
+import { SearchModule } from './search/search.module';
 
 /** Misma instancia dinámica para AppModule y ThrottleGuardModule (comparten opciones y storage). */
 const THROTTLER = ThrottlerModule.forRoot({
@@ -108,6 +109,7 @@ class ThrottleGuardModule {}
     ChatModule,
     LookupTablesModule,
     McpModule,
+    SearchModule,
     // SIEMPRE después de AuthModule: sus APP_GUARD corren en orden de registro y el
     // tracker necesita `req.user` (ya autenticado) para limitar por `tenantId:actorId`.
     ThrottleGuardModule,
