@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
-import { FilePlus2, Files, FileText, GitBranch, Inbox, LayoutDashboard, ListChecks, Send, ShieldCheck, UserPlus } from "lucide-react";
+import { FilePlus2, Files, FileText, GitBranch, Inbox, LayoutDashboard, Send, ShieldCheck, UserPlus } from "lucide-react";
 import { apiClient } from "@/services/api-client";
 
 interface SearchHit {
@@ -120,8 +120,8 @@ export function CommandPalette({
           <Command.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted" onSelect={() => go("/onboarding")}>
             <UserPlus className="size-4" /> Onboarding
           </Command.Item>
-          <Command.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted" onSelect={() => go("/tasks")}>
-            <ListChecks className="size-4" /> Tareas
+          <Command.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted" onSelect={() => go("/inbox?ver=enviados")}>
+            <Send className="size-4" /> Enviados por mí
           </Command.Item>
           <Command.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm aria-selected:bg-muted" onSelect={() => go("/process")}>
             <GitBranch className="size-4" /> Proceso BPMN

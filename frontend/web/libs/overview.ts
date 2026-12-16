@@ -54,7 +54,7 @@ const byDue = (a: EnvelopeRow, b: EnvelopeRow) => {
 
 /** Los sobres abiertos que se muestran: primero los que le tocan al usuario y luego por vencimiento más cercano. */
 export function openEnvelopes(groups: EnvelopeGroups, limit = 6): EnvelopeRow[] {
-  return [...[...groups.action].sort(byDue), ...[...groups.inProgress].sort(byDue)].slice(0, limit);
+  return [...[...groups.action].sort(byDue), ...[...groups.sent, ...groups.waiting].sort(byDue)].slice(0, limit);
 }
 
 export interface ActionItem {
