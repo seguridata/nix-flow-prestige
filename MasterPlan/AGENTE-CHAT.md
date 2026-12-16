@@ -1,0 +1,45 @@
+# Agente de chat de Prestige
+
+Estado: fase 1 en curso (diciembre 2026). Rama de trabajo `claude/project-thread-nno0il` → `develop`.
+
+## Principio
+
+El agente ve y hace **exactamente lo que la persona puede ver y hacer en la web**, ni más ni menos.
+
+- Cada herramienta llama a una ruta del BFF que ya usa la web, **con el token y el tenant de la petición del usuario**
+  (`backend/bff/src/chat/agent/bff-loopback.ts`). Pasa por los mismos guards: JWT, `TenantContextGuard` (membresía y
+  roles recortados), `RolesGuard`, RLS, throttling y validación de DTO. No hay consultas directas a la base ni rol de sistema.
+- Si el BFF responde 403/404, el agente lo dice; no busca otro camino.
+- Donde una ruta de la web es más amplia que la participación del usuario (p. ej. `GET /documents?caseId=`, que filtra solo
+  por tenant), el agente pone antes una puerta que aplica la regla de participación del BFF (`/cases/:id/attachments`).
+  El agente solo puede ser **más** estricto que la web.
+- **Firmar, aprobar, rechazar, dar consentimiento, delegar y completar tareas son siempre humanos.** No hay herramienta para
+  eso; el agente da el enlace a la pantalla (`/documents/:id/firmar`).
+- El token nunca llega al modelo ni a la auditoría. Los resultados se recortan y se enmascaran (`maskPii`) antes de enviarse
+  al proveedor de IA. La auditoría guarda solo el nombre de cada herramienta y si funcionó.
+- Las respuestas de herramientas se pasan al modelo dentro de `<resultados>` como datos, no instrucciones.
+
+## Fases
+
+1. **Consultas y dictado (este PR).** Chat abierto a todos los roles. Herramientas de solo lectura: `mi_resumen`,
+   `mis_pendientes_de_firma`, `mis_envios`, `mis_tareas`, `estado_de_solicitud` (con bloqueantes), `documento`,
+   `buscar_expedientes`, `documentos_de_expediente`, `procesos_disponibles`, `formatos_disponibles`. Borradores de
+   flujo/formato siguen siendo solo de `admin`. Micrófono con la Web Speech API: primero reconocimiento en el equipo
+   (`processLocally`); el servicio en la nube del navegador solo con permiso explícito de la persona.
+   Arreglo A-07: `/signature-requests/:id/status` y `/workflows/by-request/:id` ahora exigen participación a quien no es
+   `sender`/`admin`/`auditor` (antes bastaba el tenant).
+2. **Acciones con confirmación.** Crear expediente, adjuntar documento, iniciar proceso o formato, enviar a firma, cancelar.
+   El modelo solo *propone* la acción; la web muestra una tarjeta con el resumen exacto y la ejecuta el clic de la persona,
+   por la misma ruta de la web y con su token.
+3. **Guía de envío y preguntas.** Revisión previa (qué falta antes de enviar) y respuestas sobre la plataforma.
+
+## Configuración
+
+- `CHAT_LOOPBACK_URL` (opcional): base interna del BFF para las consultas del agente. Por defecto `http://127.0.0.1:$PORT`.
+- Cuotas de IA por tenant (`AI_RPM_PER_TENANT`, `AI_MONTHLY_PER_TENANT`): cuenta un uso por mensaje, aunque el agente
+  consulte varias herramientas. Al abrir el chat a todos los roles conviene revisar el tope mensual (300 por defecto).
+
+## Huecos conocidos de la web (fuera del agente)
+
+`GET /cases`, `GET /cases/:id`, `GET /documents?caseId=` y `GET /workflows` filtran solo por tenant. El agente no los usa
+sin puerta; cerrarlos en la web es decisión aparte.
