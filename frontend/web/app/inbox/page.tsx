@@ -1,28 +1,62 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { Inbox, Plus, Search } from "lucide-react";
+import type { Route } from "next";
+import { Suspense, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Ban, Inbox, Plus, Search } from "lucide-react";
+import { toast } from "sonner";
 
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
+import { DelegateBox } from "@/components/inbox/delegate-box";
 import { DueLabel } from "@/components/inbox/due-label";
 import { EnvelopeState } from "@/components/inbox/envelope-state";
 import { EvidencePanel } from "@/components/inbox/evidence-panel";
+import { OutOfOfficeCard } from "@/components/inbox/out-of-office-card";
 import { SignerRail } from "@/components/inbox/signer-rail";
 import { StatusFilter, type FilterOption } from "@/components/inbox/status-filter";
 import { usePagedInbox } from "@/components/inbox/use-paged-inbox";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { groupEnvelopes, statusSentence, type EnvelopeRow } from "@/libs/envelope-status";
+import {
+  ENVELOPE_CATEGORIES,
+  groupEnvelopes,
+  isClosedStatus,
+  statusSentence,
+  type EnvelopeCategory,
+  type EnvelopeRow,
+} from "@/libs/envelope-status";
 import { cn } from "@/libs/utils";
 import { filterInboxItems, mergeInboxPages } from "@/services/inbox-service";
+import { cancelRequest } from "@/services/signature-requests-service";
 import { useSession } from "@/store/session-store";
 
-type View = "all" | "action" | "progress" | "closed";
+type View = "all" | EnvelopeCategory;
+
+/** La categoría vive en la URL (`/inbox?ver=enviados`) para poder enlazarla y para que /sent y /tasks lleguen filtrados. */
+const VIEW_PARAM: Record<View, string> = {
+  all: "todo",
+  action: "accion",
+  waiting: "espera",
+  sent: "enviados",
+  closed: "terminados",
+};
+const viewFromParam = (value: string | null): View =>
+  (Object.entries(VIEW_PARAM).find(([, v]) => v === value)?.[0] as View | undefined) ?? "all";
+
+/** Encabezado de cada sección de la Bandeja (en segunda persona, como el resto de la página). */
+const SECTION_TITLE: Record<EnvelopeCategory, string> = {
+  action: "Requieren tu acción",
+  waiting: "En espera de otros",
+  sent: "Enviados por ti",
+  closed: "Terminados",
+};
 
 /** Lo que vence antes va primero; lo que no vence, al final. */
 const byDue = (a: EnvelopeRow, b: EnvelopeRow) => {
@@ -122,9 +156,29 @@ function ListSkeleton() {
 }
 
 export default function InboxPage() {
+  return (
+    <Suspense>
+      <Bandeja />
+    </Suspense>
+  );
+}
+
+function Bandeja() {
   const { signerId, name, tenantId } = useSession();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const view = viewFromParam(params.get("ver"));
+  const setView = (next: View) => {
+    const q = new URLSearchParams(params.toString());
+    if (next === "all") q.delete("ver");
+    else q.set("ver", VIEW_PARAM[next]);
+    const qs = q.toString();
+    router.replace((qs ? `${pathname}?${qs}` : pathname) as Route, { scroll: false });
+  };
   const [criterion, setCriterion] = useState("");
-  const [view, setView] = useState<View>("all");
+  const [toCancel, setToCancel] = useState<EnvelopeRow | null>(null);
+  const queryClient = useQueryClient();
   const inbox = usePagedInbox("inbox", tenantId, signerId, criterion);
   const sent = usePagedInbox("sent", tenantId, signerId, criterion);
   const scope = `${tenantId}:${signerId}:${criterion}`;
@@ -136,14 +190,12 @@ export default function InboxPage() {
       filterInboxItems(mergeInboxPages(inbox.data?.pages), criterion),
       filterInboxItems(mergeInboxPages(sent.data?.pages), criterion),
     );
-    return { action: [...g.action].sort(byDue), inProgress: [...g.inProgress].sort(byDue), closed: g.closed };
+    return { action: [...g.action].sort(byDue), waiting: [...g.waiting].sort(byDue), sent: [...g.sent].sort(byDue), closed: g.closed };
   }, [inbox.data, sent.data, criterion]);
 
-  const all = useMemo(() => [...groups.action, ...groups.inProgress, ...groups.closed], [groups]);
-  const shown = view === "action" ? groups.action : view === "progress" ? groups.inProgress : view === "closed" ? groups.closed : all;
-  const showAction = view === "all" || view === "action" ? groups.action : [];
-  const showProgress = view === "all" || view === "progress" ? groups.inProgress : [];
-  const showClosed = view === "all" || view === "closed" ? groups.closed : [];
+  const sections = ENVELOPE_CATEGORIES.map((c) => c.id).filter((id) => view === "all" || view === id);
+  const shown = sections.flatMap((id) => groups[id]);
+  const total = ENVELOPE_CATEGORIES.reduce((n, c) => n + groups[c.id].length, 0);
 
   // El seleccionado es el que el usuario eligió (si sigue visible), o el primero de la vista.
   const selected = shown.find((r) => r.signatureRequestId === pickedId) ?? shown[0] ?? null;
@@ -151,27 +203,43 @@ export default function InboxPage() {
   const firstName = name.split(" ")[0];
 
   const select = (r: EnvelopeRow) => () => setPicked({ scope, id: r.signatureRequestId });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["inbox", signerId, tenantId] });
+    void queryClient.invalidateQueries({ queryKey: ["sent", signerId, tenantId] });
+  };
+
+  const cancelMutation = useMutation({
+    mutationFn: (requestId: string) => cancelRequest(requestId, signerId),
+    onSuccess: () => {
+      toast.success("Envío cancelado.");
+      setToCancel(null);
+      refresh();
+    },
+    onError: (error) => {
+      setToCancel(null);
+      toast.error(error instanceof Error ? error.message : "No se pudo cancelar.");
+    },
+  });
 
   const options: FilterOption<View>[] = [
-    { id: "all", label: "Todos", count: all.length },
-    { id: "action", label: "Requiere acción", count: groups.action.length },
-    { id: "progress", label: "En curso", count: groups.inProgress.length },
-    { id: "closed", label: "Terminados", count: groups.closed.length },
+    { id: "all", label: "Todo", count: total },
+    ...ENVELOPE_CATEGORIES.map((c) => ({ id: c.id as View, label: c.label, count: groups[c.id].length })),
   ];
 
   const description = isLoading
-    ? "Cargando tus sobres…"
+    ? "Cargando tu bandeja…"
     : groups.action.length > 0
       ? `${firstName}, ${groups.action.length === 1 ? "tienes 1 sobre que requiere" : `tienes ${groups.action.length} sobres que requieren`} tu acción. Van primero, los más urgentes arriba.`
       : `${firstName}, no hay nada que requiera tu acción ahora.`;
 
   const loadError = (inbox.isError && !inbox.data) || (sent.isError && !sent.data);
+  const canCancel = (r: EnvelopeRow) => r.mine && !isClosedStatus(r.status);
 
   return (
-    <AppShell title="Por firmar">
+    <AppShell title="Bandeja">
       <div className="mx-auto max-w-6xl">
         <PageHeader
-          title="Por firmar"
+          title="Bandeja"
           description={description}
           actions={
             <Button asChild variant="outline">
@@ -183,7 +251,7 @@ export default function InboxPage() {
         />
 
         <div className="mb-6 flex flex-col gap-4">
-          <StatusFilter label="Filtrar por estado" options={options} value={view} onChange={setView} />
+          <StatusFilter label="Filtrar por categoría" options={options} value={view} onChange={setView} />
           <Field
             label="Buscar en los sobres cargados"
             htmlFor="inbox-search"
@@ -208,7 +276,7 @@ export default function InboxPage() {
           <ListSkeleton />
         ) : loadError ? (
           <div role="alert" className="rounded-lg border border-border p-6">
-            <p className="font-medium">No pudimos cargar tus sobres.</p>
+            <p className="font-medium">No pudimos cargar tu bandeja.</p>
             <p className="mt-1 text-sm text-muted-foreground">Revisa tu conexión e inténtalo de nuevo.</p>
             <Button
               className="mt-4"
@@ -221,7 +289,7 @@ export default function InboxPage() {
               Reintentar
             </Button>
           </div>
-        ) : all.length === 0 ? (
+        ) : total === 0 ? (
           <EmptyState
             icon={<Inbox />}
             title={criterion ? "Sin coincidencias en los sobres cargados" : "Todavía no hay sobres"}
@@ -245,67 +313,63 @@ export default function InboxPage() {
         ) : shown.length === 0 ? (
           <EmptyState
             icon={<Inbox />}
-            title="No hay sobres en esta vista"
-            description="Cambia el filtro para ver el resto de tus sobres."
+            title={view === "action" ? "Nada requiere tu acción" : "No hay sobres en esta categoría"}
+            description={
+              view === "action"
+                ? "Cuando te toque firmar algo, aparecerá aquí primero."
+                : "Cambia la categoría para ver el resto de tus sobres."
+            }
             action={
               <Button variant="outline" onClick={() => setView("all")}>
-                Ver todos
+                Ver todo
               </Button>
             }
           />
         ) : (
           <div className="grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             <div className="space-y-8">
-              {showAction.length > 0 ? (
-                <section aria-labelledby="g-action">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <h2 id="g-action" className="text-base font-semibold">
-                      Requieren tu acción <span className="font-normal tabular-nums text-muted-foreground">({showAction.length})</span>
-                    </h2>
-                    {groups.action.length > 1 ? (
-                      <Button asChild variant="outline" size="sm">
-                        <Link href="/inbox/firmar">Firmar varios juntos</Link>
-                      </Button>
-                    ) : null}
-                  </div>
-                  <ul className="space-y-3">
-                    {showAction.map((r) => (
-                      <ActionRow key={r.signatureRequestId} row={r} selected={selected?.signatureRequestId === r.signatureRequestId} onSelect={select(r)} />
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-
-              {showProgress.length > 0 ? (
-                <section aria-labelledby="g-progress">
-                  <h2 id="g-progress" className="mb-3 text-base font-semibold">
-                    En curso <span className="font-normal tabular-nums text-muted-foreground">({showProgress.length})</span>
-                  </h2>
-                  <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
-                    {showProgress.map((r) => (
-                      <ListRow key={r.signatureRequestId} row={r} selected={selected?.signatureRequestId === r.signatureRequestId} onSelect={select(r)} />
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-
-              {showClosed.length > 0 ? (
-                <section aria-labelledby="g-closed">
-                  <h2 id="g-closed" className="mb-3 text-base font-semibold">
-                    Terminados <span className="font-normal tabular-nums text-muted-foreground">({showClosed.length})</span>
-                  </h2>
-                  <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
-                    {showClosed.map((r) => (
-                      <ListRow key={r.signatureRequestId} row={r} selected={selected?.signatureRequestId === r.signatureRequestId} onSelect={select(r)} />
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
+              {sections.map((id) =>
+                groups[id].length === 0 ? null : (
+                  <section key={id} aria-labelledby={`g-${id}`}>
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <h2 id={`g-${id}`} className="text-base font-semibold">
+                        {SECTION_TITLE[id]} <span className="font-normal tabular-nums text-muted-foreground">({groups[id].length})</span>
+                      </h2>
+                      {id === "action" && groups.action.length > 1 ? (
+                        <Button asChild variant="outline" size="sm">
+                          <Link href="/inbox/firmar">Firmar varios juntos</Link>
+                        </Button>
+                      ) : null}
+                    </div>
+                    {id === "action" ? (
+                      <ul className="space-y-3">
+                        {groups.action.map((r) => (
+                          <ActionRow key={r.signatureRequestId} row={r} selected={selected?.signatureRequestId === r.signatureRequestId} onSelect={select(r)} />
+                        ))}
+                      </ul>
+                    ) : (
+                      <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
+                        {groups[id].map((r) => (
+                          <ListRow key={r.signatureRequestId} row={r} selected={selected?.signatureRequestId === r.signatureRequestId} onSelect={select(r)} />
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                ),
+              )}
             </div>
 
             {selected ? (
-              <aside aria-label="Detalle del sobre seleccionado" className="rounded-2xl bg-secondary p-6 text-secondary-foreground lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto">
+              <aside aria-label="Detalle del sobre seleccionado" className="flex flex-col gap-4 rounded-2xl bg-secondary p-6 text-secondary-foreground lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto">
                 <EvidencePanel key={selected.signatureRequestId} row={selected} />
+                {selected.actionable ? (
+                  <DelegateBox key={`d-${selected.signatureRequestId}`} signatureRequestId={selected.signatureRequestId} onDone={refresh} />
+                ) : null}
+                {canCancel(selected) ? (
+                  <Button variant="outline" className="border-white/30 bg-transparent text-inherit hover:bg-white/10" onClick={() => setToCancel(selected)}>
+                    <Ban /> Cancelar envío
+                  </Button>
+                ) : null}
               </aside>
             ) : null}
           </div>
@@ -329,7 +393,21 @@ export default function InboxPage() {
             </Button>
           </div>
         ) : null}
+
+        <OutOfOfficeCard />
       </div>
+
+      <ConfirmDialog
+        open={!!toCancel}
+        onOpenChange={(o) => !o && !cancelMutation.isPending && setToCancel(null)}
+        title={`¿Cancelar «${toCancel ? toCancel.caseTitle || toCancel.documentTitle : ""}»?`}
+        description="Los firmantes que aún no firmaron ya no podrán hacerlo. Esta acción no se puede deshacer."
+        confirmLabel="Cancelar envío"
+        cancelLabel="Mantener envío"
+        destructive
+        pending={cancelMutation.isPending}
+        onConfirm={() => toCancel && cancelMutation.mutate(toCancel.signatureRequestId)}
+      />
     </AppShell>
   );
 }

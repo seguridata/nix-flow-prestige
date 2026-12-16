@@ -8,6 +8,7 @@ import {
   ParseFilePipeBuilder,
   Post,
   Query,
+  Req,
   UploadedFile,
   UploadedFiles,
   UseInterceptors,
@@ -17,7 +18,7 @@ import { Throttle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
-import { StepUp } from '../auth/step-up.decorator';
+import { assertStepUpOrSigningSession, StepUp, type StepUpState } from '../auth/step-up.decorator';
 import type { AuthenticatedUser } from '../auth/jwt-auth.guard';
 import { SignatureRequestsService } from './signature-requests.service';
 import { SignatureReconcileService } from './signature-reconcile.service';
@@ -148,7 +149,8 @@ export class SignatureRequestsController {
    * con el PNG del trazo); JSON en los demás casos. El firmante sale del token;
    * el trazo nunca viaja ni se persiste como base64.
    */
-  @StepUp(300) // A-11 — la firma exige autenticación de los últimos 5 min
+  // A-11 — la firma exige autenticación de los últimos 5 min, salvo dentro de una sesión de firma (que la exigió al abrirse).
+  @StepUp(300, { deferred: true })
   @Post(':id/actions/sign')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_STROKE_BYTES } }))
   sign(
@@ -164,7 +166,9 @@ export class SignatureRequestsController {
         .build({ fileIsRequired: false }),
     )
     file?: Express.Multer.File,
+    @Req() req?: { stepUp?: StepUpState },
   ) {
+    assertStepUpOrSigningSession(req?.stepUp, body.signingSessionId);
     return this.signatureRequests.sign(
       id,
       { ...toSignPayload(body), signerId: user.actorId, ip, userAgent },
@@ -177,7 +181,7 @@ export class SignatureRequestsController {
    * MULTILATERAL, paso 1: el navegador manda su certificado PÚBLICO y recibe el hash que debe firmar en local.
    * Lleva la misma guarda que firmar (sesión reciente); la llave y la contraseña nunca llegan al BFF.
    */
-  @StepUp(300)
+  @StepUp(300, { deferred: true })
   @Post(':id/multilateral/begin')
   multilateralBegin(
     @Param('id') id: string,
@@ -185,7 +189,9 @@ export class SignatureRequestsController {
     @CurrentUser() user: AuthenticatedUser,
     @Ip() ip: string,
     @Headers('user-agent') userAgent?: string,
+    @Req() req?: { stepUp?: StepUpState },
   ) {
+    assertStepUpOrSigningSession(req?.stepUp, body.signingSessionId);
     return this.signatureRequests.beginMultilateral(
       id,
       {

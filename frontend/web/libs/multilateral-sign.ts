@@ -61,7 +61,7 @@ export async function prepareMultilateralSigner(input: PrepareInput): Promise<Mu
     certificateDer = block.body;
     certificate = pki.certificateFromAsn1(asn1.fromDer(certificateDer));
   } catch {
-    throw new Error("El certificado no es válido: debe estar en formato PEM y ser RSA.");
+    throw new Error("El certificado no es válido: debe ser un certificado X.509 con llave RSA.");
   }
   if (now < certificate.validity.notBefore) throw new Error("El certificado todavía no es vigente.");
   if (now > certificate.validity.notAfter) throw new Error("El certificado está vencido.");

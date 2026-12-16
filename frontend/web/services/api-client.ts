@@ -18,7 +18,10 @@ interface RequestOptions extends Omit<RequestInit, "body"> {
   idempotencyKey?: string;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+/** `session_unavailable` lo responde el proxy ANTES de tocar el BFF, así que reintentar es seguro (aun en POST). */
+const SESSION_RETRY_DELAYS_MS = [1_000, 3_000];
+
+async function request<T>(path: string, options: RequestOptions = {}, attempt = 0): Promise<T> {
   const { body, idempotencyKey, headers, ...rest } = options;
   const isForm = typeof FormData !== "undefined" && body instanceof FormData;
 
@@ -46,13 +49,23 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   if (!res.ok) {
     if (res.status === 401 && typeof window !== "undefined") {
-      window.location.href = `/login?returnTo=${encodeURIComponent(window.location.pathname)}`;
+      // Con la búsqueda incluida (`?ids=...` del lote), para volver al mismo punto tras iniciar sesión.
+      window.location.href = `/login?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`;
     }
     let parsed: unknown;
     try {
       parsed = await res.json();
     } catch {
       parsed = undefined;
+    }
+    // Keycloak no respondió al renovar el token: la sesión sigue viva, se reintenta sin mandar al login.
+    if (
+      res.status === 503 &&
+      (parsed as { error?: string })?.error === "session_unavailable" &&
+      attempt < SESSION_RETRY_DELAYS_MS.length
+    ) {
+      await new Promise((r) => setTimeout(r, SESSION_RETRY_DELAYS_MS[attempt]));
+      return request<T>(path, options, attempt + 1);
     }
     // A-11 — step-up: reautenticar con `max_age` y volver a la misma pantalla.
     if (

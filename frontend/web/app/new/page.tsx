@@ -296,7 +296,7 @@ function NewSignatureRequest() {
     <AppShell title="Enviar documento">
       <div className="mx-auto w-full max-w-5xl">
       <PageHeader
-        back={{ href: "/sent", label: "Enviados" }}
+        back={{ href: "/inbox?ver=enviados", label: "Bandeja" }}
         title="Enviar documento a firma"
         description="Cuatro pasos: el documento, quién firma, cómo y una última revisión."
       />

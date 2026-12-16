@@ -5,7 +5,8 @@ import {
   MAX_PEM_BYTES,
   isMaterialReady,
   needsPassword,
-  readPemFile,
+  readCertificateFile,
+  readPrivateKeyFile,
   toBase64,
 } from "@/libs/multilateral-material";
 
@@ -17,19 +18,28 @@ const LEGACY_ENCRYPTED_KEY =
 
 const pemFile = (text: string, name = "cert.pem") => new File([text], name, { type: "application/x-pem-file" });
 
-describe("readPemFile", () => {
-  it("devuelve el texto de un archivo PEM", async () => {
-    const pem = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n";
-    await expect(readPemFile(pemFile(pem))).resolves.toBe(pem);
+describe("lectura de archivos PEM", () => {
+  it("devuelve el texto de un certificado PEM", async () => {
+    await expect(readCertificateFile(pemFile(CERT))).resolves.toBe(CERT);
   });
 
-  it("rechaza un archivo que no es PEM (por ejemplo un .cer en DER)", async () => {
-    await expect(readPemFile(pemFile("0\u0082binario sin cabecera"))).rejects.toThrow(/PEM/);
+  it("devuelve el texto de una llave PEM", async () => {
+    await expect(readPrivateKeyFile(pemFile(ENCRYPTED_KEY, "k.pem"))).resolves.toBe(ENCRYPTED_KEY);
+  });
+
+  it("no acepta una llave en el campo del certificado ni al revés", async () => {
+    await expect(readCertificateFile(pemFile(PLAIN_KEY))).rejects.toThrow(/no contiene un certificado/);
+    await expect(readPrivateKeyFile(pemFile(CERT))).rejects.toThrow(/no contiene una llave/);
+  });
+
+  it("rechaza un archivo que no es certificado ni llave", async () => {
+    await expect(readCertificateFile(pemFile("hola, no soy un certificado"))).rejects.toThrow(/\.cer/);
+    await expect(readPrivateKeyFile(pemFile("hola, no soy una llave"))).rejects.toThrow(/\.key/);
   });
 
   it("rechaza un archivo de más de 16 KB", async () => {
     const big = "-----BEGIN CERTIFICATE-----\n" + "A".repeat(MAX_PEM_BYTES) + "\n-----END CERTIFICATE-----\n";
-    await expect(readPemFile(pemFile(big))).rejects.toThrow(/16 KB/);
+    await expect(readCertificateFile(pemFile(big))).rejects.toThrow(/16 KB/);
   });
 });
 
