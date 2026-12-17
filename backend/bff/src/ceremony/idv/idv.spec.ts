@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { assertNeutral, findForbidden, sendOutbound, type FetchLike } from './outbound';
 import { VeriffClient, decisionFromPayload, hmacMatches, veriffHmac } from './veriff.client';
-import { VerificamexClient, flowFrom, signatureIdsOf, unwrapOne } from './verificamex.client';
-import { constanciaPdf, mapVeriffStatus, mapVerificamexStatus, opaqueUuid } from './identity-verification.service';
+import { VerificamexClient, parseIneValidation } from './verificamex.client';
+import { mapIneResult, mapVeriffStatus, opaqueUuid } from './identity-verification.service';
 
 const ENV_KEYS = [
   'IDV_FORBIDDEN_DOMAINS',
@@ -16,8 +16,6 @@ const ENV_KEYS = [
   'IDV_RETURN_URL',
   'VERIFICAMEX_API_KEY',
   'VERIFICAMEX_API_URL',
-  'VERIFICAMEX_COMPANY_ID',
-  'IDV_ALIAS_EMAIL_DOMAIN',
 ];
 let saved: Record<string, string | undefined>;
 beforeEach(() => {
@@ -168,79 +166,70 @@ describe('Veriff', () => {
 });
 
 describe('Verificamex', () => {
-  it('sin credenciales queda apagado y lo dice', () => {
+  const TOKEN = 'token-de-prueba-verificamex-no-real';
+  const img = (b: number) => ({ bytes: Buffer.from([0xff, 0xd8, 0xff, b]), mime: 'image/jpeg' });
+  const ok = {
+    data: {
+      object: 'ine_validations',
+      uuid: 'v-1',
+      status: true,
+      message: null,
+      dataOcr: { first_name: 'ANA' },
+      documentInformation: {
+        documentVerifications: [
+          { key: 'Biometrics_FaceMatching', name: 'Comprobación Facial', result: 'Ok' },
+          { key: 'MrzHasInvalidCharacters', name: 'MRZ válido', result: 'Ok' },
+        ],
+      },
+      reporte: 'https://storage.vmx.example/report.pdf?X-Goog-Expires=3600',
+    },
+  };
+
+  it('sin token queda apagado; la URL por omisión es la API de identidad', () => {
     const c = new VerificamexClient();
     expect(c.problem).toMatch(/VERIFICAMEX_API_KEY/);
-    process.env.VERIFICAMEX_API_KEY = 'id:secret';
-    process.env.VERIFICAMEX_API_URL = 'https://api.vmx.example';
-    process.env.VERIFICAMEX_COMPANY_ID = 'c1';
-    process.env.IDV_ALIAS_EMAIL_DOMAIN = 'neutro.example';
+    process.env.VERIFICAMEX_API_KEY = TOKEN;
     expect(c.configured).toBe(true);
-    process.env.VERIFICAMEX_API_KEY = 'sin-dos-puntos';
-    expect(c.problem).toMatch(/id:secret/);
+    process.env.VERIFICAMEX_API_URL = 'http://api.vmx.example';
+    expect(c.problem).toMatch(/https/);
   });
 
-  it('el correo del firmante es un alias opaco en el dominio neutro', () => {
-    process.env.VERIFICAMEX_API_KEY = 'id:secret';
-    process.env.IDV_ALIAS_EMAIL_DOMAIN = 'neutro.example';
+  it('veredicto, uuid y revisiones fallidas de la respuesta', () => {
+    expect(parseIneValidation(ok)).toMatchObject({ uuid: 'v-1', approved: true, failed: [], reportUrl: ok.data.reporte });
+    const bad = parseIneValidation({
+      data: { uuid: 'v-2', status: false, message: 'INE no vigente', documentInformation: { documentVerifications: [{ name: 'Fecha de Expiración', result: 'Failed' }] } },
+    });
+    expect(bad).toMatchObject({ approved: false, message: 'INE no vigente', failed: ['Fecha de Expiración'], reportUrl: null });
+    expect(() => parseIneValidation({ data: { status: true } })).toThrow(/uuid/);
+    expect(mapIneResult(true, 3)).toBe('APPROVED');
+    expect(mapIneResult(false, 1)).toBe('RESUBMIT');
+    expect(mapIneResult(false, 3)).toBe('DECLINED');
+  });
+
+  it('manda frente, reverso y selfie con Bearer a /identity/v2/validations/basic y descarga el certificado', async () => {
+    process.env.VERIFICAMEX_API_KEY = TOKEN;
     const c = new VerificamexClient();
-    expect(c.aliasEmail('ref')).toMatch(/^v-[0-9a-f]{24}@neutro\.example$/);
+    const pdf = Buffer.from('%PDF-1.7 certificado');
+    const r = recorder(() => new Response(JSON.stringify(ok), { status: 200 }));
+    c.fetchImpl = async (url, init) => (url.startsWith('https://storage.') ? new Response(new Uint8Array(pdf), { status: 200 }) : r.fetchImpl(url, init));
+    const out = await c.validateIne({ front: img(1), back: img(2), selfie: img(3) });
+    expect(r.calls[0].url).toBe('https://api.verificamex.com/identity/v2/validations/basic');
+    expect((r.calls[0].init.headers as Record<string, string>).authorization).toBe(`Bearer ${TOKEN}`);
+    const body = JSON.parse(r.calls[0].init.body as string);
+    expect(body.ine_front).toMatch(/^data:image\/jpeg;base64,/);
+    expect(body.ine_back).toMatch(/^data:image\/jpeg;base64,/);
+    expect(body.selfie).toMatch(/^data:image\/jpeg;base64,/);
+    expect(out).toMatchObject({ uuid: 'v-1', approved: true });
+    expect(out.certificate?.equals(pdf)).toBe(true);
+    expect(JSON.stringify(out.raw)).not.toContain('report.pdf');
   });
 
-  it('lee el documento, los firmantes y el flujo en las formas que acepta', () => {
-    expect(unwrapOne({ data: [{ id: 'd1' }] })).toEqual({ id: 'd1' });
-    expect(signatureIdsOf({ id: 'd1', relationships: { signatures: { data: [{ id: 's1' }] } } })).toEqual(['s1']);
-    expect(signatureIdsOf({ id: 'd1', document: { signatures: [{ signatureId: 's2' }] } })).toEqual(['s2']);
-    const flow = flowFrom(
-      {
-        data: {
-          id: 'f1',
-          links: { self: 'https://api.vmx.example/v1/x', verification: 'https://valida.vmx.example/abc' },
-          attributes: { status: 'ERROR', try: 2, errorMessage: 'INE ilegible', verificamexResponse: { renapo: {} } },
-        },
-      },
-      'api.vmx.example',
-    );
-    expect(flow).toMatchObject({ flowId: 'f1', status: 'ERROR', tries: 2, url: 'https://valida.vmx.example/abc', errorMessage: 'INE ilegible' });
-    expect(mapVerificamexStatus(flow!)).toBe('RESUBMIT');
-    expect(mapVerificamexStatus({ status: 'ERROR', tries: 3 })).toBe('DECLINED');
-    expect(mapVerificamexStatus({ status: 'COMPLETED', tries: 1 })).toBe('APPROVED');
-    expect(flowFrom({ data: { links: { self: 'https://api.vmx.example/x' } } }, 'api.vmx.example')).toBeNull();
-  });
-
-  it('sin enlace alojado responde VERIFICAMEX_NO_LINK, no inventa uno', async () => {
-    process.env.VERIFICAMEX_API_KEY = 'id:secret';
-    process.env.VERIFICAMEX_API_URL = 'https://api.vmx.example';
-    process.env.VERIFICAMEX_COMPANY_ID = 'c1';
-    process.env.IDV_ALIAS_EMAIL_DOMAIN = 'neutro.example';
+  it('token rechazado = 503; fotos no aceptadas = 502 con el motivo', async () => {
+    process.env.VERIFICAMEX_API_KEY = TOKEN;
     const c = new VerificamexClient();
-    c.fetchImpl = async () => new Response(JSON.stringify({ data: { id: 'f1', links: { self: 'https://api.vmx.example/x' }, attributes: { status: 'ON_HOLD' } } }), { status: 201 });
-    await expect(c.createFlow('s1')).rejects.toMatchObject({ response: { error: 'VERIFICAMEX_NO_LINK' } });
-  });
-
-  it('crea el documento con notificaciones apagadas, sin marca y sube la constancia, no el documento real', async () => {
-    process.env.VERIFICAMEX_API_KEY = 'id:secret';
-    process.env.VERIFICAMEX_API_URL = 'https://api.vmx.example';
-    process.env.VERIFICAMEX_COMPANY_ID = 'c1';
-    process.env.IDV_ALIAS_EMAIL_DOMAIN = 'neutro.example';
-    const c = new VerificamexClient();
-    const replies = [{ data: { id: 'd1', relationships: { signatures: { data: [{ id: 's1' }] } } } }, { data: { id: 'd1' } }];
-    const r = recorder(() => new Response(JSON.stringify(replies.shift()), { status: 201 }));
-    c.fetchImpl = r.fetchImpl;
-    const pdf = await constanciaPdf('ref123', 'a'.repeat(64));
-    const out = await c.createSignerDocument({ ref: 'ref123', name: 'Ana Pérez', pdf, filename: 'verificacion-ref.pdf' });
-    expect(out).toEqual({ documentId: 'd1', signatureId: 's1' });
-    const created = JSON.parse(r.calls[0].init.body as string);
-    expect(created).toMatchObject({ notification_mode: 'DISABLED', mode_logo: 'NO_BRANDING', config: { allow_type_signatures: ['VERIFICAMEX'] } });
-    expect(created.signatures[0].email).toMatch(/@neutro\.example$/);
-    expect((r.calls[0].init.headers as Record<string, string>)['x-api-key']).toBe('id:secret');
-    expect(r.calls[1].url).toBe('https://api.vmx.example/v1/documents/d1');
-    expect((r.calls[1].init.headers as Record<string, string>)['content-type']).toMatch(/^multipart\/form-data; boundary=/);
-  });
-
-  it('la constancia no trae productor ni creador', async () => {
-    const pdf = (await constanciaPdf('ref', 'b'.repeat(64))).toString('latin1');
-    expect(pdf).not.toMatch(/pdf-lib/i);
-    expect(pdf).toMatch(/^%PDF-/);
+    c.fetchImpl = async () => new Response('{}', { status: 401 });
+    await expect(c.validateIne({ front: img(1), back: img(2), selfie: img(3) })).rejects.toMatchObject({ status: 503 });
+    c.fetchImpl = async () => new Response(JSON.stringify({ message: 'El campo ine back es obligatorio.' }), { status: 422 });
+    await expect(c.validateIne({ front: img(1), back: img(2), selfie: img(3) })).rejects.toThrow(/ine back/);
   });
 });

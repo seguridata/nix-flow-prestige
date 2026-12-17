@@ -68,11 +68,21 @@ export interface CeremonyApi {
   videoUpload(challengeId: string, video: Blob): Promise<VideoResult>;
   identityStart(check: IdentityCheck, restart?: boolean): Promise<IdentityView>;
   livenessCapture(faces: Blob[]): Promise<IdentityView>;
+  /** Validación de INE (Verificamex): frente, reverso y selfie. */
+  ineCapture(front: Blob, back: Blob, selfie: Blob): Promise<IdentityView>;
 }
 
 function facesForm(faces: Blob[]) {
   const form = new FormData();
   faces.forEach((f, i) => form.append("face", f, `toma-${i + 1}.jpg`));
+  return form;
+}
+
+function ineForm(front: Blob, back: Blob, selfie: Blob) {
+  const form = new FormData();
+  form.append("front", front, "ine-frente.jpg");
+  form.append("back", back, "ine-reverso.jpg");
+  form.append("selfie", selfie, "selfie.jpg");
   return form;
 }
 
@@ -102,6 +112,7 @@ export function internalCeremonyApi(requestId: string): CeremonyApi {
     videoUpload: (challengeId, video) => apiClient.post<VideoResult>(`${base}/video/upload`, videoForm(challengeId, video)),
     identityStart: (check, restart) => apiClient.post<IdentityView>(`${base}/identity/${check}/start`, { restart: Boolean(restart) }),
     livenessCapture: (faces) => apiClient.post<IdentityView>(`${base}/identity/liveness/capture`, facesForm(faces)),
+    ineCapture: (front, back, selfie) => apiClient.post<IdentityView>(`${base}/identity/ine/capture`, ineForm(front, back, selfie)),
   };
 }
 
@@ -138,5 +149,6 @@ export function publicCeremonyApi(token: string): CeremonyApi {
     videoUpload: (challengeId, video) => post<VideoResult>("video/upload", videoForm(challengeId, video)),
     identityStart: (check, restart) => post<IdentityView>(`identity/${check}/start`, JSON.stringify({ restart: Boolean(restart) }), true),
     livenessCapture: (faces) => post<IdentityView>("identity/liveness/capture", facesForm(faces)),
+    ineCapture: (front, back, selfie) => post<IdentityView>("identity/ine/capture", ineForm(front, back, selfie)),
   };
 }

@@ -127,6 +127,14 @@ export class SignatureCeremonyService {
     });
   }
 
+  /** Validación de INE (Verificamex): frente, reverso y selfie tomados en nuestra pantalla. */
+  async ineCapture(id: string, tenantId: string, actorId: string, files: { front?: Buffer; back?: Buffer; selfie?: Buffer }) {
+    const ctx = await this.context(id, tenantId, actorId);
+    this.assertOpen(ctx);
+    if (!ctx.request.requireIneValidation) throw new BadRequestException('Esta solicitud no exige validar la INE');
+    return this.idv.submitIneCapture({ tenantId, signatureRequestId: id, signerId: actorId, ...files });
+  }
+
   /** Prueba de vida (modo api): tomas de la cara hechas en nuestra pantalla. */
   async livenessCapture(id: string, tenantId: string, actorId: string, faces: Buffer[]) {
     const ctx = await this.context(id, tenantId, actorId);

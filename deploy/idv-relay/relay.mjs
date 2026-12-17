@@ -15,7 +15,9 @@ import { timingSafeEqual } from 'node:crypto';
 
 const PROVIDERS = new Set(['veriff', 'verificamex']);
 /** Cabeceras que nunca salen hacia el proveedor. */
-const STRIP_OUT = new Set(['host', 'origin', 'referer', 'cookie', 'authorization', 'forwarded', 'via', 'x-real-ip', 'content-length', 'connection']);
+// `authorization` de la petición descrita sí pasa: es la llave del proveedor (Bearer de Verificamex). La del relay viaja
+// en la cabecera propia de la petición al relay, no aquí.
+const STRIP_OUT = new Set(['host', 'origin', 'referer', 'cookie', 'forwarded', 'via', 'x-real-ip', 'content-length', 'connection']);
 /** Cabeceras de la respuesta del proveedor que se devuelven al BFF. */
 const KEEP_BACK = ['content-type', 'x-hmac-signature', 'vrf-hmac-signature', 'x-auth-client', 'vrf-auth-client', 'vrf-integration-id'];
 

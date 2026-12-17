@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { Camera, Check, ExternalLink, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CeremonyApi, IdentityCheck, IdentityView } from "@/services/ceremony-service";
+import { IdSide } from "@/components/signature/ceremony-steps";
 
 /*
  * Verificaciones de identidad con proveedor (ADR-009: candados por solicitud, no métodos de firma):
- *  - `ine`: validación de la INE con Verificamex (lectura, lista nominal y RENAPO) en su página, en otra pestaña.
+ *  - `ine`: validación de la INE con Verificamex (lectura, comparación facial, lista nominal y RENAPO). El firmante toma
+ *    aquí el frente, el reverso y una selfie; el BFF las envía y Verificamex responde en la misma llamada.
  *  - `liveness`: prueba de vida con Veriff. En modo api la cámara la abre ESTA pantalla y el BFF envía las tomas: el
  *    navegador nunca habla con el proveedor. En modo hosted se abre su página en otra pestaña.
  * Los enlaces al proveedor se abren con `rel="noopener noreferrer"`: el proveedor no recibe Referer de esta app.
@@ -24,9 +26,13 @@ function statusText(check: IdentityCheck, v: IdentityView | null | undefined): s
     case "SUBMITTED":
       return "Recibido. El proveedor lo está revisando; esto se actualiza solo.";
     case "DECLINED":
-      return check === "ine" ? "La INE no se pudo validar. Avisa al remitente." : "La prueba de vida no se aprobó. Avisa al remitente.";
+      return check === "ine"
+        ? `La INE no se pudo validar${v.reason ? ` (${v.reason})` : ""}. Avisa al remitente.`
+        : "La prueba de vida no se aprobó. Avisa al remitente.";
     case "RESUBMIT":
-      return `Hay que repetirla${v.reason ? `: ${v.reason}` : "."}`;
+      return check === "ine"
+        ? `No se validó${v.reason ? `: ${v.reason}` : "."} Repite las fotos con buena luz (intento ${v.tries} de 3).`
+        : `Hay que repetirla${v.reason ? `: ${v.reason}` : "."}`;
     case "EXPIRED":
       return "La verificación venció. Iníciala de nuevo.";
     case "ERROR":
@@ -109,12 +115,21 @@ export function IdentityCheckStep({
       <div className="mt-2 space-y-3">
         <p className="text-sm text-muted-foreground">
           {check === "ine"
-            ? "Antes de firmar validamos tu INE contra la lista nominal y RENAPO. Se abre en otra pestaña; al terminar regresa aquí."
+            ? "Antes de firmar validamos tu INE contra la lista nominal y RENAPO, y que tu cara coincida con la de la credencial."
             : "Antes de firmar confirmamos que eres una persona presente frente a la cámara."}
         </p>
         {note ? <p className="text-sm">{note}</p> : null}
 
-        {current?.needsCapture ? (
+        {current?.needsCapture && check === "ine" ? (
+          <IneCapture
+            onCaptured={async (front, back, selfie) => {
+              setError(null);
+              setCurrent(await api.ineCapture(front, back, selfie));
+            }}
+          />
+        ) : null}
+
+        {current?.needsCapture && check === "liveness" ? (
           <LivenessCamera
             onCaptured={async (faces) => {
               setError(null);
@@ -155,6 +170,47 @@ export function IdentityCheckStep({
         ) : null}
       </div>
     </section>
+  );
+}
+
+/** INE (frente y reverso) y selfie, tomadas con la cámara o elegidas del equipo; se envían juntas. */
+function IneCapture({ onCaptured }: { onCaptured: (front: Blob, back: Blob, selfie: Blob) => Promise<void> }) {
+  const [front, setFront] = useState<Blob | null>(null);
+  const [back, setBack] = useState<Blob | null>(null);
+  const [selfie, setSelfie] = useState<Blob | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function send() {
+    if (!front || !back || !selfie) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onCaptured(front, back, selfie);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">Toma la INE completa, sin reflejos ni dedos encima, y una selfie de frente sin lentes oscuros ni gorra.</p>
+      <div className="grid grid-cols-3 gap-3">
+        <IdSide label="Frente" value={front} onPick={setFront} />
+        <IdSide label="Reverso" value={back} onPick={setBack} />
+        <IdSide label="Selfie" value={selfie} onPick={setSelfie} camera="user" alt="Selfie" />
+      </div>
+      <Button type="button" size="lg" className="w-full" disabled={!front || !back || !selfie || busy} onClick={send}>
+        {busy ? "Validando… puede tardar hasta un minuto" : "Validar mi INE"}
+      </Button>
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

@@ -202,6 +202,34 @@ export class PublicSignController {
     return runWithTenant(l.tenantId, () => this.ceremony.identityStart(l.signatureRequestId, l.tenantId, l.signerId, check, body.restart ?? false));
   }
 
+  /** Validación de INE (Verificamex): multipart `front`, `back` y `selfie`. */
+  @Public()
+  @Throttle({ default: { limit: 4, ttl: 60_000 } })
+  @Post(':token/identity/ine/capture')
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'front', maxCount: 1 },
+        { name: 'back', maxCount: 1 },
+        { name: 'selfie', maxCount: 1 },
+      ],
+      { limits: { fileSize: IDV_IMAGE_MAX_BYTES } },
+    ),
+  )
+  async ineCapture(
+    @Param('token') token: string,
+    @UploadedFiles() files: { front?: Express.Multer.File[]; back?: Express.Multer.File[]; selfie?: Express.Multer.File[] },
+  ) {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, () =>
+      this.ceremony.ineCapture(l.signatureRequestId, l.tenantId, l.signerId, {
+        front: files?.front?.[0]?.buffer,
+        back: files?.back?.[0]?.buffer,
+        selfie: files?.selfie?.[0]?.buffer,
+      }),
+    );
+  }
+
   /** Prueba de vida en modo api: 2 a 5 tomas de la cara (multipart `face`). */
   @Public()
   @Throttle({ default: { limit: 6, ttl: 60_000 } })

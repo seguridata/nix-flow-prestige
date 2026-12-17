@@ -58,8 +58,11 @@ export function memoryTable(defaults: Row = {}) {
       rows.push(row);
       return { ...row };
     },
-    findFirst: async ({ where }: { where?: Row } = {}) => {
-      const r = rows.find((x) => matches(x, where));
+    findFirst: async ({ where, orderBy }: { where?: Row; orderBy?: unknown } = {}) => {
+      // Solo se entiende `{ createdAt: 'desc' }` (lo más reciente primero); lo demás, en orden de alta.
+      const newestFirst = (orderBy as { createdAt?: string } | undefined)?.createdAt === 'desc';
+      const found = rows.filter((x) => matches(x, where));
+      const r = newestFirst ? found.at(-1) : found[0];
       return r ? { ...r } : null;
     },
     findFirstOrThrow: async ({ where }: { where?: Row } = {}) => {
