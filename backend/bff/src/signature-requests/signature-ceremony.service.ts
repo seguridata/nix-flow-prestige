@@ -5,6 +5,12 @@ import { TotpEnrollmentService } from '../ceremony/totp-enrollment.service';
 import { IdCaptureService } from '../ceremony/id-capture.service';
 import { VideoSignService } from '../ceremony/video/video-sign.service';
 import { SSHSIG_NAMESPACE, sshSigningMessage } from '../ceremony/ssh/sshsig';
+import { IdentityVerificationService } from '../ceremony/idv/identity-verification.service';
+
+/** Candado de identidad con proveedor, como lo nombra la ruta: `ine` (Verificamex) o `liveness` (Veriff). */
+export const IDENTITY_CHECKS = { ine: 'ine', liveness: 'liveness' } as const;
+export type IdentityCheck = keyof typeof IDENTITY_CHECKS;
+const PROVIDER_OF = { ine: 'VERIFICAMEX', liveness: 'VERIFF' } as const;
 
 const OPEN = ['PENDIENTE', 'EN_FIRMA'];
 
@@ -21,6 +27,7 @@ export class SignatureCeremonyService {
     private readonly totp: TotpEnrollmentService,
     private readonly idCapture: IdCaptureService,
     private readonly video: VideoSignService,
+    private readonly idv: IdentityVerificationService,
   ) {}
 
   private async context(id: string, tenantId: string, actorId: string) {
@@ -46,6 +53,11 @@ export class SignatureCeremonyService {
     const ctx = await this.context(id, tenantId, actorId);
     const idScan = await this.idCapture.status({ tenantId, signatureRequestId: id, signerId: actorId });
     const totp = ctx.request.otpChannel === 'TOTP' ? await this.totp.status({ tenantId, actorId }) : null;
+    const scope = { tenantId, signatureRequestId: id, signerId: actorId };
+    const [ineValidation, liveness] = await Promise.all([
+      ctx.request.requireIneValidation ? this.idv.status({ ...scope, provider: 'VERIFICAMEX' }) : null,
+      ctx.request.requireLiveness ? this.idv.status({ ...scope, provider: 'VERIFF' }) : null,
+    ]);
     return {
       otpChannel: ctx.request.otpChannel,
       emailOtpAvailable: this.otp.emailAvailable,
@@ -53,6 +65,10 @@ export class SignatureCeremonyService {
       requireIdScan: ctx.request.requireIdScan,
       idScan,
       requirePasskey: ctx.request.requirePasskey,
+      requireIneValidation: ctx.request.requireIneValidation,
+      ineValidation,
+      requireLiveness: ctx.request.requireLiveness,
+      liveness,
       ssh: ctx.request.methods.includes('SSH')
         ? { namespace: SSHSIG_NAMESPACE, message: sshSigningMessage({ signatureRequestId: id, signerId: actorId, documentHash: ctx.request.document.hash }) }
         : null,
@@ -92,6 +108,31 @@ export class SignatureCeremonyService {
     const ctx = await this.context(id, tenantId, actorId);
     this.assertOpen(ctx);
     return this.idCapture.capture({ tenantId, signatureRequestId: id, signerId: actorId, ...files });
+  }
+
+  /** Inicia (o retoma) la validación de INE o la prueba de vida del firmante. */
+  async identityStart(id: string, tenantId: string, actorId: string, check: IdentityCheck, restart = false) {
+    const ctx = await this.context(id, tenantId, actorId);
+    this.assertOpen(ctx);
+    const required = check === 'ine' ? ctx.request.requireIneValidation : ctx.request.requireLiveness;
+    if (!required) throw new BadRequestException(check === 'ine' ? 'Esta solicitud no exige validar la INE' : 'Esta solicitud no exige prueba de vida');
+    return this.idv.start({
+      tenantId,
+      signatureRequestId: id,
+      signerId: actorId,
+      provider: PROVIDER_OF[check],
+      signerName: (ctx.signer.delegatedTo ? ctx.signer.delegatedToName : ctx.signer.name) ?? 'Firmante',
+      documentHash: ctx.request.document.hash,
+      restart,
+    });
+  }
+
+  /** Prueba de vida (modo api): tomas de la cara hechas en nuestra pantalla. */
+  async livenessCapture(id: string, tenantId: string, actorId: string, faces: Buffer[]) {
+    const ctx = await this.context(id, tenantId, actorId);
+    this.assertOpen(ctx);
+    if (!ctx.request.requireLiveness) throw new BadRequestException('Esta solicitud no exige prueba de vida');
+    return this.idv.submitVeriffCapture({ tenantId, signatureRequestId: id, signerId: actorId, faces });
   }
 
   async videoBegin(id: string, tenantId: string, actorId: string) {

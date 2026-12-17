@@ -25,7 +25,7 @@ import { cleanRule, describeRule, ruleProblem, sequentialConflict, type MethodRu
 import { cn } from "@/libs/utils";
 import { createCase } from "@/services/cases-service";
 import { createDocument } from "@/services/documents-service";
-import { createEnvelopeTemplate, createSignatureRequest, fetchEnvelopeTemplates } from "@/services/signature-requests-service";
+import { createEnvelopeTemplate, createSignatureRequest, fetchEnvelopeTemplates, fetchIdentityProviders } from "@/services/signature-requests-service";
 import { fetchColleagues } from "@/services/directory-service";
 import {
   applyEnvelopeTemplate,
@@ -73,6 +73,8 @@ function NewSignatureRequest() {
   const [requirePasskey, setRequirePasskey] = useState(false);
   const [otpChannel, setOtpChannel] = useState<OtpChannel>("NONE");
   const [requireIdScan, setRequireIdScan] = useState(false);
+  const [requireIneValidation, setRequireIneValidation] = useState(false);
+  const [requireLiveness, setRequireLiveness] = useState(false);
   const [slaHours, setSlaHours] = useState(72);
   const [templateId, setTemplateId] = useState("");
   const [templateName, setTemplateName] = useState("");
@@ -100,6 +102,7 @@ function NewSignatureRequest() {
   // Directorio del tenant para autocompletar firmantes. Degrada en silencio:
   // si falla, los inputs siguen siendo texto libre.
   const colleaguesQuery = useQuery({ queryKey: ["colleagues"], queryFn: fetchColleagues });
+  const identityProvidersQuery = useQuery({ queryKey: ["identity-providers"], queryFn: fetchIdentityProviders });
   const colleagues: Colleague[] = colleaguesQuery.data ?? [];
 
   const pickInto = (index: number) => (c: Colleague) => {
@@ -218,6 +221,8 @@ function NewSignatureRequest() {
         requirePasskey,
         otpChannel,
         requireIdScan,
+        requireIneValidation: requireIneValidation && Boolean(identityProvidersQuery.data?.VERIFICAMEX.configured),
+        requireLiveness: requireLiveness && Boolean(identityProvidersQuery.data?.VERIFF.configured),
         ...(sameRule && rulesFor[0] ? { signerRule: rulesFor[0] } : {}),
         signers: values.signers.map((s, i) => ({
           signerId: s.email,
@@ -279,7 +284,7 @@ function NewSignatureRequest() {
       label: "Identidad y plazo",
       step: 2,
       done: true,
-      value: `${OTP_OPTIONS.find((o) => o.value === otpChannel)?.label ?? ""}${requireIdScan ? " · con INE" : ""}${requirePasskey ? " · con passkey" : ""} · ${describeSla(slaHours)}`,
+      value: `${OTP_OPTIONS.find((o) => o.value === otpChannel)?.label ?? ""}${requireIdScan ? " · con INE" : ""}${requireIneValidation ? " · INE validada" : ""}${requireLiveness ? " · prueba de vida" : ""}${requirePasskey ? " · con passkey" : ""} · ${describeSla(slaHours)}`,
     },
   ];
 
@@ -591,6 +596,13 @@ function NewSignatureRequest() {
                 onOtpChannel={setOtpChannel}
                 requireIdScan={requireIdScan}
                 onRequireIdScan={setRequireIdScan}
+                identity={{
+                  providers: identityProvidersQuery.data,
+                  requireIneValidation,
+                  onRequireIneValidation: setRequireIneValidation,
+                  requireLiveness,
+                  onRequireLiveness: setRequireLiveness,
+                }}
               />
 
               <Field label="Plazo para firmar" htmlFor="sla" hint="En horas o en días, hasta 365 días.">

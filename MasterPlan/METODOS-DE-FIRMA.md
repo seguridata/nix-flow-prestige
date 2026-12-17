@@ -12,6 +12,8 @@ Se eligen al crear la solicitud, la plantilla de sobre o el formato. Son indepen
 | Código por correo | `otpChannel: EMAIL` | 6 dígitos, vence en 10 min, 5 intentos, reenvío cada 60 s y máx. 5 por hora. En la base solo queda su SHA-256 ligado al reto. La verificación se gasta al firmar (un solo uso). | SMTP real (`SMTP_*`, `MAIL_FROM`) |
 | Código de app (TOTP) | `otpChannel: TOTP` | RFC 6238 (SHA-1, 6 dígitos, 30 s, ±1 ventana). El usuario interno lo da de alta en **Mi seguridad** con un QR. Secreto cifrado con `STORAGE_MASTER_KEY`. | Solo usuarios internos; `TOTP_ISSUER` opcional |
 | Escaneo de INE | `requireIdScan: true` | Foto de frente y reverso (cámara o archivo, JPEG ≤ 1600 px). Se cifran en el almacenamiento, **no se validan** (sin OCR ni padrón) y van al expediente en `identificacion/` (con un `LEEME.txt` que lo advierte) y su SHA-256 en el manifiesto (`kind=ID_SCAN`). | Nada extra |
+| Validación de INE | `requireIneValidation: true` | Verificamex valida la INE (lista nominal, RENAPO) en su página; se exige aprobada antes de firmar. Detalle en `VERIFICACION-IDENTIDAD.md`. | API key de Verificamex |
+| Prueba de vida | `requireLiveness: true` | Veriff Biometric Liveness con fotos tomadas en nuestra pantalla (o su flujo web); se exige aprobada antes de firmar. | Integración y llaves de Veriff |
 
 Se quitó por completo la política de re-verificación de 90 días (`kycPolicy`): columnas, contratos, UI y pruebas.
 

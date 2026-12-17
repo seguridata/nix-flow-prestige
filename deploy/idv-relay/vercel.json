@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/out/:provider", "destination": "/api/relay?route=out&provider=:provider" },
+    { "source": "/in/:provider", "destination": "/api/relay?route=in&provider=:provider" },
+    { "source": "/listo", "destination": "/api/relay?route=listo" }
+  ],
+  "headers": [
+    { "source": "/(.*)", "headers": [{ "key": "Referrer-Policy", "value": "no-referrer" }, { "key": "X-Robots-Tag", "value": "noindex" }] }
+  ]
+}

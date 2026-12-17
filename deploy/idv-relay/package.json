@@ -1,0 +1,11 @@
+{
+  "name": "idv-relay",
+  "private": true,
+  "type": "module",
+  "description": "Relay neutro hacia los proveedores de verificación de identidad",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test relay.test.mjs"
+  }
+}
