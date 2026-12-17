@@ -217,6 +217,9 @@ export function fileRefs(model: string, row: Record<string, unknown>): FileRef[]
       add(`archivos/identificaciones/${id}/frente.${extFor(row.frontMime as string)}`, row.frontObjectKey, row.frontEnc);
       add(`archivos/identificaciones/${id}/reverso.${extFor(row.backMime as string)}`, row.backObjectKey, row.backEnc);
       break;
+    case 'SignerIdentityVerification':
+      add(`archivos/verificaciones-identidad/${id}/resultado.json`, row.resultObjectKey, row.resultEnc);
+      break;
     case 'VideoSignChallenge':
       add(`archivos/videos/${id}/video.${extFor(row.videoMime as string)}`, row.videoObjectKey, row.videoEnc);
       break;

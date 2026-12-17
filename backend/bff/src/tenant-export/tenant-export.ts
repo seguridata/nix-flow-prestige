@@ -29,6 +29,7 @@ export const REDACTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
   Document: ['enc', 'presentedEnc'],
   DocumentTemplate: ['enc'],
   SignerIdCapture: ['frontEnc', 'backEnc'],
+  SignerIdentityVerification: ['resultEnc'],
   VideoSignChallenge: ['videoEnc'],
   SignatureCeremonyProof: ['enc'],
 };
