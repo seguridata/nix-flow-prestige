@@ -55,6 +55,13 @@ export class AutographSignerAdapter implements SignerAdapter {
       sealed
         ? { name: attachmentName, bytes: sealed.envelope, description: 'Firma manuscrita dinámica cifrada (prestige-dynsig/v1)' }
         : undefined,
+      {
+        name: command.signerName?.trim() || command.signerId,
+        at: new Date(),
+        method: 'Autógrafa',
+        verifiedBy: command.verifiedBy,
+        documentHash: command.documentHash,
+      },
     );
     const envelopeSha256 = sealed ? createHash('sha256').update(sealed.envelope).digest('hex') : undefined;
     const signatureHash = createHash('sha256')

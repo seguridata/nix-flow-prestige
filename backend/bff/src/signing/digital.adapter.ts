@@ -86,6 +86,14 @@ export class DigitalSignerAdapter implements SignerAdapter {
             subject: material.certificate.subject,
             serialNumber: material.certificate.serialNumber,
             at,
+            legend: {
+              name: command.signerName ?? command.signerId,
+              at,
+              method: 'Digital (PAdES)',
+              verifiedBy: command.verifiedBy,
+              documentHash: command.documentHash,
+              extra: `Certificado: serie ${material.certificate.serialNumber.slice(0, 24)}`,
+            },
           },
           command.field,
         )
