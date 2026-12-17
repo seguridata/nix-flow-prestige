@@ -112,9 +112,16 @@
   --font-sans: var(--font-dm-sans);
   --font-mono: var(--font-plex-mono);
 
-  --shadow-subtle: 0 1px 2px 0 rgb(25 25 25 / 0.04);
-  --shadow-elevated: 0 8px 24px -8px rgb(25 25 25 / 0.12);
+  /* Sombras en capas (contacto + ambiente): profundidad sin brillo ni halo. */
+  --shadow-subtle: 0 1px 2px 0 rgb(25 25 25 / 0.05);
+  --shadow-card: 0 1px 2px 0 rgb(25 25 25 / 0.04), 0 2px 8px -2px rgb(25 25 25 / 0.05);
+  --shadow-lift: 0 1px 2px 0 rgb(25 25 25 / 0.05), 0 10px 24px -12px rgb(25 25 25 / 0.18);
+  --shadow-elevated: 0 1px 3px 0 rgb(25 25 25 / 0.06), 0 16px 40px -16px rgb(25 25 25 / 0.22);
   --shadow-neu: 6px 6px 14px #e6e6e6, -6px -6px 14px #ffffff;
+
+  /* Curvas de movimiento: salida rápida y asentamiento suave. */
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-in-out-quart: cubic-bezier(0.76, 0, 0.24, 1);
 }
 
 @layer base {
@@ -123,10 +130,24 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
+    font-optical-sizing: auto;
+    text-rendering: optimizeLegibility;
     background-image:
       radial-gradient(1200px 400px at 100% -10%, rgb(132 189 0 / 0.06), transparent 55%),
       linear-gradient(#ffffff, var(--brand-mist));
     background-attachment: fixed;
+  }
+  /* Titulares: interletrado más cerrado conforme crece el tamaño. */
+  h1 {
+    letter-spacing: -0.022em;
+  }
+  h2,
+  h3 {
+    letter-spacing: -0.012em;
+  }
+  ::selection {
+    background: rgb(132 189 0 / 0.28);
+    color: var(--brand-carbon);
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
