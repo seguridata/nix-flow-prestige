@@ -33,7 +33,13 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const res = ctx.getResponse<Response>();
     const req = ctx.getRequest<Request>();
 
-    const { status, error, message } = this.resolve(exception);
+    const resolved = this.resolve(exception);
+    const { status, error } = resolved;
+    // Multer responde «File too large» al pasar el `fileSize` de la ruta: se da en español.
+    const message =
+      status === 413 && resolved.message === 'File too large'
+        ? 'El archivo pasa del tamaño máximo permitido.'
+        : resolved.message;
 
     if (status >= 500) {
       this.log.error(
