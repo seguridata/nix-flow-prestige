@@ -32,6 +32,7 @@ import {
 } from "@/services/signature-requests-service";
 import type { SignatureMethod } from "@/libs/types";
 import { IdScanStep, SshStep, VideoStep } from "@/components/signature/ceremony-steps";
+import { IdentityCheckStep } from "@/components/signature/identity-steps";
 import { SessionChecks } from "@/components/signature/session-checks";
 import { internalCeremonyApi } from "@/services/ceremony-service";
 import { fetchInbox } from "@/services/inbox-service";
@@ -106,6 +107,9 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
   const ceremonyData = ceremony.data;
   const needsOtp = Boolean(ceremonyData && ceremonyData.otpChannel !== "NONE");
   const needsIdScan = Boolean(ceremonyData?.requireIdScan && !ceremonyData.idScan.captured);
+  // Validación de INE (Verificamex) y prueba de vida (Veriff): candados por solicitud, aprobados por el proveedor.
+  const needsIneValidation = Boolean(ceremonyData?.requireIneValidation && ceremonyData.ineValidation?.status !== "APPROVED");
+  const needsLiveness = Boolean(ceremonyData?.requireLiveness && ceremonyData.liveness?.status !== "APPROVED");
 
   // Sesión de firma: passkey y código UNA vez para este documento y los demás que tengas pendientes (tu turno).
   // Al pasar al siguiente documento la sesión se reutiliza y no se vuelve a pedir nada mientras siga vigente.
@@ -201,6 +205,8 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
     passkeyOk &&
     otpOk &&
     !needsIdScan &&
+    !needsIneValidation &&
+    !needsLiveness &&
     (method !== "AUTOGRAFA" || !!stroke) &&
     (method !== "SSH" || sshSignature.includes("BEGIN SSH SIGNATURE")) &&
     (method !== "VIDEOFIRMA" || Boolean(videoChallengeId)) &&
@@ -211,6 +217,10 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
       ? "Cargando los pasos de verificación…"
       : needsIdScan
         ? "Escanea tu INE para continuar."
+        : needsIneValidation
+          ? "Valida tu INE para continuar."
+          : needsLiveness
+            ? "Haz la prueba de vida para continuar."
         : !session?.live
           ? "Preparando la verificación…"
           : !otpOk
@@ -388,6 +398,12 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
                     captured={ceremonyData.idScan.captured}
                     onCaptured={() => void ceremony.refetch()}
                   />
+                ) : null}
+                {ceremonyApi && ceremonyData?.requireIneValidation ? (
+                  <IdentityCheckStep check="ine" view={ceremonyData.ineValidation} api={ceremonyApi} onChange={() => void ceremony.refetch()} />
+                ) : null}
+                {ceremonyApi && ceremonyData?.requireLiveness ? (
+                  <IdentityCheckStep check="liveness" view={ceremonyData.liveness} api={ceremonyApi} onChange={() => void ceremony.refetch()} />
                 ) : null}
 
                 {ceremonyData ? (
