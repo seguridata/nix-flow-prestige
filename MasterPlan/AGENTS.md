@@ -24,7 +24,7 @@ La rama con el endurecimiento es `fix/p1-hardening`. El seguimiento (métodos tr
 
 ## Misión
 
-P1 ya está homologado. El hardening de `fix/p1-hardening` está cerrado en esta rama. No reabras los sprints. P2 (HSM/KMS, NOM-151) no se mezcla aquí. No crees un vendor IdV: no hay contrato y el gate `kycPolicy` se queda.
+P1 ya está homologado. El hardening de `fix/p1-hardening` está cerrado en esta rama. No reabras los sprints. P2 (HSM/KMS, NOM-151) no se mezcla aquí. No crees un vendor IdV para el alta: no hay contrato. (Los candados de firma con Verificamex y Veriff, pedidos por el dueño en dic 2026, están en `VERIFICACION-IDENTIDAD.md`.)
 
 Leer antes de codear:
 
@@ -53,7 +53,7 @@ Leer antes de codear:
 4. En la UI, “firma digital” es el PAdES de `DigitalSignerAdapter`. Un HMAC, un sello visual o la autógrafa no se etiquetan así.  
 5. Toda query de negocio filtra `tenantId`, y ese valor es el slug (el que deja el guard), no el uuid de `TenantMembership`.  
 6. Eventos de auditoría: insert only + `prevHash`. El trigger de inmutabilidad ya está.  
-7. `@Public()` ya usado, y que no se ensancha sin motivo: `GET /operations/health`, `GET /signature-requests/consent`, `GET /signature-requests/capabilities`, el portal `/public/links/:token/*`, `GET /evidence/:manifestId/verify`, y `POST /internal/workflows/*` (ese último solo salta el JWT: lo cierra `WorkerGuard`). No hay webhook IdV.  
+7. `@Public()` ya usado, y que no se ensancha sin motivo: `GET /operations/health`, `GET /signature-requests/consent`, `GET /signature-requests/capabilities`, el portal `/public/links/:token/*`, `GET /evidence/:manifestId/verify`, `POST /internal/workflows/*` (ese último solo salta el JWT: lo cierra `WorkerGuard`) y `POST /idv-hooks/veriff` (webhook de decisión de Veriff: lo cierran la firma HMAC del cuerpo crudo y `x-relay-secret`; ver `VERIFICACION-IDENTIDAD.md`).  
 8. No agregues NOM-151, blockchain ni FIEL en el cierre del hardening.  
 9. Si un cambio rompe el freeze, el cambio se rechaza.
 
@@ -65,7 +65,7 @@ P1 ya se ejecutó. Un cambio nuevo sigue siendo un PR temático. No mezcles el c
 
 ### Adapters
 
-Un proveedor nuevo va detrás de la interfaz que ya existe (`SignerAdapter`, `KeyCustodian`, `IdentityVerifier`, `BiometricEngine`). No crees `backend/bff/src/idv/` ni `IdvSession`: el Sprint 4 dejó el gate en `kycPolicy` sobre `OnboardingCase`. `biometric.adapter.ts` es un método de ceremonia, no el puerto de identidad.
+Un proveedor nuevo va detrás de la interfaz que ya existe (`SignerAdapter`, `KeyCustodian`, `IdentityVerifier`, `BiometricEngine`). No crees `backend/bff/src/idv/` ni `IdvSession`: el Sprint 4 dejó el gate en `kycPolicy` sobre `OnboardingCase`. Excepción pedida por el dueño (dic 2026): validación de INE (Verificamex) y prueba de vida (Veriff) como candados de la firma, en `backend/bff/src/ceremony/idv/` (ver `VERIFICACION-IDENTIDAD.md`). `biometric.adapter.ts` es un método de ceremonia, no el puerto de identidad.
 
 ### Tokens
 

@@ -95,6 +95,21 @@ x-bff-env: &bff-env
   MULTILATERAL_PASSWORD: ${MULTILATERAL_PASSWORD:-}
   MULTILATERAL_STATUS_BASE_URL: ${MULTILATERAL_STATUS_BASE_URL:-}
   MULTILATERAL_TIMEOUT_MS: ${MULTILATERAL_TIMEOUT_MS:-15000}
+  # Verificación de identidad con proveedor (MasterPlan/VERIFICACION-IDENTIDAD.md): validación de INE (Verificamex) y
+  # prueba de vida (Veriff). Sin sus variables el proveedor queda apagado. Las llaves solo viven en prestige.env.
+  IDV_FORBIDDEN_DOMAINS: ${IDV_FORBIDDEN_DOMAINS:-seguridata}
+  IDV_RELAY_URL: ${IDV_RELAY_URL:-}
+  IDV_RELAY_TOKEN: ${IDV_RELAY_TOKEN:-}
+  IDV_RELAY_INBOUND_SECRET: ${IDV_RELAY_INBOUND_SECRET:-}
+  IDV_ALIAS_EMAIL_DOMAIN: ${IDV_ALIAS_EMAIL_DOMAIN:-}
+  IDV_RETURN_URL: ${IDV_RETURN_URL:-}
+  VERIFICAMEX_API_KEY: ${VERIFICAMEX_API_KEY:-}
+  VERIFICAMEX_API_URL: ${VERIFICAMEX_API_URL:-}
+  VERIFICAMEX_COMPANY_ID: ${VERIFICAMEX_COMPANY_ID:-}
+  VERIFF_API_KEY: ${VERIFF_API_KEY:-}
+  VERIFF_SHARED_SECRET: ${VERIFF_SHARED_SECRET:-}
+  VERIFF_BASE_URL: ${VERIFF_BASE_URL:-}
+  VERIFF_MODE: ${VERIFF_MODE:-api}
   # Constancia NOM-151 de SeguriData para CUALQUIER método (backend/bff/src/signing/nom151). Vacío = apagada; la firma
   # avanzada sigue trayendo la suya de SeguriSign. Las credenciales solo viven en prestige.env.
   NOM151_URL: ${NOM151_URL:-}
