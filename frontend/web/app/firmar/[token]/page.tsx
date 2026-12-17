@@ -25,6 +25,7 @@ import { runMultilateralSign } from "@/libs/multilateral-flow";
 import { describeRule, remainingAfterSign } from "@/libs/method-rule";
 import type { SignatureMethod } from "@/libs/types";
 import { IdScanStep, SshStep, VideoStep } from "@/components/signature/ceremony-steps";
+import { IdentityCheckStep } from "@/components/signature/identity-steps";
 import { SessionChecks } from "@/components/signature/session-checks";
 import { useSigningSession, type SigningSessionHandle } from "@/hooks/use-signing-session";
 import { isSessionGone, publicSigningSessionApi, sessionSatisfies } from "@/services/signing-session-service";
@@ -109,6 +110,9 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
   const ceremonyData = ceremonyQuery.data;
   const needsOtp = Boolean(ceremonyData && ceremonyData.otpChannel !== "NONE");
   const needsIdScan = Boolean(ceremonyData?.requireIdScan && !ceremonyData.idScan.captured);
+  // Validación de INE (Verificamex) y prueba de vida (Veriff): candados por solicitud, aprobados por el proveedor.
+  const needsIneValidation = Boolean(ceremonyData?.requireIneValidation && ceremonyData.ineValidation?.status !== "APPROVED");
+  const needsLiveness = Boolean(ceremonyData?.requireLiveness && ceremonyData.liveness?.status !== "APPROVED");
 
   const sessionApi = useMemo(() => publicSigningSessionApi(token), [token]);
   const signingSession = useSigningSession({
@@ -287,6 +291,10 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       ? "Cargando los pasos de verificación…"
       : needsIdScan
         ? "Escanea tu INE para continuar."
+        : needsIneValidation
+          ? "Valida tu INE para continuar."
+          : needsLiveness
+            ? "Haz la prueba de vida para continuar."
         : !session?.live && (needsOtp || needsPasskey)
           ? "Preparando la verificación…"
           : !otpSatisfied
@@ -588,6 +596,12 @@ function SignStep({
 
       {status?.requireIdScan ? (
         <IdScanStep capture={(front, back) => ceremony.api.captureId(front, back)} captured={status.idScan.captured} onCaptured={ceremony.refetch} />
+      ) : null}
+      {status?.requireIneValidation ? (
+        <IdentityCheckStep check="ine" view={status.ineValidation} api={ceremony.api} onChange={ceremony.refetch} />
+      ) : null}
+      {status?.requireLiveness ? (
+        <IdentityCheckStep check="liveness" view={status.liveness} api={ceremony.api} onChange={ceremony.refetch} />
       ) : null}
 
 

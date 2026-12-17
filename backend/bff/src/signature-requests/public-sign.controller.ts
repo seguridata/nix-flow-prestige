@@ -15,6 +15,7 @@ import {
   UploadedFiles,
   UseInterceptors,
   Optional,
+  ParseEnumPipe,
 } from '@nestjs/common';
 import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -31,6 +32,7 @@ import { allowedMethodsForSigner, effectiveRule, pendingSteps } from './method-r
 import { SignatureRequestsService } from './signature-requests.service';
 import {
   ConsentAcceptDto,
+  IdentityStartDto,
   MultilateralBeginDto,
   OtpVerifyDto,
   PasskeyFinishDto,
@@ -40,7 +42,8 @@ import {
   VideoUploadDto,
   multilateralFrom,
 } from './dto';
-import { SignatureCeremonyService } from './signature-ceremony.service';
+import { IDENTITY_CHECKS, SignatureCeremonyService, type IdentityCheck } from './signature-ceremony.service';
+import { IDV_IMAGE_MAX_BYTES, IDV_MAX_FACE_FRAMES } from '../ceremony/idv/identity-verification.service';
 import { SigningSessionService } from './signing-session.service';
 import { TenantBrandingService } from '../tenant-branding/tenant-branding.service';
 import { DEFAULT_BRANDING } from '../tenant-branding/tenant-branding';
@@ -141,6 +144,8 @@ export class PublicSignController {
       requirePasskey: request?.requirePasskey ?? false,
       otpChannel: request?.otpChannel ?? 'NONE',
       requireIdScan: request?.requireIdScan ?? false,
+      requireIneValidation: request?.requireIneValidation ?? false,
+      requireLiveness: request?.requireLiveness ?? false,
       /** Marca del tenant que envía (nombre, colores, logo y contacto) para el portal. */
       branding: this.branding ? await this.branding.get(request?.tenantId) : { ...DEFAULT_BRANDING },
     };
@@ -181,6 +186,31 @@ export class PublicSignController {
     const l = await this.signingLink(token);
     return runWithTenant(l.tenantId, () =>
       this.ceremony.captureId(l.signatureRequestId, l.tenantId, l.signerId, { front: files?.front?.[0]?.buffer, back: files?.back?.[0]?.buffer }),
+    );
+  }
+
+  /** Validación de INE (`ine`, Verificamex) o prueba de vida (`liveness`, Veriff) del firmante del enlace. */
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':token/identity/:check/start')
+  async identityStart(
+    @Param('token') token: string,
+    @Param('check', new ParseEnumPipe(IDENTITY_CHECKS)) check: IdentityCheck,
+    @Body() body: IdentityStartDto,
+  ) {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, () => this.ceremony.identityStart(l.signatureRequestId, l.tenantId, l.signerId, check, body.restart ?? false));
+  }
+
+  /** Prueba de vida en modo api: 2 a 5 tomas de la cara (multipart `face`). */
+  @Public()
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @Post(':token/identity/liveness/capture')
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'face', maxCount: IDV_MAX_FACE_FRAMES }], { limits: { fileSize: IDV_IMAGE_MAX_BYTES } }))
+  async livenessCapture(@Param('token') token: string, @UploadedFiles() files: { face?: Express.Multer.File[] }) {
+    const l = await this.signingLink(token);
+    return runWithTenant(l.tenantId, () =>
+      this.ceremony.livenessCapture(l.signatureRequestId, l.tenantId, l.signerId, (files?.face ?? []).map((f) => f.buffer)),
     );
   }
 

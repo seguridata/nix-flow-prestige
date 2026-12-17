@@ -8,15 +8,30 @@ import { SshKeysService } from './ssh/ssh-keys.service';
 import { VideoSignService } from './video/video-sign.service';
 import { Transcriber } from './video/transcriber';
 import { MeSecurityController } from './me-security.controller';
+import { IdentityVerificationService } from './idv/identity-verification.service';
+import { VeriffClient } from './idv/veriff.client';
+import { VerificamexClient } from './idv/verificamex.client';
+import { IdvHooksController } from './idv/idv-hooks.controller';
 
 /**
  * Verificaciones y pruebas de ceremonia de firma: OTP (correo / TOTP), escaneo de INE, llaves SSH, videofirma y
- * las pruebas que entran al manifiesto de evidencia.
+ * las pruebas que entran al manifiesto de evidencia. Verificación de identidad con proveedor (Verificamex, Veriff).
  */
 @Module({
   imports: [NotificationsModule],
-  controllers: [MeSecurityController],
-  providers: [OtpService, TotpEnrollmentService, IdCaptureService, CeremonyProofsService, SshKeysService, VideoSignService, Transcriber],
-  exports: [OtpService, TotpEnrollmentService, IdCaptureService, CeremonyProofsService, SshKeysService, VideoSignService, Transcriber],
+  controllers: [MeSecurityController, IdvHooksController],
+  providers: [
+    OtpService,
+    TotpEnrollmentService,
+    IdCaptureService,
+    CeremonyProofsService,
+    SshKeysService,
+    VideoSignService,
+    Transcriber,
+    IdentityVerificationService,
+    VeriffClient,
+    VerificamexClient,
+  ],
+  exports: [OtpService, TotpEnrollmentService, IdCaptureService, CeremonyProofsService, SshKeysService, VideoSignService, Transcriber, IdentityVerificationService],
 })
 export class CeremonyModule {}

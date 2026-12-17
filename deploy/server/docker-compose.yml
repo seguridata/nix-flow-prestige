@@ -67,6 +67,9 @@ x-bff-env: &bff-env
   TSA_POLICY_OID: ${TSA_POLICY_OID:-}
   # Raíz e intermedias de la TSA en PEM, dentro del volumen de la PKI (p. ej. ./pki/tsa-trust.pem).
   TSA_TRUST_PEM_FILE: ${TSA_TRUST_PEM_FILE:-}
+  # Vacío = obligatorio en producción. false SOLO en el servidor de pruebas: los expedientes se cierran sin RFC 3161
+  # y ya no se sellan después (el manifiesto no se regenera).
+  TSA_REQUIRED: ${TSA_REQUIRED:-}
   MAIL_FROM: ${MAIL_FROM:-Prestige <no-reply@seguridata.site>}
   SMTP_HOST: ${SMTP_HOST:-}
   SMTP_PORT: ${SMTP_PORT:-587}
@@ -95,6 +98,21 @@ x-bff-env: &bff-env
   MULTILATERAL_PASSWORD: ${MULTILATERAL_PASSWORD:-}
   MULTILATERAL_STATUS_BASE_URL: ${MULTILATERAL_STATUS_BASE_URL:-}
   MULTILATERAL_TIMEOUT_MS: ${MULTILATERAL_TIMEOUT_MS:-15000}
+  # Verificación de identidad con proveedor (MasterPlan/VERIFICACION-IDENTIDAD.md): validación de INE (Verificamex) y
+  # prueba de vida (Veriff). Sin sus variables el proveedor queda apagado. Las llaves solo viven en prestige.env.
+  IDV_FORBIDDEN_DOMAINS: ${IDV_FORBIDDEN_DOMAINS:-seguridata}
+  IDV_RELAY_URL: ${IDV_RELAY_URL:-}
+  IDV_RELAY_TOKEN: ${IDV_RELAY_TOKEN:-}
+  IDV_RELAY_INBOUND_SECRET: ${IDV_RELAY_INBOUND_SECRET:-}
+  IDV_ALIAS_EMAIL_DOMAIN: ${IDV_ALIAS_EMAIL_DOMAIN:-}
+  IDV_RETURN_URL: ${IDV_RETURN_URL:-}
+  VERIFICAMEX_API_KEY: ${VERIFICAMEX_API_KEY:-}
+  VERIFICAMEX_API_URL: ${VERIFICAMEX_API_URL:-}
+  VERIFICAMEX_COMPANY_ID: ${VERIFICAMEX_COMPANY_ID:-}
+  VERIFF_API_KEY: ${VERIFF_API_KEY:-}
+  VERIFF_SHARED_SECRET: ${VERIFF_SHARED_SECRET:-}
+  VERIFF_BASE_URL: ${VERIFF_BASE_URL:-}
+  VERIFF_MODE: ${VERIFF_MODE:-api}
   # Constancia NOM-151 de SeguriData para CUALQUIER método (backend/bff/src/signing/nom151). Vacío = apagada; la firma
   # avanzada sigue trayendo la suya de SeguriSign. Las credenciales solo viven en prestige.env.
   NOM151_URL: ${NOM151_URL:-}

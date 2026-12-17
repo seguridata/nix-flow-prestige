@@ -65,6 +65,11 @@ async function bootstrap() {
     /json/i.test(String(req.headers['content-type'] ?? ''));
   app.useBodyParser('json', { limit: importLimit, type: (req: Parameters<typeof isLookupImport>[0]) => isLookupImport(req) });
 
+  // Webhook de Veriff: cuerpo CRUDO (Buffer) para verificar la firma HMAC byte a byte. Solo esa ruta.
+  const isIdvHook = (req: { method?: string; url?: string; originalUrl?: string }) =>
+    req.method === 'POST' && /^\/idv-hooks\/veriff\/?(\?|$)/.test(req.originalUrl ?? req.url ?? '');
+  app.useBodyParser('raw', { limit: '1mb', type: (req: Parameters<typeof isIdvHook>[0]) => isIdvHook(req) });
+
   const bodyLimit = process.env.BODY_LIMIT ?? '2mb';
   app.useBodyParser('json', { limit: bodyLimit });
   app.useBodyParser('urlencoded', { limit: bodyLimit, extended: true });

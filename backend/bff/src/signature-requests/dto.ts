@@ -104,6 +104,14 @@ export class CreateSignatureRequestDto {
   /** Exige escanear la INE (frente y reverso) antes de firmar; se guarda como evidencia sin validar. */
   @IsOptional() @Transform(toBool) @IsBoolean()
   requireIdScan?: boolean;
+
+  /** Exige validar la INE con Verificamex (lectura, lista nominal y RENAPO) antes de firmar. */
+  @IsOptional() @Transform(toBool) @IsBoolean()
+  requireIneValidation?: boolean;
+
+  /** Exige la prueba de vida con Veriff antes de firmar. */
+  @IsOptional() @Transform(toBool) @IsBoolean()
+  requireLiveness?: boolean;
 }
 
 /** Cuerpo de `POST /signature-requests/:id/actions/sign` (multipart o JSON). El firmante sale del token. */
@@ -171,6 +179,12 @@ export class SessionOtpVerifyDto extends OtpVerifyDto {
 }
 
 /** Video de la videofirma (multipart: campo `file`) y el reto de frase al que responde. */
+/** `POST .../identity/:check/start`: `restart` reabre el enlace alojado si el firmante lo perdió. */
+export class IdentityStartDto {
+  @IsOptional() @Transform(toBool) @IsBoolean()
+  restart?: boolean;
+}
+
 export class VideoUploadDto {
   @IsString() @MinLength(1) @MaxLength(200)
   challengeId!: string;

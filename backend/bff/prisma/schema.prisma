@@ -108,6 +108,13 @@ enum OtpChannel {
   TOTP
 }
 
+/// Proveedor externo de una verificación de identidad (ADR-009: verificación, no firma).
+/// VERIFICAMEX: validación de la INE (lectura, lista nominal, RENAPO). VERIFF: prueba de vida.
+enum IdentityProvider {
+  VERIFICAMEX
+  VERIFF
+}
+
 enum SigningOrder {
   SECUENCIAL
   PARALELO
@@ -143,6 +150,10 @@ model SignatureRequest {
   otpChannel      OtpChannel        @default(NONE)
   /// Exige capturar la INE (frente y reverso) antes de firmar. Se guarda cifrada como evidencia SIN validar.
   requireIdScan   Boolean           @default(false)
+  /// Exige validar la INE con Verificamex antes de firmar (lectura, lista nominal y RENAPO).
+  requireIneValidation Boolean      @default(false)
+  /// Exige la prueba de vida con Veriff antes de firmar.
+  requireLiveness      Boolean      @default(false)
   /// Código público del verificador (QR del PDF). Aleatorio, no revela el id interno.
   verificationCode String?          @unique
   /// Firma multilateral — id del proceso en el servicio remoto (uno por solicitud, se crea con el primer firmante).
@@ -1034,6 +1045,38 @@ model SignerIdCapture {
 
   @@unique([signatureRequestId, signerId])
   @@index([tenantId])
+}
+
+/// Verificación de identidad de un firmante con un proveedor externo. Una fila por intento; basta una APPROVED.
+/// El resultado del proveedor (datos de la INE, RENAPO, decisión) es PII: va cifrado en storage, nunca en columnas.
+model SignerIdentityVerification {
+  id                  String           @id @default(uuid())
+  tenantId            String
+  signatureRequestId  String
+  signerId            String
+  provider            IdentityProvider
+  /// Veriff: id de sesión. Verificamex: id del flujo de firmado.
+  providerRef         String
+  /// Verificamex: id del firmante y del documento en su plataforma.
+  providerSignerRef   String?
+  providerDocumentRef String?
+  /// Referencia opaca que se manda al proveedor (vendorData / alias): no revela ids internos ni dominios.
+  publicRef           String           @unique
+  /// CREATED | SUBMITTED | APPROVED | DECLINED | RESUBMIT | EXPIRED | ERROR
+  status              String           @default("CREATED")
+  decisionCode        String?
+  reason              String?
+  tries               Int              @default(1)
+  resultObjectKey     String?
+  resultEnc           Json?
+  resultSha256        String?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  decidedAt           DateTime?
+
+  @@unique([provider, providerRef])
+  @@index([tenantId])
+  @@index([signatureRequestId, signerId])
 }
 
 /// Videofirma: frase aleatoria que el firmante debe leer. Un reto por intento; se gasta al firmar.

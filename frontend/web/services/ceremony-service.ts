@@ -2,6 +2,23 @@ import { apiClient } from "./api-client";
 import { PublicLinkError } from "./public-sign-service";
 import type { OtpChannel } from "@/libs/types";
 
+/** Verificación de identidad con proveedor: `ine` (Verificamex) o `liveness` (Veriff, prueba de vida). */
+export type IdentityCheck = "ine" | "liveness";
+export type IdentityStatus = "CREATED" | "SUBMITTED" | "APPROVED" | "DECLINED" | "RESUBMIT" | "EXPIRED" | "ERROR";
+
+export interface IdentityView {
+  provider: "VERIFICAMEX" | "VERIFF";
+  status: IdentityStatus | null;
+  /** Enlace alojado del proveedor: se abre en pestaña nueva y sin Referer. */
+  url: string | null;
+  /** Prueba de vida en nuestra pantalla: faltan las tomas de la cara. */
+  needsCapture: boolean;
+  reason: string | null;
+  tries: number;
+  canRetry: boolean;
+  decidedAt: string | null;
+}
+
 /** Lo que exige la solicitud antes de firmar y lo que ya cumplió el firmante (`GET .../ceremony`). */
 export interface CeremonyStatus {
   otpChannel: OtpChannel;
@@ -12,6 +29,10 @@ export interface CeremonyStatus {
   requireIdScan: boolean;
   idScan: { captured: boolean; capturedAt: string | null; validated: boolean };
   requirePasskey: boolean;
+  requireIneValidation?: boolean;
+  ineValidation?: IdentityView | null;
+  requireLiveness?: boolean;
+  liveness?: IdentityView | null;
   /** Método SSH: mensaje exacto a firmar con `ssh-keygen -Y sign`. */
   ssh: { namespace: string; message: string } | null;
   /** Método VIDEOFIRMA: hay servicio de transcripción configurado. */
@@ -45,6 +66,14 @@ export interface CeremonyApi {
   captureId(front: Blob, back: Blob): Promise<{ capturedAt: string; validated: false }>;
   videoBegin(): Promise<VideoChallenge>;
   videoUpload(challengeId: string, video: Blob): Promise<VideoResult>;
+  identityStart(check: IdentityCheck, restart?: boolean): Promise<IdentityView>;
+  livenessCapture(faces: Blob[]): Promise<IdentityView>;
+}
+
+function facesForm(faces: Blob[]) {
+  const form = new FormData();
+  faces.forEach((f, i) => form.append("face", f, `toma-${i + 1}.jpg`));
+  return form;
 }
 
 function idForm(front: Blob, back: Blob) {
@@ -71,6 +100,8 @@ export function internalCeremonyApi(requestId: string): CeremonyApi {
     captureId: (front, back) => apiClient.post(`${base}/id-capture`, idForm(front, back)),
     videoBegin: () => apiClient.post<VideoChallenge>(`${base}/video/begin`, {}),
     videoUpload: (challengeId, video) => apiClient.post<VideoResult>(`${base}/video/upload`, videoForm(challengeId, video)),
+    identityStart: (check, restart) => apiClient.post<IdentityView>(`${base}/identity/${check}/start`, { restart: Boolean(restart) }),
+    livenessCapture: (faces) => apiClient.post<IdentityView>(`${base}/identity/liveness/capture`, facesForm(faces)),
   };
 }
 
@@ -105,5 +136,7 @@ export function publicCeremonyApi(token: string): CeremonyApi {
     captureId: (front, back) => post("id-capture", idForm(front, back)),
     videoBegin: () => post<VideoChallenge>("video/begin"),
     videoUpload: (challengeId, video) => post<VideoResult>("video/upload", videoForm(challengeId, video)),
+    identityStart: (check, restart) => post<IdentityView>(`identity/${check}/start`, JSON.stringify({ restart: Boolean(restart) }), true),
+    livenessCapture: (faces) => post<IdentityView>("identity/liveness/capture", facesForm(faces)),
   };
 }
