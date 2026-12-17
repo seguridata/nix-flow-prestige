@@ -5,7 +5,7 @@ Prestige: de cada proveedor solo se consume una verificación.
 
 | Candado | Campo | Proveedor | Qué se consume |
 |---|---|---|---|
-| Validación de INE | `requireIneValidation` | Verificamex | Lectura de la INE, lista nominal y RENAPO |
+| Validación de INE | `requireIneValidation` | Verificamex (API de identidad) | OCR de la INE, comparación facial con selfie, lista nominal y RENAPO |
 | Prueba de vida | `requireLiveness` | Veriff | Biometric Liveness (decisión aprobada / rechazada) |
 
 Se eligen al enviar (`/new`). Un proveedor sin configuración queda **apagado**: no se ofrece, crear la solicitud con
@@ -13,12 +13,14 @@ Se eligen al enviar (`/new`). Un proveedor sin configuración queda **apagado**:
 
 ## Flujo del firmante
 
-- **INE (Verificamex).** `POST …/identity/ine/start` crea, para ese firmante, un documento en Verificamex con
-  notificaciones apagadas, sin marca y solo firma `VERIFICAMEX`, sube una **constancia propia** (referencia opaca +
-  SHA-256 del documento; el documento real nunca sale) y abre el flujo biométrico. El firmante valida en su página
-  (pestaña nueva, `rel="noopener noreferrer"`). El estado se consulta (`GET …/signature_flows/{id}`):
-  `COMPLETED` = aprobada; `ERROR` antes del tercer intento = repetir (`/retry`); al tercero = rechazada. **No se llama
-  a `/v1/sign`**: no se firma nada en su plataforma.
+- **INE (Verificamex, API de identidad).** `POST …/identity/ine/start` abre un intento; el firmante toma en NUESTRA
+  pantalla el frente y el reverso de su INE y una selfie, y `POST …/identity/ine/capture` (multipart `front`, `back`,
+  `selfie`) las manda en una sola llamada a `POST https://api.verificamex.com/identity/v2/validations/basic`
+  (`Authorization: Bearer`). Verificamex responde en esa misma llamada con el veredicto (`data.status`), la lectura OCR,
+  cada revisión (`documentVerifications`, incluida `Biometrics_FaceMatching`) y una URL firmada del certificado PDF que
+  caduca en 1 hora: el BFF lo descarga en el momento. `true` = aprobada; `false` = repetir las fotos, hasta 3 intentos
+  por firmante y solicitud (al tercero, rechazada). Un fallo sin veredicto (red, token) no gasta intento. Cada
+  validación cuesta 20 tokens de la cuenta de Verificamex. El navegador no habla con Verificamex.
 - **Prueba de vida (Veriff).** Modo `api` (por defecto): la cámara la abre nuestra pantalla, se toman 3 fotos de la
   cara y el BFF las sube (`POST /sessions/{id}/media`, `face`) y envía (`PATCH submitted`). Modo `hosted`: se abre su
   flujo web en otra pestaña y regresa a la página neutra del relay. La decisión llega por webhook firmado (HMAC del
@@ -33,7 +35,8 @@ Se eligen al enviar (`/new`). Un proveedor sin configuración queda **apagado**:
   (`publicRef`, `vendorData`, `endUserId`) es opaca.
 - El resultado del proveedor (INE, RENAPO, decisión) es PII: va **cifrado** en storage
   (`evidence/<tenant>/idv/…json`), nunca en columnas; su SHA-256 entra a la bitácora con `IDENTITY_VERIFIED` o
-  `IDENTITY_VERIFICATION_FAILED`. Las fotos de la prueba de vida no se guardan: solo su SHA-256.
+  `IDENTITY_VERIFICATION_FAILED`. Las fotos (INE, selfie, prueba de vida) no se guardan aquí: solo su SHA-256. El certificado PDF de Verificamex
+  va dentro del JSON cifrado.
 - La exportación del tenant incluye el JSON descifrado en `archivos/verificaciones-identidad/`.
 
 ## Que los proveedores no vean el dominio de la empresa
@@ -45,19 +48,18 @@ Se eligen al enviar (`/new`). Un proveedor sin configuración queda **apagado**:
    dominio del relay (uno propio aparte o un `*.vercel.app`), no los del servidor. Solo reenvía a los hosts permitidos.
 3. **Webhook de Veriff:** en el portal de Veriff se registra `https://<relay>/in/veriff`; el relay lo reenvía crudo al
    BFF (`/idv-hooks/veriff`) con `x-relay-secret`.
-4. **Navegador:** en modo `api` el navegador del firmante no habla con Veriff. Los enlaces alojados (Verificamex, o
-   Veriff hosted) se abren en pestaña nueva sin Referer; una navegación así no manda `Origin`. La página de regreso de
+4. **Navegador:** el navegador del firmante no habla con Verificamex ni, en modo `api`, con Veriff. El enlace alojado de
+   Veriff hosted se abren en pestaña nueva sin Referer; una navegación así no manda `Origin`. La página de regreso de
    Veriff hosted es `https://<relay>/listo`.
-5. **Datos del firmante:** a Verificamex se le registra un correo **alias** en `IDV_ALIAS_EMAIL_DOMAIN` (notificaciones
-   apagadas) y su nombre; nunca el correo real. A Veriff no se le manda nombre ni correo.
+5. **Datos del firmante:** a Verificamex solo le llegan las fotos (INE y selfie); ni nombre ni correo. A Veriff tampoco.
 6. Lo que esto **no** cubre: la cuenta contratada con cada proveedor. Si el contrato y la cuenta están a nombre de la
    empresa, el proveedor sabe para quién trabaja.
 
 ## Lo que falta de fuera
 
-- Verificamex: API key de pruebas (`id:secret`), URL de la API de pruebas y `company_id`. Su especificación no fija la
-  forma de las respuestas ni el nombre del campo con el enlace alojado: se aceptan las formas comunes y, si no aparece
-  el enlace, se responde 502 `VERIFICAMEX_NO_LINK`. Confirmarlo con la llave de pruebas.
+- Verificamex: token de su API de identidad (`VERIFICAMEX_API_KEY`). No tiene ambiente de pruebas: cada validación
+  consume tokens. Con relay, `RELAY_ALLOW_VERIFICAMEX` debe incluir `api.verificamex.com` y `storage.googleapis.com`
+  (certificado PDF).
 - Veriff: integración de **Biometric Liveness** (separada; la configura su Solutions Engineer), API key, llave secreta
   compartida y Base URL. Veriff marca esa solución como *legacy* y recomienda *Presence Verification*, que solo existe en
   su SDK/flujo web: con ella se usa `VERIFF_MODE=hosted`.

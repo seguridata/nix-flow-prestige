@@ -23,11 +23,15 @@ function setup(opts: { veriffMode?: 'api' | 'hosted'; veriffConfigured?: boolean
     ),
   };
   const verificamex = {
-    problem: opts.vmxConfigured === false ? 'faltan VERIFICAMEX_API_KEY' : null,
-    createSignerDocument: vi.fn(async () => ({ documentId: 'd1', signatureId: 'sig-1' })),
-    createFlow: vi.fn(async () => ({ flowId: 'flow-1', status: 'ON_HOLD', tries: 1, url: 'https://valida.vmx.example/x', errorMessage: null, details: null, raw: {} })),
-    getFlow: vi.fn(async () => ({ flowId: 'flow-1', status: 'COMPLETED', tries: 1, url: null, errorMessage: null, details: { renapo: { ok: true } }, raw: {} })),
-    retry: vi.fn(),
+    problem: opts.vmxConfigured === false ? 'falta VERIFICAMEX_API_KEY' : null,
+    validateIne: vi.fn(async () => ({
+      uuid: 'vmx-1',
+      approved: true,
+      message: null,
+      failed: [] as string[],
+      certificate: Buffer.from('%PDF-1.7'),
+      raw: { dataOcr: {} },
+    })),
   };
   const prisma = { signerIdentityVerification: rows };
   const svc = new IdentityVerificationService(prisma as never, storage as never, collab as never, veriff as never, verificamex as never);
@@ -79,17 +83,41 @@ describe('IdentityVerificationService', () => {
     await expect(s.svc.submitVeriffCapture({ ...SCOPE, faces: [JPG, JPG] })).rejects.toThrow(/hosted/);
   });
 
-  it('INE con Verificamex: constancia (no el documento), enlace, y COMPLETED aprueba al consultar', async () => {
+  it('INE con Verificamex: fotos en nuestra pantalla, una llamada y el veredicto abre el candado', async () => {
     const s = setup();
     const started = await s.svc.start({ ...SCOPE, provider: 'VERIFICAMEX', signerName: 'María', documentHash: 'a'.repeat(64) });
-    expect(started).toMatchObject({ status: 'CREATED', url: 'https://valida.vmx.example/x' });
-    const doc = s.verificamex.createSignerDocument.mock.calls[0] as unknown as [{ pdf: Buffer; name: string }];
-    expect(doc[0].pdf.toString('latin1')).toMatch(/^%PDF-/);
-    expect(s.rows.rows[0]).toMatchObject({ providerRef: 'flow-1', providerSignerRef: 'sig-1', providerDocumentRef: 'd1' });
-
-    const st = await s.svc.status({ ...SCOPE, provider: 'VERIFICAMEX' });
-    expect(st.status).toBe('APPROVED');
-    expect(s.collab.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'IDENTITY_VERIFIED', payload: expect.objectContaining({ provider: 'VERIFICAMEX' }) }));
+    expect(started).toMatchObject({ status: 'CREATED', needsCapture: true, url: null, canRetry: false });
+    await expect(s.svc.submitIneCapture({ ...SCOPE, front: JPG, back: JPG })).rejects.toThrow(/selfie/);
+    const done = await s.svc.submitIneCapture({ ...SCOPE, front: JPG, back: JPG, selfie: JPG });
+    expect(done.status).toBe('APPROVED');
+    expect(s.verificamex.validateIne).toHaveBeenCalledTimes(1);
+    expect(s.rows.rows[0]).toMatchObject({ providerRef: 'vmx-1', status: 'APPROVED', decisionCode: 'APPROVED' });
+    const stored = s.storage.putObject.mock.calls[0] as unknown as [{ bytes: Buffer }];
+    expect(JSON.parse(stored[0].bytes.toString('utf8')).result.certificatePdfBase64).toBe(Buffer.from('%PDF-1.7').toString('base64'));
+    expect(s.collab.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'IDENTITY_VERIFICATION_SUBMITTED', payload: expect.objectContaining({ selfieSha256: expect.any(String) }) }));
     await expect(s.svc.assertApproved({ signerIdentityVerification: s.rows } as never, { ...SCOPE, provider: 'VERIFICAMEX' })).resolves.toBeUndefined();
+    // No se vuelve a pagar una validación ya enviada.
+    await expect(s.svc.submitIneCapture({ ...SCOPE, front: JPG, back: JPG, selfie: JPG })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('INE rechazada: se repite hasta 3 intentos; un error del proveedor no gasta intento', async () => {
+    const s = setup();
+    s.verificamex.validateIne.mockResolvedValue({ uuid: 'vmx-x', approved: false, message: 'Rostro no coincide', failed: ['Comprobación Facial'], certificate: null, raw: {} });
+    await s.svc.start({ ...SCOPE, provider: 'VERIFICAMEX', signerName: 'María', documentHash: 'h' });
+    let v = await s.svc.submitIneCapture({ ...SCOPE, front: JPG, back: JPG, selfie: JPG });
+    expect(v).toMatchObject({ status: 'RESUBMIT', canRetry: true, tries: 1 });
+    expect(v.reason).toMatch(/Rostro no coincide.*Comprobación Facial/);
+
+    s.verificamex.validateIne.mockRejectedValueOnce(new Error('Verificamex rechazó el token'));
+    await s.svc.start({ ...SCOPE, provider: 'VERIFICAMEX', signerName: 'María', documentHash: 'h' });
+    v = await s.svc.submitIneCapture({ ...SCOPE, front: JPG, back: JPG, selfie: JPG });
+    expect(v).toMatchObject({ status: 'ERROR', tries: 2, canRetry: true });
+    v = await s.svc.start({ ...SCOPE, provider: 'VERIFICAMEX', signerName: 'María', documentHash: 'h' });
+    expect(v).toMatchObject({ status: 'CREATED', tries: 2 });
+    v = await s.svc.submitIneCapture({ ...SCOPE, front: JPG, back: JPG, selfie: JPG });
+    await s.svc.start({ ...SCOPE, provider: 'VERIFICAMEX', signerName: 'María', documentHash: 'h' });
+    v = await s.svc.submitIneCapture({ ...SCOPE, front: JPG, back: JPG, selfie: JPG });
+    expect(v).toMatchObject({ status: 'DECLINED', tries: 3, canRetry: false });
+    await expect(s.svc.start({ ...SCOPE, provider: 'VERIFICAMEX', signerName: 'María', documentHash: 'h' })).rejects.toMatchObject({ response: { error: 'INE_TRIES_EXHAUSTED' } });
   });
 });
