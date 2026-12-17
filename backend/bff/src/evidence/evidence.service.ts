@@ -20,6 +20,7 @@ import { SshSigError, verifySshSignature } from '../ceremony/ssh/sshsig';
 import { verificationUrl } from '../signature-requests/verification-url';
 import { renderEvidenceCertificate, type CertificateSigner } from './evidence-certificate';
 import { describeTimestamp, type TimestampDescription } from './timestamp-describe';
+import type { RevocationResult } from '../signing/revocation/ocsp';
 
 /** Prueba de ceremonia tal como entra al cuerpo firmado del manifiesto. */
 export interface CeremonyEntry {
@@ -88,6 +89,8 @@ interface SignatureEntry {
   signedAt: string;
   /** Fase B — sello RFC 3161 de este evento de firma (si la TSA respondió). */
   eventTimestamp?: { provider: string; tokenHash: string; issuedAt: string };
+  /** Estado de revocación del certificado al firmar (OCSP firmado o el motivo de que no lo haya). */
+  revocation?: RevocationResult;
 }
 
 const INCLUDE_FOR_MANIFEST = {
@@ -198,6 +201,8 @@ export class EvidenceService {
             .digest('hex'),
         signedAt: signer.signedAt.toISOString(),
         eventTimestamp: (meta.eventTimestamp as SignatureEntry['eventTimestamp']) ?? undefined,
+        // Solo si la hay: los manifiestos sin revocación conservan exactamente su cuerpo firmado.
+        ...(meta.revocation ? { revocation: meta.revocation as RevocationResult } : {}),
       };
     });
 
@@ -735,6 +740,7 @@ export class EvidenceService {
         provider: s.provider,
         signatureHash: s.signatureHash,
         certificate: s.certificate,
+        revocation: s.revocation,
         eventTimestamp: s.eventTimestamp ? { ...s.eventTimestamp, detail: describe(tokenBySigner.get(s.signerId)) } : undefined,
       };
     });
@@ -928,6 +934,12 @@ export class EvidenceService {
       const data = (p.data ?? {}) as Record<string, unknown>;
       if (typeof data.constancia !== 'string') continue;
       files.push({ path: `nom151/constancia-${safe(String(data.multilateralProcessId ?? p.id))}.tsr`, content: Buffer.from(data.constancia, 'base64') });
+    }
+
+    // Respuestas OCSP firmadas de cada certificado al firmar: se verifican con `openssl ocsp -respin <archivo> -resp_text`.
+    for (const sig of (m.signatures as unknown as SignatureEntry[]) ?? []) {
+      if (sig.revocation?.method !== 'OCSP') continue;
+      files.push({ path: `revocacion/${safe(sig.signerId)}-ocsp.der`, content: Buffer.from(sig.revocation.response, 'base64') });
     }
 
     // ADR-008 — anexos del expediente: nombre, tamaño y hash de cada uno (los bytes se bajan por GET /documents/:id/content).

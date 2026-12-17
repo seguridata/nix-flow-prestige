@@ -4,6 +4,7 @@ import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, PDFFont, PDFImage, PDFPage, rgb, type RGB } from 'pdf-lib';
 import QRCode from 'qrcode';
 import type { TimestampDescription } from './timestamp-describe';
+import type { RevocationResult } from '../signing/revocation/ocsp';
 
 /**
  * Certificado de evidencia: la versión legible del expediente probatorio, para personas (abogados, auditores, el
@@ -21,6 +22,7 @@ export interface CertificateSigner {
   provider?: string;
   signatureHash: string;
   certificate?: Record<string, unknown>;
+  revocation?: RevocationResult;
   eventTimestamp?: { provider: string; tokenHash: string; issuedAt: string; detail?: TimestampDescription | null };
 }
 
@@ -617,6 +619,19 @@ export async function renderEvidenceCertificate(input: EvidenceCertificateInput)
     if (s.provider) L.row('Proveedor de firma', s.provider);
     L.row('Hash de la firma', s.signatureHash, { mono: true });
     for (const [label, value] of certificateRows(s.certificate)) L.row(`Certificado · ${label}`, value, { mono: label === 'Número de serie' || label === 'Huella SHA-256' });
+    const rev = s.revocation;
+    if (rev?.method === 'OCSP') {
+      const statusText = rev.status === 'good' ? 'Vigente (no revocado)' : rev.status === 'revoked' ? `REVOCADO${rev.revokedAt ? ` desde ${mxTime(rev.revokedAt)}` : ''}` : 'Desconocido para la AC';
+      L.row('OCSP · estado al firmar', statusText, { valueColor: rev.status === 'good' ? C.greenDeep : C.amber });
+      L.row('OCSP · respondedor', `${clean(rev.responder)}${rev.responderSerial ? ` · serie ${rev.responderSerial}` : ''}`);
+      L.row('OCSP · consulta', `${utc(rev.producedAt)} · ${rev.url}`);
+      L.row('OCSP · firma de la respuesta', rev.signatureVerified ? 'Verificada y autorizada por la AC del certificado' : 'No verificada', {
+        valueColor: rev.signatureVerified ? C.greenDeep : C.amber,
+      });
+      L.row('OCSP · SHA-256 de la respuesta', rev.sha256, { mono: true });
+    } else if (rev?.method === 'NONE') {
+      L.row('Revocación', rev.reason, { valueColor: C.slate });
+    }
     if (s.eventTimestamp) {
       const d = s.eventTimestamp.detail;
       L.row('Sello de tiempo', `${clean(d?.tsa ?? s.eventTimestamp.provider)} · ${mxTime(s.eventTimestamp.issuedAt)}`);

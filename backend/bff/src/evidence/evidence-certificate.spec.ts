@@ -6,6 +6,8 @@ import { startLocalTsa, type LocalTsa } from '../signing/tsa/local-tsa.fixture';
 import { requestTimestamp } from '../signing/tsa/rfc3161';
 import { renderEvidenceCertificate, mxTime, type EvidenceCertificateInput } from './evidence-certificate';
 import { describeTimestamp } from './timestamp-describe';
+import { startLocalOcsp } from '../signing/revocation/local-ocsp.fixture';
+import { checkRevocation } from '../signing/revocation/ocsp';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -124,6 +126,14 @@ describe('certificado de evidencia', () => {
         { fileName: 'nom151/constancia-1.tsr', sealedSha256: input.manifest.presentedHash, signatureVerified: true, detail },
       ];
       input.signers[1].eventTimestamp = { provider: tsa.url, tokenHash: sha('ev'), issuedAt: sealed!.info.genTime, detail };
+      const ocsp = await startLocalOcsp();
+      try {
+        input.signers[1].revocation = await checkRevocation(ocsp.issue('Dave Raygoza'), [ocsp.caPem]);
+        expect(input.signers[1].revocation.method).toBe('OCSP');
+      } finally {
+        await ocsp.close();
+      }
+      input.signers[0].revocation = { method: 'NONE', reason: 'El certificado no publica servicio OCSP (sin extensión AIA)' };
       const pdfBytes = await renderEvidenceCertificate(input);
       expect((await PDFDocument.load(pdfBytes)).getPageCount()).toBeGreaterThanOrEqual(3);
       if (process.env.CERT_PREVIEW) writeFileSync(`${process.env.CERT_PREVIEW}/con-sello.pdf`, pdfBytes);

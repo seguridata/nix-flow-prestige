@@ -10,6 +10,7 @@ import { KEY_CUSTODIAN, type KeyCustodian, type SigningMaterial } from './pki/ke
 import { TokenBackedSigner } from './pki/token-backed-signer';
 import { PdfStampService } from './pdf-stamp.service';
 import type { SignCommand, SignResult, SignerAdapter, VerifyResult } from './signer-adapter';
+import { checkRevocation } from './revocation/ocsp';
 
 import { countSignatures } from './pdf-signatures';
 export { countSignatures };
@@ -157,7 +158,7 @@ export class DigitalSignerAdapter implements SignerAdapter {
     return this.result(command, material, signedPdf, provider);
   }
 
-  private result(command: SignCommand, material: SigningMaterial, signedPdf: Buffer, provider: string): SignResult {
+  private async result(command: SignCommand, material: SigningMaterial, signedPdf: Buffer, provider: string): Promise<SignResult> {
     const signatureHash = createHash('sha256').update(signedPdf).digest('hex');
     this.log.log(
       `PAdES firmado por ${command.signerId} (cert ${material.certificate.serialNumber.slice(0, 16)}…)`,
@@ -169,6 +170,7 @@ export class DigitalSignerAdapter implements SignerAdapter {
       signatureHash,
       signedPdf,
       certificate: material.certificate,
+      revocation: await checkRevocation(material.certificatePem, material.chainPem ?? []),
     };
   }
 

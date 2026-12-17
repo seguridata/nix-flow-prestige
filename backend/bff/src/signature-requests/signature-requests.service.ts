@@ -1522,6 +1522,7 @@ export class SignatureRequestsService {
         provider: sr.provider,
         signatureHash: sr.signatureHash,
         certificate: sr.certificate,
+        ...(sr.revocation ? { revocation: sr.revocation } : {}),
         multilateralProcessId: sr.multilateralProcessId,
         eventTimestamp,
         strokeObjectKey: result.strokeObjectKey,
