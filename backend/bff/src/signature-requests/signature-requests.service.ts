@@ -26,6 +26,7 @@ import { runAsSystem } from '../prisma/tenant-guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { EvidenceService } from '../evidence/evidence.service';
+import { verificationUrl } from './verification-url';
 import { WorkflowService } from '../workflow/workflow.service';
 import { SigningRouter } from '../signing/signing.router';
 import type { SignProof } from '../signing/signer-adapter';
@@ -62,11 +63,7 @@ export type { SignatureMethod, SigningOrder, SignerRole, OtpChannel };
 
 const INCLUDE_SIGNERS = { signers: { orderBy: { sortOrder: 'asc' as const } } };
 
-/** URL pública del verificador (QR del PDF): `${PUBLIC_WEB_URL}/verificar/<código>`. `null` si no hay web pública. */
-export function verificationUrl(code: string): string | null {
-  const base = process.env.PUBLIC_WEB_URL?.trim().replace(/\/+$/, '');
-  return base ? `${base}/verificar/${code}` : null;
-}
+export { verificationUrl };
 const CLOSED_REQUEST: string[] = ['COMPLETADA', 'RECHAZADA', 'EXPIRADA'];
 const OPEN_REQUEST: RequestStatus[] = ['PENDIENTE', 'EN_FIRMA'];
 const OPEN_SIGNER: SignerStatus[] = ['PENDIENTE', 'EN_PROCESO'];

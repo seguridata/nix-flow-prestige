@@ -17,6 +17,9 @@ import { cloudEvent, EVENT_TYPES } from '../webhooks/cloud-events';
 import { AuditChainService } from '../collaboration/audit-chain.service';
 import { verifyPasskeyProof, verifyPasskeySessionProof, type PasskeyDocumentProof, type PasskeySessionProof } from '../ceremony/passkey-proof';
 import { SshSigError, verifySshSignature } from '../ceremony/ssh/sshsig';
+import { verificationUrl } from '../signature-requests/verification-url';
+import { renderEvidenceCertificate, type CertificateSigner } from './evidence-certificate';
+import { describeTimestamp, type TimestampDescription } from './timestamp-describe';
 
 /** Prueba de ceremonia tal como entra al cuerpo firmado del manifiesto. */
 export interface CeremonyEntry {
@@ -58,6 +61,13 @@ export interface EvidenceVerificationResult {
     /** Pruebas de ceremonia re-verificadas (passkey ligada al documento, firma SSH, sellos de videofirma). */
     ceremonies: boolean | 'sin-ceremonias';
   };
+}
+
+interface EvidenceCertificateConsent {
+  signerId: string;
+  acceptedAt: string;
+  ipHash?: string | null;
+  textVersion?: string | number | null;
 }
 
 interface ChainEvent {
@@ -674,6 +684,130 @@ export class EvidenceService {
     };
   }
 
+  /** `manifiesto.json` del expediente: el cuerpo canónico más su hash y su firma. */
+  private manifestFileJson(m: EvidenceManifest): string {
+    return JSON.stringify(
+      {
+        body: this.manifestBodyOf(m),
+        manifestHash: m.manifestHash,
+        manifestSignature: m.manifestSignature,
+        manifestSigningKeyId: m.manifestSigningKeyId,
+      },
+      null,
+      2,
+    );
+  }
+
+  /**
+   * Certificado de evidencia (PDF legible): datos generales, constancia NOM-151 decodificada, evidencia por firmante,
+   * integridad, bitácora encadenada, cómo verificar y glosario. Sale SOLO de lo guardado; el manifiesto va adjunto.
+   */
+  async buildCertificate(manifestId: string, tenantId: string): Promise<{ filename: string; content: Buffer }> {
+    const m = await this.findByManifestId(manifestId, tenantId);
+    const request = await this.prisma.signatureRequest.findUnique({
+      where: { id: m.signatureRequestId, tenantId },
+      include: { signers: { orderBy: { sortOrder: 'asc' } }, document: { include: { case: true } } },
+    });
+    if (!request) throw new NotFoundException('La solicitud del manifiesto ya no existe');
+    const tenant = await this.prisma.tenant.findUnique({ where: { slug: tenantId }, select: { name: true } }).catch(() => null);
+    const describe = (b64: string | null | undefined): TimestampDescription | null => {
+      if (!b64) return null;
+      try {
+        return describeTimestamp(Buffer.from(b64, 'base64'));
+      } catch {
+        return null;
+      }
+    };
+
+    const eventTokens = await this.prisma.signatureEventTimestamp.findMany({ where: { signatureRequestId: m.signatureRequestId } });
+    const tokenBySigner = new Map(eventTokens.map((t) => [t.signerId, t.token]));
+    const bySignerId = new Map(request.signers.map((s) => [s.signerId, s]));
+    const signers: CertificateSigner[] = ((m.signatures as unknown as SignatureEntry[]) ?? []).map((s) => {
+      const row = bySignerId.get(s.signerId);
+      return {
+        signerId: s.signerId,
+        name: row?.name ?? null,
+        email: s.email ?? row?.email ?? null,
+        role: row?.role ?? null,
+        method: s.method ?? null,
+        signedAt: s.signedAt,
+        algorithm: s.algorithm,
+        provider: s.provider,
+        signatureHash: s.signatureHash,
+        certificate: s.certificate,
+        eventTimestamp: s.eventTimestamp ? { ...s.eventTimestamp, detail: describe(tokenBySigner.get(s.signerId)) } : undefined,
+      };
+    });
+
+    const constancias = (
+      await this.prisma.signatureCeremonyProof.findMany({
+        where: { tenantId, signatureRequestId: m.signatureRequestId, kind: 'NOM151_CONSTANCIA' },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map((p) => {
+      const data = (p.data ?? {}) as Record<string, unknown>;
+      const safe = String(data.multilateralProcessId ?? p.id).replace(/[^\w.@-]+/g, '_');
+      return {
+        fileName: `nom151/constancia-${safe}.tsr`,
+        sealedSha256: String(data.sealedSha256 ?? ''),
+        sealedObject: typeof data.sealedObject === 'string' ? data.sealedObject : undefined,
+        signatureVerified: typeof data.signatureVerified === 'boolean' ? data.signatureVerified : undefined,
+        detail: describe(typeof data.constancia === 'string' ? data.constancia : null),
+      };
+    });
+
+    const events = await this.prisma.processAuditEvent.findMany({
+      where: { tenantId: m.tenantId, signatureRequestId: m.signatureRequestId },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const code = request.verificationCode ?? null;
+    const content = await renderEvidenceCertificate({
+      tenantName: tenant?.name ?? tenantId,
+      document: { filename: request.document.filename, caseTitle: request.document.case?.loose ? null : request.document.case?.title },
+      request: { requestedByName: request.requestedByName, createdAt: request.createdAt.toISOString() },
+      manifest: {
+        manifestId: m.manifestId,
+        signatureRequestId: m.signatureRequestId,
+        documentId: m.documentId,
+        documentVersion: m.documentVersion,
+        signingOrder: m.signingOrder,
+        originalHash: m.originalHash,
+        presentedHash: m.presentedHash,
+        signedHash: m.signedHash,
+        packageHash: m.packageHash,
+        manifestHash: m.manifestHash,
+        manifestSigningKeyId: m.manifestSigningKeyId,
+        manifestSigned: !!m.manifestSignature,
+        createdAt: m.createdAt.toISOString(),
+        chainOfCustody: (m.chainOfCustody as unknown as ChainEvent[]) ?? [],
+        consentRecords: (m.consentRecords as unknown as EvidenceCertificateConsent[]) ?? [],
+        timestamp: {
+          provider: m.timestampProvider,
+          issuedAt: m.timestampIssuedAt.toISOString(),
+          tokenHash: m.timestampTokenHash,
+          present: !!m.timestampToken,
+          detail: describe(m.timestampToken),
+        },
+      },
+      signers,
+      ceremonies: (m.ceremonies as unknown as CeremonyEntry[] | null) ?? [],
+      constancias,
+      events: events.map((e) => ({
+        at: e.createdAt.toISOString(),
+        action: e.action,
+        actorId: e.actorId,
+        actorName: e.actorName,
+        hash: e.hash,
+        prevHash: e.prevHash,
+      })),
+      verification: { url: code ? verificationUrl(code) : null, code, manifestVerifyPath: `/evidence/${m.manifestId}/verify` },
+      manifestJson: this.manifestFileJson(m),
+      generatedAt: new Date(),
+    });
+    return { filename: 'certificado-de-evidencia.pdf', content };
+  }
+
   /**
    * Expediente probatorio exportable (ZIP): PDF firmado + manifiesto + firma
    * Ed25519 + clave pública + token TSA + CA + verificador offline. Todo lo
@@ -703,19 +837,7 @@ export class EvidenceService {
         : canonical;
 
     const files: EvidenceDossier['files'] = [
-      {
-        path: 'manifiesto.json',
-        content: JSON.stringify(
-          {
-            body: this.manifestBodyOf(m),
-            manifestHash: m.manifestHash,
-            manifestSignature: m.manifestSignature,
-            manifestSigningKeyId: m.manifestSigningKeyId,
-          },
-          null,
-          2,
-        ),
-      },
+      { path: 'manifiesto.json', content: this.manifestFileJson(m) },
       { path: 'document.pdf', content: canonical },
       { path: 'document.sha256', content: `${doc.hash}  document.pdf\n` },
       { path: 'documento-firmado.pdf', content: signedPdf },
@@ -836,11 +958,21 @@ export class EvidenceService {
       });
     }
 
+    // Certificado de evidencia: la versión legible de todo lo anterior (no bloquea el expediente si falla).
+    try {
+      const certificate = await this.buildCertificate(manifestId, tenantId);
+      files.push({ path: certificate.filename, content: certificate.content });
+    } catch (error) {
+      this.log.warn(`Certificado de evidencia no generado para ${manifestId}: ${(error as Error).message}`);
+    }
+
     files.push({
       path: 'LEEME.txt',
       content:
         'EXPEDIENTE PROBATORIO — Prestige (SeguriData)\n\n' +
         `Manifiesto: ${m.manifestId}\n\n` +
+        'Empieza por certificado-de-evidencia.pdf: la versión legible de todo el expediente (firmantes, constancia\n' +
+        'NOM-151, sellos, bitácora y glosario). Lleva el manifiesto adjunto y un QR al verificador en línea.\n\n' +
         'Para verificar sin conexión:\n' +
         '  cd verificador && npm install && node verify.mjs ..\n\n' +
         'Comprueba: hash del manifiesto, firma Ed25519, cadena de custodia SHA-256,\n' +

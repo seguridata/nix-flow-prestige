@@ -54,6 +54,18 @@ function makeService(events: Record<string, unknown>[], attachments: Record<stri
     },
     signerIdCapture: { findMany: async () => [] },
     signatureCeremonyProof: { findMany: async () => [] },
+    signatureEventTimestamp: { findMany: async () => [] },
+    tenant: { findUnique: async () => ({ name: 'SeguriData Privada' }) },
+    signatureRequest: {
+      findUnique: async () => ({
+        id: 'sr-1',
+        requestedByName: 'Ana',
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        verificationCode: 'Kq3vX9mP2sTa',
+        signers: [],
+        document: { filename: 'contrato.pdf', case: { title: 'Compras', loose: false } },
+      }),
+    },
   } as unknown as PrismaService;
 
   const storage = {
@@ -66,6 +78,17 @@ function makeService(events: Record<string, unknown>[], attachments: Record<stri
 }
 
 describe('EvidenceService.buildDossier', () => {
+  it('incluye el certificado de evidencia en PDF, con el manifiesto adjunto y dentro de pack.sha256', async () => {
+    const { files } = await makeService([]).buildDossier('man-1', 'seguridata');
+    const cert = files.find((f) => f.path === 'certificado-de-evidencia.pdf');
+    expect(cert).toBeDefined();
+    const bytes = cert!.content as Buffer;
+    expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(bytes.includes(Buffer.from('manifiesto.json'))).toBe(true);
+    const pack = files.find((f) => f.path === 'pack.sha256')!.content as string;
+    expect(pack).toContain(`${createHash('sha256').update(bytes).digest('hex')}  certificado-de-evidencia.pdf`);
+  });
+
   it('incluye events.jsonl con la bitácora encadenada, en el mismo orden que la consulta', async () => {
     const events = [
       {

@@ -38,6 +38,22 @@ export class EvidenceController {
       .end(body);
   }
 
+  /** Certificado de evidencia en PDF: la versión legible del expediente, con el manifiesto adjunto. */
+  @Get(':manifestId/certificate')
+  async certificate(
+    @Param('manifestId') manifestId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res() res: Response,
+  ): Promise<void> {
+    const { content } = await this.evidence.buildCertificate(manifestId, user.tenantId);
+    res
+      .status(200)
+      .setHeader('Content-Type', 'application/pdf')
+      .setHeader('Content-Length', content.length)
+      .setHeader('Content-Disposition', `attachment; filename="certificado-de-evidencia-${manifestId}.pdf"`)
+      .end(content);
+  }
+
   @Get('by-request/:signatureRequestId')
   async byRequest(
     @Param('signatureRequestId') signatureRequestId: string,
