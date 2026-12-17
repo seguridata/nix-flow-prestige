@@ -262,6 +262,31 @@ export class SignatureRequestsController {
     return this.ceremony.identityStart(id, user.tenantId, user.actorId, check, body.restart ?? false);
   }
 
+  /** Validación de INE (Verificamex): multipart `front`, `back` y `selfie`. */
+  @Throttle({ default: { limit: 4, ttl: 60_000 } })
+  @Post(':id/identity/ine/capture')
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'front', maxCount: 1 },
+        { name: 'back', maxCount: 1 },
+        { name: 'selfie', maxCount: 1 },
+      ],
+      { limits: { fileSize: IDV_IMAGE_MAX_BYTES } },
+    ),
+  )
+  ineCapture(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFiles() files: { front?: Express.Multer.File[]; back?: Express.Multer.File[]; selfie?: Express.Multer.File[] },
+  ) {
+    return this.ceremony.ineCapture(id, user.tenantId, user.actorId, {
+      front: files?.front?.[0]?.buffer,
+      back: files?.back?.[0]?.buffer,
+      selfie: files?.selfie?.[0]?.buffer,
+    });
+  }
+
   /** Prueba de vida en modo api: 2 a 5 tomas de la cara (multipart `face`). */
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Post(':id/identity/liveness/capture')

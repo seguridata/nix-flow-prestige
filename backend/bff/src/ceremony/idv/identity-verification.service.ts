@@ -8,7 +8,6 @@ import {
 } from '@nestjs/common';
 import type { IdentityProvider, Prisma, SignerIdentityVerification } from '@prisma/client';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
 import { CollaborationService } from '../../collaboration/collaboration.service';
@@ -16,7 +15,7 @@ import { sniffContent } from '../../attachments/content-sniff';
 import { runAsSystem } from '../../prisma/tenant-guard';
 import { runWithTenant } from '../../prisma/rls';
 import { VeriffClient, type VeriffDecision } from './veriff.client';
-import { VerificamexClient, type VerificamexFlow } from './verificamex.client';
+import { VerificamexClient } from './verificamex.client';
 import { relayProblem } from './outbound';
 
 export const IDV_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
@@ -31,9 +30,9 @@ export type IdvStatus = 'CREATED' | 'SUBMITTED' | 'APPROVED' | 'DECLINED' | 'RES
 export interface IdvView {
   provider: IdentityProvider;
   status: IdvStatus | null;
-  /** Enlace alojado del proveedor (Verificamex, o Veriff en modo `hosted`): abrir en pestaña nueva, sin Referer. */
+  /** Enlace alojado de Veriff en modo `hosted`: abrir en pestaña nueva, sin Referer. */
   url: string | null;
-  /** Veriff en modo `api`: faltan las fotos de la cara tomadas en nuestra pantalla. */
+  /** Faltan las fotos tomadas en nuestra pantalla: la INE y la selfie (Verificamex) o la cara (Veriff en modo `api`). */
   needsCapture: boolean;
   reason: string | null;
   tries: number;
@@ -60,20 +59,13 @@ export function mapVeriffStatus(status: string | null): IdvStatus | null {
   }
 }
 
-/** Verificamex da hasta 3 intentos: un ERROR antes del tercero permite reintentar. */
-export function mapVerificamexStatus(flow: Pick<VerificamexFlow, 'status' | 'tries'>): IdvStatus | null {
-  switch (flow.status) {
-    case 'COMPLETED':
-      return 'APPROVED';
-    case 'PROCESSING':
-      return 'SUBMITTED';
-    case 'ON_HOLD':
-      return 'CREATED';
-    case 'ERROR':
-      return (flow.tries ?? 3) >= 3 ? 'DECLINED' : 'RESUBMIT';
-    default:
-      return null;
-  }
+/** Intentos de validación de INE por firmante y solicitud (cada uno cuesta tokens de Verificamex). */
+export const INE_MAX_TRIES = 3;
+
+/** Veredicto de Verificamex: aprobada, o a repetir (fotos) mientras queden intentos. */
+export function mapIneResult(approved: boolean, tries: number): IdvStatus {
+  if (approved) return 'APPROVED';
+  return tries >= INE_MAX_TRIES ? 'DECLINED' : 'RESUBMIT';
 }
 
 /** UUID con forma v4 derivado de una semilla (el `endUserId` estable que Veriff recomienda, sin revelar ids). */
@@ -88,7 +80,7 @@ export function opaqueUuid(seed: string, key: string): string {
 /**
  * Candados de verificación de identidad con proveedor externo (ADR-009: verificaciones separadas de la firma), cada uno
  * por solicitud y exigido antes de cada paso de firma:
- *  - `requireIneValidation` → VERIFICAMEX: validación de la INE (lectura, lista nominal, RENAPO).
+ *  - `requireIneValidation` → VERIFICAMEX: validación de la INE (lectura, comparación facial, lista nominal, RENAPO).
  *  - `requireLiveness`      → VERIFF: prueba de vida.
  * Basta un intento APPROVED del firmante en esa solicitud para cada proveedor exigido.
  *
@@ -136,15 +128,16 @@ export class IdentityVerificationService {
 
   private view(provider: IdentityProvider, row: SignerIdentityVerification | null, url: string | null = null): IdvView {
     const status = (row?.status as IdvStatus | undefined) ?? null;
+    const capturesHere = provider === 'VERIFICAMEX' || this.veriff.mode === 'api';
     return {
       provider,
       status,
       url: status && OPEN_STATUSES.includes(status) ? url : null,
-      needsCapture: provider === 'VERIFF' && this.veriff.mode === 'api' && status === 'CREATED',
+      needsCapture: capturesHere && status === 'CREATED',
       reason: row?.reason ?? null,
       tries: row?.tries ?? 0,
       // Un enlace alojado perdido (pestaña cerrada) se recupera iniciando de nuevo.
-      canRetry: !status || ['RESUBMIT', 'EXPIRED', 'ERROR'].includes(status) || (status === 'CREATED' && !(provider === 'VERIFF' && this.veriff.mode === 'api')),
+      canRetry: !status || ['RESUBMIT', 'EXPIRED', 'ERROR'].includes(status) || (status === 'CREATED' && !capturesHere),
       decidedAt: row?.decidedAt ?? null,
     };
   }
@@ -156,21 +149,19 @@ export class IdentityVerificationService {
     });
     if (approved) return this.view(p.provider, approved);
     let row = await this.latest(p.tenantId, p.signatureRequestId, p.signerId, p.provider);
-    let url: string | null = null;
-    if (row && OPEN_STATUSES.includes(row.status) && this.availability()[p.provider].configured) {
+    // Verificamex responde en la misma llamada: no hay nada pendiente que consultar.
+    if (row && row.provider === 'VERIFF' && OPEN_STATUSES.includes(row.status) && this.availability()[p.provider].configured) {
       const fresh = Date.now() - row.updatedAt.getTime() < REFRESH_EVERY_MS;
       // Una sesión de Veriff sin enviar no tiene decisión que consultar.
-      if (!(row.provider === 'VERIFF' && row.status === 'CREATED') && (!fresh || row.provider === 'VERIFICAMEX')) {
+      if (row.status !== 'CREATED' && !fresh) {
         try {
-          const r = await this.refresh(row);
-          row = r.row;
-          url = r.url;
+          row = await this.refresh(row);
         } catch (e) {
           this.log.warn(`No se pudo consultar ${row.provider} (${row.id}): ${(e as Error).message}`);
         }
       }
     }
-    return this.view(p.provider, row, url);
+    return this.view(p.provider, row);
   }
 
   /** Inicia (o reanuda) la verificación del firmante. */
@@ -212,43 +203,31 @@ export class IdentityVerificationService {
       return this.view('VERIFF', created, url);
     }
 
-    // VERIFICAMEX
-    if (row && OPEN_STATUSES.includes(row.status) && current.url && !p.restart) return current;
-    if (row && row.status === 'RESUBMIT' && row.providerSignerRef) {
-      const flow = await this.verificamex.retry(row.providerSignerRef, row.providerRef);
-      const updated = await this.prisma.signerIdentityVerification.update({
-        where: { id: row.id, tenantId: p.tenantId },
-        data: { status: mapVerificamexStatus(flow) ?? 'CREATED', tries: flow.tries ?? row.tries + 1, reason: null },
-      });
-      await this.audit(updated, 'IDENTITY_VERIFICATION_STARTED', { retry: true });
-      return this.view('VERIFICAMEX', updated, flow.url);
+    // VERIFICAMEX: se abre el intento y el firmante toma las fotos en nuestra pantalla (ver submitIneCapture).
+    if (row && row.status === 'CREATED') return current;
+    if (row && row.status === 'ERROR') {
+      const reopened = await this.prisma.signerIdentityVerification.update({ where: { id: row.id, tenantId: p.tenantId }, data: { status: 'CREATED', reason: null } });
+      return this.view('VERIFICAMEX', reopened);
+    }
+    if (row && (row.status === 'DECLINED' || row.tries >= INE_MAX_TRIES)) {
+      throw new ConflictException({ error: 'INE_TRIES_EXHAUSTED', message: 'Se agotaron los intentos para validar la INE. Avisa al remitente.' });
     }
     const publicRef = randomBytes(16).toString('hex');
-    const pdf = await constanciaPdf(publicRef, p.documentHash);
-    const { documentId, signatureId } = await this.verificamex.createSignerDocument({
-      ref: publicRef,
-      name: p.signerName,
-      curp: p.curp,
-      pdf,
-      filename: `verificacion-${publicRef.slice(0, 12)}.pdf`,
-    });
-    const flow = await this.verificamex.createFlow(signatureId);
     const created = await this.prisma.signerIdentityVerification.create({
       data: {
         tenantId: p.tenantId,
         signatureRequestId: p.signatureRequestId,
         signerId: p.signerId,
         provider: 'VERIFICAMEX',
-        providerRef: flow.flowId,
-        providerSignerRef: signatureId,
-        providerDocumentRef: documentId,
+        // El uuid de Verificamex llega con el resultado; mientras, una referencia propia (única).
+        providerRef: `pendiente-${publicRef}`,
         publicRef,
-        status: mapVerificamexStatus(flow) ?? 'CREATED',
-        tries: flow.tries ?? 1,
+        status: 'CREATED',
+        tries: (row?.tries ?? 0) + 1,
       },
     });
     await this.audit(created, 'IDENTITY_VERIFICATION_STARTED', {});
-    return this.view('VERIFICAMEX', created, flow.url);
+    return this.view('VERIFICAMEX', created);
   }
 
   private checkImage(bytes: Buffer | undefined, what: string): string {
@@ -283,15 +262,77 @@ export class IdentityVerificationService {
     return this.view('VERIFF', updated);
   }
 
-  /** Pregunta al proveedor y aplica lo que responda. */
-  private async refresh(row: SignerIdentityVerification): Promise<{ row: SignerIdentityVerification; url: string | null }> {
-    if (row.provider === 'VERIFF') {
-      const d = await this.veriff.decision(row.providerRef);
-      return { row: d ? await this.applyVeriff(row, d) : row, url: null };
+  /**
+   * Verificamex: frente y reverso de la INE y una selfie tomados en nuestra pantalla. Una sola llamada valida todo
+   * (OCR, comparación facial, Lista Nominal, RENAPO) y deja el veredicto. Las fotos no se guardan aquí: solo su SHA-256
+   * en la bitácora; la respuesta y el certificado PDF de Verificamex van cifrados a la evidencia.
+   */
+  async submitIneCapture(p: {
+    tenantId: string;
+    signatureRequestId: string;
+    signerId: string;
+    front?: Buffer;
+    back?: Buffer;
+    selfie?: Buffer;
+  }): Promise<IdvView> {
+    this.requireUsable('VERIFICAMEX');
+    const front = { bytes: p.front as Buffer, mime: this.checkImage(p.front, 'frente de la INE') };
+    const back = { bytes: p.back as Buffer, mime: this.checkImage(p.back, 'reverso de la INE') };
+    const selfie = { bytes: p.selfie as Buffer, mime: this.checkImage(p.selfie, 'selfie') };
+    const row = await this.latest(p.tenantId, p.signatureRequestId, p.signerId, 'VERIFICAMEX');
+    if (!row || row.status !== 'CREATED') {
+      throw new ConflictException({ error: 'IDV_NO_OPEN_SESSION', message: 'No hay una validación de INE abierta; iníciala de nuevo' });
     }
-    if (!row.providerSignerRef) return { row, url: null };
-    const flow = await this.verificamex.getFlow(row.providerSignerRef, row.providerRef);
-    return { row: await this.applyVerificamex(row, flow), url: flow.url };
+    // Se marca enviada antes de llamar: un doble clic no paga dos validaciones.
+    const claimed = await this.prisma.signerIdentityVerification.updateMany({
+      where: { id: row.id, tenantId: p.tenantId, status: 'CREATED' },
+      data: { status: 'SUBMITTED' },
+    });
+    if (claimed.count !== 1) throw new ConflictException({ error: 'IDV_IN_PROGRESS', message: 'La validación de INE ya se está procesando' });
+    const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+    let submitted = { ...row, status: 'SUBMITTED' };
+    await this.audit(submitted, 'IDENTITY_VERIFICATION_SUBMITTED', {
+      ineFrontSha256: sha(front.bytes),
+      ineBackSha256: sha(back.bytes),
+      selfieSha256: sha(selfie.bytes),
+    });
+    let result;
+    try {
+      result = await this.verificamex.validateIne({ front, back, selfie });
+    } catch (e) {
+      // Sin veredicto (red, token, fotos rechazadas por formato): el intento queda en error y se puede repetir.
+      // No cuenta como intento: no hubo veredicto de Verificamex.
+      const failed = await this.apply(submitted, 'ERROR', {
+        code: 'ERROR',
+        reason: (e as Error).message,
+        raw: { error: (e as Error).message },
+      });
+      return this.view('VERIFICAMEX', failed);
+    }
+    submitted = await this.prisma.signerIdentityVerification.update({
+      where: { id: row.id, tenantId: p.tenantId },
+      data: { providerRef: result.uuid },
+    });
+    const status = mapIneResult(result.approved, row.tries);
+    const reason = result.approved
+      ? null
+      : [result.message, result.failed.length ? `No pasó: ${result.failed.join(', ')}` : null].filter(Boolean).join('. ') || 'Verificamex no validó la INE';
+    const updated = await this.apply(submitted, status, {
+      code: result.approved ? 'APPROVED' : 'REJECTED',
+      reason,
+      raw: {
+        validation: result.raw,
+        certificatePdfBase64: result.certificate ? result.certificate.toString('base64') : null,
+        certificateSha256: result.certificate ? sha(result.certificate) : null,
+      },
+    });
+    return this.view('VERIFICAMEX', updated);
+  }
+
+  /** Pregunta a Veriff y aplica lo que responda. */
+  private async refresh(row: SignerIdentityVerification): Promise<SignerIdentityVerification> {
+    const d = await this.veriff.decision(row.providerRef);
+    return d ? this.applyVeriff(row, d) : row;
   }
 
   private async applyVeriff(row: SignerIdentityVerification, d: VeriffDecision) {
@@ -300,11 +341,6 @@ export class IdentityVerificationService {
     return this.apply(row, status, { code: d.code === null ? null : String(d.code), reason: d.reason, raw: d.raw });
   }
 
-  private async applyVerificamex(row: SignerIdentityVerification, flow: VerificamexFlow) {
-    const status = mapVerificamexStatus(flow);
-    if (!status) return row;
-    return this.apply(row, status, { code: flow.status, reason: flow.errorMessage, raw: { flow: flow.raw, details: flow.details } }, flow.tries);
-  }
 
   /** Guarda el resultado (cifrado) y deja bitácora. Una fila APPROVED ya no cambia. */
   private async apply(
@@ -392,19 +428,4 @@ export class IdentityVerificationService {
       tenantId: row.tenantId,
     });
   }
-}
-
-/**
- * Constancia neutra que se sube a Verificamex en lugar del documento real: solo una referencia opaca y el SHA-256 del
- * documento. Sin marca, sin nombre de empresa, sin dominio ni metadatos de productor.
- */
-export async function constanciaPdf(publicRef: string, documentHash: string): Promise<Buffer> {
-  const pdf = await PDFDocument.create({ updateMetadata: false });
-  pdf.setProducer('');
-  pdf.setCreator('');
-  const page = pdf.addPage([612, 396]);
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const lines = ['Validacion de identidad', '', `Referencia: ${publicRef}`, 'SHA-256 del documento:', documentHash];
-  lines.forEach((t, i) => page.drawText(t, { x: 48, y: 330 - i * 22, size: i === 0 ? 16 : 10, font }));
-  return Buffer.from(await pdf.save());
 }

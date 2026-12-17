@@ -186,7 +186,21 @@ async function toJpeg(file: File): Promise<Blob> {
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b ?? file), "image/jpeg", 0.88));
 }
 
-function IdSide({ label, value, onPick }: { label: string; value: Blob | null; onPick: (b: Blob | null) => void }) {
+/** Una foto (lado de la INE o selfie) tomada con la cámara del teléfono o elegida del equipo, reducida a JPEG. */
+export function IdSide({
+  label,
+  value,
+  onPick,
+  camera = "environment",
+  alt,
+}: {
+  label: string;
+  value: Blob | null;
+  onPick: (b: Blob | null) => void;
+  /** `user` abre la cámara frontal (selfie). */
+  camera?: "environment" | "user";
+  alt?: string;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const preview = useMemo(() => (value ? URL.createObjectURL(value) : null), [value]);
   const [error, setError] = useState<string | null>(null);
@@ -208,7 +222,7 @@ function IdSide({ label, value, onPick }: { label: string; value: Blob | null; o
       >
         {preview ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={preview} alt={`INE, ${label}`} className="h-full w-full object-cover" />
+          <img src={preview} alt={alt ?? `INE, ${label}`} className="h-full w-full object-cover" />
         ) : (
           <span className="flex flex-col items-center gap-1">
             <Camera className="size-6" aria-hidden />
@@ -220,9 +234,9 @@ function IdSide({ label, value, onPick }: { label: string; value: Blob | null; o
         ref={input}
         type="file"
         accept="image/jpeg,image/png,image/webp"
-        capture="environment"
+        capture={camera}
         className="sr-only"
-        aria-label={`Foto de la INE, ${label}`}
+        aria-label={alt ? `Foto: ${alt}` : `Foto de la INE, ${label}`}
         onChange={async (event) => {
           const file = event.target.files?.[0];
           event.target.value = "";
