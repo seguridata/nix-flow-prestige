@@ -24,7 +24,7 @@ export const METHOD_LABELS: Record<SignatureMethod, string> = {
 
 /** Texto legible: «Digital y (Acepto o Autógrafa)». */
 export function describeRule(rule: MethodRule | null | undefined): string {
-  if (!rule?.length) return "Cualquiera de los métodos autorizados";
+  if (!rule?.length) return "Cualquiera de los tipos de firma autorizados";
   return rule
     .map((step) => {
       const names = step.map((m) => METHOD_LABELS[m] ?? m);
@@ -60,7 +60,7 @@ export function cleanRule(rule: MethodRule | null | undefined, authorized: reado
 export function ruleProblem(rule: MethodRule | null): string | null {
   if (!rule) return null;
   const all = rule.flat();
-  if (new Set(all).size !== all.length) return "Un método no puede estar en dos pasos.";
+  if (new Set(all).size !== all.length) return "Un tipo de firma no puede repetirse en dos firmas.";
   if (all.includes("MULTILATERAL") && all.some((m) => MULTILATERAL_INCOMPATIBLE.includes(m))) {
     return "La firma avanzada no se combina con la firma digital ni con el certificado de un solo uso.";
   }

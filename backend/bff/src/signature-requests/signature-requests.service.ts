@@ -1168,7 +1168,7 @@ export class SignatureRequestsService {
 
       if (!request.methods.includes(body.method)) {
         throw new BadRequestException(
-          `Método ${body.method} no autorizado para esta solicitud (permitidos: ${request.methods.join(', ')})`,
+          `Tipo de firma ${body.method} no autorizado para esta solicitud (permitidos: ${request.methods.join(', ')})`,
         );
       }
 

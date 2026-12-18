@@ -21,17 +21,17 @@ export function effectiveRule(stored: unknown, requestMethods: readonly Signatur
 
 /** Valida la forma de una regla contra los métodos de la solicitud. Devuelve la regla sin duplicados internos. */
 export function validateRule(rule: MethodRule, requestMethods: readonly SignatureMethod[], who: string): MethodRule {
-  if (!rule.length) throw ruleError('INVALID_METHOD_RULE', `La regla de ${who} no tiene pasos`);
+  if (!rule.length) throw ruleError('INVALID_METHOD_RULE', `La firma de ${who} no tiene ningún tipo de firma`);
   const seen = new Set<SignatureMethod>();
   const clean = rule.map((step) => {
     const unique = [...new Set(step)];
-    if (!unique.length) throw ruleError('INVALID_METHOD_RULE', `La regla de ${who} tiene un paso vacío`);
+    if (!unique.length) throw ruleError('INVALID_METHOD_RULE', `La firma de ${who} tiene una parte sin tipo de firma`);
     for (const method of unique) {
       if (!requestMethods.includes(method)) {
-        throw ruleError('INVALID_METHOD_RULE', `El método ${method} de ${who} no está autorizado en la solicitud`);
+        throw ruleError('INVALID_METHOD_RULE', `El tipo de firma ${method} de ${who} no está autorizado en la solicitud`);
       }
       if (seen.has(method)) {
-        throw ruleError('INVALID_METHOD_RULE', `El método ${method} aparece en dos pasos de la regla de ${who}`);
+        throw ruleError('INVALID_METHOD_RULE', `El tipo de firma ${method} se repite en la firma de ${who}`);
       }
       seen.add(method);
     }

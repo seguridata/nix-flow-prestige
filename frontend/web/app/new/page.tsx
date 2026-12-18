@@ -296,7 +296,7 @@ function NewSignatureRequest() {
       <PageHeader
         back={{ href: "/inbox?ver=enviados", label: "Bandeja" }}
         title="Enviar documento a firma"
-        description="Cuatro pasos: el documento, quién firma, cómo y una última revisión."
+        description="El documento, quién firma, cómo se firma y una última revisión."
       />
 
       <div className="mb-10">
