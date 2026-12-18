@@ -18,7 +18,8 @@ async function minimalPdf(): Promise<Buffer> {
   return Buffer.from(await pdf.save());
 }
 
-describe('DigitalSignerAdapter — PAdES real', () => {
+// La primera firma genera en JS puro (node-forge) las llaves RSA de la CA y del firmante: en CI tarda ~5 s.
+describe('DigitalSignerAdapter — PAdES real', { timeout: 30_000 }, () => {
   let adapter: DigitalSignerAdapter;
 
   beforeAll(() => {

@@ -7,8 +7,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
 import { Check, CircleDashed, FileText, Plus, Trash2, Upload } from "lucide-react";
-import { MultilateralWarningDialog } from "@/components/signature/multilateral-warning-dialog";
-import { useMethodToggle } from "@/libs/use-method-toggle";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/layout/app-shell";
@@ -20,12 +18,12 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { RoutePanel, SentenceChip, SentenceRow, SortableSentenceList, type RouteStop } from "@/components/flow/sentence";
 import { SignerAutocomplete } from "@/components/new/signer-autocomplete";
-import { MethodRuleEditor } from "@/components/new/method-rule-editor";
-import { cleanRule, describeRule, ruleProblem, sequentialConflict, type MethodRule } from "@/libs/method-rule";
+import { SignatureRecipe } from "@/components/new/signature-recipe";
+import { describeSequence, ruleProblem, sequentialConflict, type MethodRule } from "@/libs/method-rule";
 import { cn } from "@/libs/utils";
 import { createCase } from "@/services/cases-service";
 import { createDocument } from "@/services/documents-service";
-import { createEnvelopeTemplate, createSignatureRequest, fetchEnvelopeTemplates, fetchIdentityProviders } from "@/services/signature-requests-service";
+import { createEnvelopeTemplate, createSignatureRequest, fetchEnvelopeTemplates, fetchSigningCapabilities } from "@/services/signature-requests-service";
 import { fetchColleagues } from "@/services/directory-service";
 import {
   applyEnvelopeTemplate,
@@ -35,7 +33,6 @@ import {
   OTP_OPTIONS,
 } from "@/libs/envelope-template";
 import type { Colleague, OtpChannel, SignatureMethod } from "@/libs/types";
-import { METHOD_ICONS } from "@/libs/method-icons";
 import { SlaInput } from "@/components/envelope/sla-input";
 import { VerificationOptions } from "@/components/envelope/verification-options";
 
@@ -53,7 +50,7 @@ const formSchema = z.object({
 
 type FormValues = z.infer<typeof formSchema>;
 
-const STEPS = ["Documento", "Firmantes", "Opciones", "Revisar"] as const;
+const STEPS = ["Documento", "Firmantes", "Firmas", "Revisar"] as const;
 
 export default function NewSignatureRequestPage() {
   return (
@@ -69,21 +66,18 @@ function NewSignatureRequest() {
   const presetApplied = useRef(false);
   const [step, setStep] = useState(0);
   const [file, setFile] = useState<File | null>(null);
-  const [methods, setMethods] = useState<SignatureMethod[]>(["DIGITAL"]);
   const [requirePasskey, setRequirePasskey] = useState(false);
   const [otpChannel, setOtpChannel] = useState<OtpChannel>("NONE");
   const [requireIdScan, setRequireIdScan] = useState(false);
-  const [requireIneValidation, setRequireIneValidation] = useState(false);
-  const [requireLiveness, setRequireLiveness] = useState(false);
   const [slaHours, setSlaHours] = useState(72);
   const [templateId, setTemplateId] = useState("");
   const [templateName, setTemplateName] = useState("");
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  // ADR-009 — reglas Y/O por firmante: la misma para todos o una por participante (por id de fila).
+  // ADR-009 — firmas en orden por firmante: la misma receta para todos o una por participante (por id de fila).
   const [sameRule, setSameRule] = useState(true);
-  const [sharedRule, setSharedRule] = useState<MethodRule | null>(null);
-  const [signerRules, setSignerRules] = useState<Record<string, MethodRule | null>>({});
+  const [sharedRule, setSharedRule] = useState<MethodRule>([["DIGITAL"]]);
+  const [signerRules, setSignerRules] = useState<Record<string, MethodRule>>({});
 
   const templatesQuery = useQuery({ queryKey: ["envelope-templates"], queryFn: fetchEnvelopeTemplates });
   const templates = templatesQuery.data ?? [];
@@ -102,7 +96,11 @@ function NewSignatureRequest() {
   // Directorio del tenant para autocompletar firmantes. Degrada en silencio:
   // si falla, los inputs siguen siendo texto libre.
   const colleaguesQuery = useQuery({ queryKey: ["colleagues"], queryFn: fetchColleagues });
-  const identityProvidersQuery = useQuery({ queryKey: ["identity-providers"], queryFn: fetchIdentityProviders });
+  // Solo se ofrecen los tipos de firma con proveedor configurado (p. ej. la biométrica sin Verificamex no aparece).
+  const capsQuery = useQuery({ queryKey: ["signing-capabilities"], queryFn: fetchSigningCapabilities });
+  const available: SignatureMethod[] = ENVELOPE_METHOD_OPTIONS.map((o) => o.value).filter(
+    (m) => !capsQuery.data || capsQuery.data.some((c) => c.method === m && c.configured),
+  );
   const colleagues: Colleague[] = colleaguesQuery.data ?? [];
 
   const pickInto = (index: number) => (c: Colleague) => {
@@ -110,8 +108,12 @@ function NewSignatureRequest() {
     form.setValue(`signers.${index}.email`, c.email ?? "", { shouldValidate: true, shouldDirty: true });
   };
 
-  // MULTILATERAL se elige con aviso y quita los métodos PAdES (no se combinan con ella).
-  const { toggle: toggleMethod, warning: multilateralWarning } = useMethodToggle(methods, setMethods);
+  const ruleOf = (fieldId: string | undefined): MethodRule =>
+    (sameRule ? sharedRule : (signerRules[fieldId ?? ""] ?? sharedRule)).filter((step) => step.length > 0);
+  // Tipos autorizados en la solicitud = todos los que aparecen en alguna receta.
+  const methods: SignatureMethod[] = ENVELOPE_METHOD_OPTIONS.map((o) => o.value).filter((m) =>
+    (sameRule ? [sharedRule] : fields.map((f) => signerRules[f.id] ?? sharedRule)).some((rule) => rule.some((step) => step.includes(m))),
+  );
 
   // Desde Plantillas, «Usar» llega con ?plantilla=<id>: se aplica una sola vez cuando carga la lista.
   useEffect(() => {
@@ -125,7 +127,9 @@ function NewSignatureRequest() {
     const template = templates.find((item) => item.id === id);
     if (!template) return;
     const draft = applyEnvelopeTemplate(template);
-    setMethods(draft.methods);
+    // La plantilla guarda tipos autorizados: una sola firma en la que el firmante elige uno.
+    setSameRule(true);
+    setSharedRule(draft.methods.length ? [draft.methods] : [["DIGITAL"]]);
     setRequirePasskey(draft.requirePasskey);
     setOtpChannel(draft.otpChannel);
     setRequireIdScan(draft.requireIdScan);
@@ -140,7 +144,7 @@ function NewSignatureRequest() {
       return;
     }
     if (methods.length === 0) {
-      toast.error("Autoriza al menos un método antes de guardar la plantilla.");
+      toast.error("Elige al menos un tipo de firma antes de guardar la plantilla.");
       return;
     }
     setSavingTemplate(true);
@@ -187,14 +191,11 @@ function NewSignatureRequest() {
       toast.error("Adjunta el PDF que se va a firmar.");
       return;
     }
-    if (methods.length === 0) {
-      toast.error("Autoriza al menos un método de firma.");
+    const rulesFor = values.signers.map((_, i) => ruleOf(fields[i]?.id));
+    if (methods.length === 0 || rulesFor.some((r) => r.length === 0)) {
+      toast.error("Elige el tipo de firma de cada firmante.");
       return;
     }
-
-    const rulesFor = values.signers.map((_, i) =>
-      cleanRule(sameRule ? sharedRule : (signerRules[fields[i]?.id ?? ""] ?? null), methods),
-    );
     const problem = rulesFor.map(ruleProblem).find(Boolean);
     if (problem) {
       toast.error(problem);
@@ -221,8 +222,6 @@ function NewSignatureRequest() {
         requirePasskey,
         otpChannel,
         requireIdScan,
-        requireIneValidation: requireIneValidation && Boolean(identityProvidersQuery.data?.VERIFICAMEX.configured),
-        requireLiveness: requireLiveness && Boolean(identityProvidersQuery.data?.VERIFF.configured),
         ...(sameRule && rulesFor[0] ? { signerRule: rulesFor[0] } : {}),
         signers: values.signers.map((s, i) => ({
           signerId: s.email,
@@ -264,27 +263,21 @@ function NewSignatureRequest() {
       detail: namedSigners === 0 ? "Falta el correo del primer firmante" : undefined,
     },
     {
-      label: "Métodos de firma",
-      step: 2,
-      done: methods.length > 0,
-      value: methods.length > 0 ? ENVELOPE_METHOD_OPTIONS.filter((o) => methods.includes(o.value)).map((o) => o.label).join(", ") : "Ninguno",
-      detail: methods.length === 0 ? "Autoriza al menos uno" : undefined,
-    },
-    {
       label: "Cómo firma cada quien",
       step: 2,
-      done: true,
+      done: methods.length > 0 && fields.every((f) => ruleOf(f.id).length > 0),
       value: sameRule
-        ? `Todos: ${describeRule(cleanRule(sharedRule, methods))}`
+        ? `Todos: ${describeSequence(ruleOf(undefined))}`
         : fields
-            .map((f, i) => `${watchedSigners?.[i]?.name?.trim() || `Participante ${i + 1}`}: ${describeRule(cleanRule(signerRules[f.id] ?? null, methods))}`)
+            .map((f, i) => `${watchedSigners?.[i]?.name?.trim() || `Participante ${i + 1}`}: ${describeSequence(ruleOf(f.id))}`)
             .join(" · "),
+      detail: methods.length === 0 ? "Elige al menos un tipo de firma" : undefined,
     },
     {
-      label: "Identidad y plazo",
+      label: "Verificación y plazo",
       step: 2,
       done: true,
-      value: `${OTP_OPTIONS.find((o) => o.value === otpChannel)?.label ?? ""}${requireIdScan ? " · con INE" : ""}${requireIneValidation ? " · INE validada" : ""}${requireLiveness ? " · prueba de vida" : ""}${requirePasskey ? " · con passkey" : ""} · ${describeSla(slaHours)}`,
+      value: `${OTP_OPTIONS.find((o) => o.value === otpChannel)?.label ?? ""}${requireIdScan ? " · foto de INE" : ""}${requirePasskey ? " · con passkey" : ""} · ${describeSla(slaHours)}`,
     },
   ];
 
@@ -303,7 +296,7 @@ function NewSignatureRequest() {
       <PageHeader
         back={{ href: "/inbox?ver=enviados", label: "Bandeja" }}
         title="Enviar documento a firma"
-        description="Cuatro pasos: el documento, quién firma, cómo y una última revisión."
+        description="El documento, quién firma, cómo se firma y una última revisión."
       />
 
       <div className="mb-10">
@@ -496,114 +489,125 @@ function NewSignatureRequest() {
                 <h2 id="paso-opciones" className="text-xl font-semibold">
                   ¿Cómo se va a firmar?
                 </h2>
-                <p className="mt-1 text-sm text-muted-foreground">Cada firmante elegirá uno de los métodos que autorices.</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Arma las firmas en el orden en que se harán. El firmante verá una a la vez, nunca todas juntas.
+                </p>
               </div>
 
-              <Field
-                label="Partir de una plantilla"
-                htmlFor="template"
-                optional
-                hint="Rellena métodos, orden, identidad, passkey y plazo. Lo que cambies aquí se envía tal cual."
-              >
-                <Select id="template" value={templateId} onChange={(event) => onPickTemplate(event.target.value)}>
-                  <option value="">Sin plantilla</option>
-                  {templates.map((template) => (
-                    <option key={template.id} value={template.id}>
-                      {template.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-
-              <fieldset className="space-y-3">
-                <legend className="text-sm font-medium">Métodos de firma autorizados</legend>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {ENVELOPE_METHOD_OPTIONS.map(({ value, label }) => {
-                    const Icon = METHOD_ICONS[value];
-                    const active = methods.includes(value);
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => toggleMethod(value)}
-                        className={cn(
-                          "relative flex flex-col items-center gap-2 rounded-lg border p-4 text-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                          active ? "border-foreground bg-accent" : "border-border bg-background hover:bg-muted",
-                        )}
-                      >
-                        {active ? <Check className="absolute right-2 top-2 size-4" aria-hidden /> : null}
-                        <Icon className="size-5" strokeWidth={1.75} aria-hidden />
-                        <span className="text-sm font-medium">{label}</span>
-                        <span className="sr-only">{active ? "(autorizado)" : "(no autorizado)"}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <MultilateralWarningDialog {...multilateralWarning} />
-              </fieldset>
-
-              {methods.length > 1 ? (
-                <fieldset className="space-y-3 rounded-lg border border-border bg-background p-4">
-                  <legend className="px-1 text-sm font-medium">Cómo firma cada quien</legend>
-                  <p className="text-sm text-muted-foreground">
-                    Por omisión cada firmante elige uno de los métodos autorizados. Con pasos específicos puedes exigir varios
-                    (Y) o dar opciones dentro de un paso (O). La autógrafa siempre se hace antes que la firma digital.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant={sameRule ? "default" : "outline"} aria-pressed={sameRule} onClick={() => setSameRule(true)}>
-                      La misma regla para todos
-                    </Button>
-                    <Button type="button" size="sm" variant={sameRule ? "outline" : "default"} aria-pressed={!sameRule} onClick={() => setSameRule(false)}>
-                      Una regla por firmante
-                    </Button>
-                  </div>
-                  {sameRule ? (
-                    <MethodRuleEditor label="todos los firmantes" authorized={methods} value={sharedRule} onChange={setSharedRule} />
-                  ) : (
-                    <ul className="space-y-4">
-                      {fields.map((f, i) => {
-                        const who = watchedSigners?.[i]?.name?.trim() || watchedSigners?.[i]?.email?.trim() || `Participante ${i + 1}`;
-                        return (
-                          <li key={f.id} className="space-y-1">
-                            <p className="text-sm font-medium">{who}</p>
-                            <MethodRuleEditor
-                              label={who}
-                              authorized={methods}
-                              value={signerRules[f.id] ?? null}
-                              onChange={(rule) => setSignerRules((prev) => ({ ...prev, [f.id]: rule }))}
-                            />
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </fieldset>
+              {templates.length ? (
+                <Field
+                  label="Partir de una plantilla"
+                  htmlFor="template"
+                  optional
+                  hint="Rellena tipos de firma, orden, verificación y plazo. Lo que cambies aquí se envía tal cual."
+                >
+                  <Select id="template" value={templateId} onChange={(event) => onPickTemplate(event.target.value)}>
+                    <option value="">Sin plantilla</option>
+                    {templates.map((template) => (
+                      <option key={template.id} value={template.id}>
+                        {template.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
               ) : null}
 
-              <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-background p-4">
-                <div>
-                  <p id="lbl-passkey" className="text-sm font-medium">
-                    Exigir passkey antes de firmar
-                  </p>
-                  <p className="text-sm text-muted-foreground">El firmante verifica presencia con su passkey, sin importar el método que elija.</p>
+              <section aria-labelledby="lbl-firmas" className="space-y-4">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h3 id="lbl-firmas" className="text-base font-semibold">
+                      Firmas
+                    </h3>
+                    <p className="text-sm text-muted-foreground">
+                      {fields.length > 1 ? "¿Todos firman igual?" : "Qué hará el firmante, en orden."}
+                    </p>
+                  </div>
+                  {fields.length > 1 ? (
+                    <div role="radiogroup" aria-label="Firmas por persona" className="inline-flex rounded-lg bg-muted p-1">
+                      {[
+                        { same: true, label: "Todos igual" },
+                        { same: false, label: "Distinto por persona" },
+                      ].map((o) => (
+                        <button
+                          key={o.label}
+                          type="button"
+                          role="radio"
+                          aria-checked={sameRule === o.same}
+                          onClick={() => {
+                            if (!o.same && sameRule) {
+                              // Cada persona parte de la receta común.
+                              setSignerRules(Object.fromEntries(fields.map((f) => [f.id, signerRules[f.id] ?? sharedRule])));
+                            }
+                            setSameRule(o.same);
+                          }}
+                          className={cn(
+                            "rounded-md px-3 py-1.5 text-sm font-medium outline-none transition-[background-color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring",
+                            sameRule === o.same ? "bg-background shadow-[0_1px_2px_rgba(25,25,25,0.12)]" : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {o.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
-                <Switch aria-labelledby="lbl-passkey" checked={requirePasskey} onCheckedChange={setRequirePasskey} />
-              </div>
 
-              <VerificationOptions
-                otpChannel={otpChannel}
-                onOtpChannel={setOtpChannel}
-                requireIdScan={requireIdScan}
-                onRequireIdScan={setRequireIdScan}
-                identity={{
-                  providers: identityProvidersQuery.data,
-                  requireIneValidation,
-                  onRequireIneValidation: setRequireIneValidation,
-                  requireLiveness,
-                  onRequireLiveness: setRequireLiveness,
-                }}
-              />
+                {sameRule ? (
+                  <SignatureRecipe label="todos los firmantes" available={available} value={sharedRule} onChange={setSharedRule} />
+                ) : (
+                  <ul className="space-y-6">
+                    {fields.map((f, i) => {
+                      const who = watchedSigners?.[i]?.name?.trim() || watchedSigners?.[i]?.email?.trim() || `Participante ${i + 1}`;
+                      const others = fields.filter((o) => o.id !== f.id).flatMap((o) => (signerRules[o.id] ?? sharedRule).flat());
+                      return (
+                        <li key={f.id} className="space-y-2">
+                          <p className="flex items-center gap-2 text-sm font-semibold">
+                            <span aria-hidden className="flex size-6 items-center justify-center rounded-full bg-muted text-xs">
+                              {i + 1}
+                            </span>
+                            {who}
+                          </p>
+                          <SignatureRecipe
+                            label={who}
+                            available={available}
+                            value={signerRules[f.id] ?? sharedRule}
+                            usedElsewhere={others}
+                            onChange={(rule) => setSignerRules((prev) => ({ ...prev, [f.id]: rule }))}
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              <section aria-labelledby="lbl-verificacion" className="space-y-4 border-t border-border pt-8">
+                <div>
+                  <h3 id="lbl-verificacion" className="text-base font-semibold">
+                    Verificación antes de firmar <span className="font-normal text-muted-foreground">(opcional)</span>
+                  </h3>
+                  <p className="text-sm text-muted-foreground">
+                    Se pide una vez, antes de la primera firma. La biometría no va aquí: es un tipo de firma.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-background p-4">
+                  <div>
+                    <p id="lbl-passkey" className="text-sm font-medium">
+                      Passkey
+                    </p>
+                    <p className="text-sm text-muted-foreground">El firmante confirma que es él con la huella, el rostro o el PIN de su dispositivo.</p>
+                  </div>
+                  <Switch aria-labelledby="lbl-passkey" checked={requirePasskey} onCheckedChange={setRequirePasskey} />
+                </div>
+
+                <VerificationOptions
+                  otpChannel={otpChannel}
+                  onOtpChannel={setOtpChannel}
+                  requireIdScan={requireIdScan}
+                  onRequireIdScan={setRequireIdScan}
+                />
+              </section>
 
               <Field label="Plazo para firmar" htmlFor="sla" hint="En horas o en días, hasta 365 días.">
                 <SlaInput id="sla" hours={slaHours} onChange={setSlaHours} />

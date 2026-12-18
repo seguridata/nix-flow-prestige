@@ -22,7 +22,7 @@ import { fixMulterFilename } from './multer-filename';
 import { Throttle } from '@nestjs/throttler';
 import { UPLOAD_THROTTLE } from '../common/throttle-tracker';
 
-const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25 MB
+import { DOCUMENT_MAX_BYTES as MAX_PDF_BYTES } from './upload-limits';
 
 @Controller('documents')
 export class DocumentsController {

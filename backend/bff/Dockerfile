@@ -65,6 +65,7 @@ COPY --from=prod-deps --chown=node:node /opt/prisma-cli /opt/prisma-cli
 COPY --from=build --chown=node:node /app/backend/bff/dist ./dist
 COPY --chown=node:node backend/bff/prisma ./prisma
 COPY --chown=node:node backend/bff/models ./models
+COPY --chown=node:node backend/bff/assets ./assets
 COPY --chown=node:node backend/bff/spa.traineddata ./spa.traineddata
 COPY --chown=node:node backend/bff/package.json ./package.json
 COPY --chown=node:node verifier /app/verifier

@@ -26,6 +26,7 @@ import { runAsSystem } from '../prisma/tenant-guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { EvidenceService } from '../evidence/evidence.service';
+import { verificationUrl } from './verification-url';
 import { WorkflowService } from '../workflow/workflow.service';
 import { SigningRouter } from '../signing/signing.router';
 import type { SignProof } from '../signing/signer-adapter';
@@ -63,11 +64,7 @@ export type { SignatureMethod, SigningOrder, SignerRole, OtpChannel };
 
 const INCLUDE_SIGNERS = { signers: { orderBy: { sortOrder: 'asc' as const } } };
 
-/** URL pública del verificador (QR del PDF): `${PUBLIC_WEB_URL}/verificar/<código>`. `null` si no hay web pública. */
-export function verificationUrl(code: string): string | null {
-  const base = process.env.PUBLIC_WEB_URL?.trim().replace(/\/+$/, '');
-  return base ? `${base}/verificar/${code}` : null;
-}
+export { verificationUrl };
 const CLOSED_REQUEST: string[] = ['COMPLETADA', 'RECHAZADA', 'EXPIRADA'];
 
 /** Lo que necesitan los candados de identidad de una solicitud. */
@@ -463,7 +460,7 @@ export class SignatureRequestsService {
       const bio = this.signing.capabilities().find((c) => c.method === 'BIOMETRICA');
       if (bio && bio.configured === false) {
         throw new BadRequestException(
-          'El método BIOMETRICA no está disponible: no hay proveedor biométrico configurado',
+          `La firma biométrica no está disponible: ${bio.reason ?? 'falta configurar la validación de INE'}`,
         );
       }
     }
@@ -1171,7 +1168,7 @@ export class SignatureRequestsService {
 
       if (!request.methods.includes(body.method)) {
         throw new BadRequestException(
-          `Método ${body.method} no autorizado para esta solicitud (permitidos: ${request.methods.join(', ')})`,
+          `Tipo de firma ${body.method} no autorizado para esta solicitud (permitidos: ${request.methods.join(', ')})`,
         );
       }
 
@@ -1308,6 +1305,7 @@ export class SignatureRequestsService {
         signerId: body.signerId,
         signerName: (onBehalfOf ? signer.delegatedToName : signer.name) ?? signer.name ?? undefined,
         documentId: request.documentId,
+        documentTitle: request.document.filename,
         tenantId: request.tenantId,
         signatureRequestId: request.id,
         documentHash: request.document.hash,
@@ -1561,6 +1559,7 @@ export class SignatureRequestsService {
         provider: sr.provider,
         signatureHash: sr.signatureHash,
         certificate: sr.certificate,
+        ...(sr.revocation ? { revocation: sr.revocation } : {}),
         multilateralProcessId: sr.multilateralProcessId,
         eventTimestamp,
         strokeObjectKey: result.strokeObjectKey,

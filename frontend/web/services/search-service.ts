@@ -26,6 +26,7 @@ export interface SearchDocument {
   expediente: { id: string; titulo: string; estado: string };
   solicitud: {
     id: string;
+    folio?: string | null;
     estado: string;
     envia: string | null;
     enviada: string;

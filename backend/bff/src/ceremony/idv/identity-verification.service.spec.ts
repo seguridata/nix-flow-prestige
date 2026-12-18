@@ -92,8 +92,12 @@ describe('IdentityVerificationService', () => {
     expect(done.status).toBe('APPROVED');
     expect(s.verificamex.validateIne).toHaveBeenCalledTimes(1);
     expect(s.rows.rows[0]).toMatchObject({ providerRef: 'vmx-1', status: 'APPROVED', decisionCode: 'APPROVED' });
-    const stored = s.storage.putObject.mock.calls[0] as unknown as [{ bytes: Buffer }];
-    expect(JSON.parse(stored[0].bytes.toString('utf8')).result.certificatePdfBase64).toBe(Buffer.from('%PDF-1.7').toString('base64'));
+    // Primero la INE (frente, reverso) y la selfie, cifradas para la firma biométrica; al final el resultado.
+    const calls = s.storage.putObject.mock.calls as unknown as [{ bytes: Buffer; contentType: string }][];
+    expect(calls.slice(0, 3).map((c) => c[0].contentType)).toEqual(['image/jpeg', 'image/jpeg', 'image/jpeg']);
+    const result = JSON.parse(calls[3][0].bytes.toString('utf8')).result;
+    expect(result.certificatePdfBase64).toBe(Buffer.from('%PDF-1.7').toString('base64'));
+    expect(result.media.map((m: { role: string }) => m.role)).toEqual(['ine-frente', 'ine-reverso', 'selfie']);
     expect(s.collab.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'IDENTITY_VERIFICATION_SUBMITTED', payload: expect.objectContaining({ selfieSha256: expect.any(String) }) }));
     await expect(s.svc.assertApproved({ signerIdentityVerification: s.rows } as never, { ...SCOPE, provider: 'VERIFICAMEX' })).resolves.toBeUndefined();
     // No se vuelve a pagar una validación ya enviada.

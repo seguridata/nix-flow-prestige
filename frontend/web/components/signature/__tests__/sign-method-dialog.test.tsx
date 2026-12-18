@@ -62,15 +62,15 @@ describe("SignMethodDialog", () => {
   });
 
   it("llama a onConfirm con el método seleccionado", () => {
-    const { onConfirm } = renderDialog({ allowedMethods: ["DIGITAL", "BIOMETRICA"] });
+    const { onConfirm } = renderDialog({ allowedMethods: ["DIGITAL", "ACCEPT"] });
 
-    fireEvent.click(screen.getByText("Biométrica"));
+    fireEvent.click(screen.getByText("Acepto"));
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: "Confirmar y firmar" }));
 
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onConfirm).toHaveBeenCalledWith(
-      expect.objectContaining({ method: "BIOMETRICA", consentAccepted: true }),
+      expect.objectContaining({ method: "ACCEPT", consentAccepted: true }),
     );
   });
 

@@ -145,6 +145,8 @@ describe('MultilateralLedger — firma registrada (REGISTERED)', () => {
       signatureHash: 'h'.repeat(64),
       pkcs7: 'UDc=',
       certificate: CERTIFICATE,
+      // El certificado del BEGUN se conserva para consultar su revocación (OCSP) al cerrar la firma.
+      certificateDer: 'REVS',
     });
     await expect(ledger.begun('sr-1', 'maria', T)).resolves.toBeNull();
   });

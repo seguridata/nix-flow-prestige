@@ -1,8 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { buildP12, describeCert, ensureCaChain, issueLeaf, loadCaChain } from './ca';
+import { IssuedCertificatesService } from './issued-certificates.service';
 import type { KeyCustodian, SigningMaterial } from './key-custodian';
+import { pkiPublicUrls } from './pki-public';
 
 const PKI_DIR = () => process.env.PKI_DIR ?? join(process.cwd(), 'pki');
 /**
@@ -63,13 +65,17 @@ export class SoftwareKeyCustodian implements KeyCustodian {
   private readonly log = new Logger(SoftwareKeyCustodian.name);
   private readonly cache = new Map<string, SigningMaterial>();
 
+  /** Registro de emitidos (OCSP propio). Opcional para pruebas unitarias sin base. */
+  constructor(@Optional() private readonly issued?: IssuedCertificatesService) {}
+
   async getSigningMaterial(signerId: string, displayName?: string, tenantId?: string): Promise<SigningMaterial> {
     if (!tenantId) {
       throw new Error('SoftwareKeyCustodian requiere tenantId: el P12 del firmante es por tenant');
     }
     const cacheKey = `${tenantId}/${signerId}`;
     const cached = this.cache.get(cacheKey);
-    if (cached) return cached;
+    if (cached && !(await this.revoked(cached, tenantId))) return cached;
+    this.cache.delete(cacheKey);
 
     const dir = PKI_DIR();
     const caDir = join(dir, 'ca');
@@ -101,30 +107,52 @@ export class SoftwareKeyCustodian implements KeyCustodian {
       }
     }
 
-    let material: SigningMaterial;
+    let material: SigningMaterial | null = null;
     if (existsSync(p12Path) && existsSync(metaPath)) {
       const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
-      material = {
+      const onDisk: SigningMaterial = {
         p12: readFileSync(p12Path),
         passphrase: PASSPHRASE(),
         certificatePem: meta.certificatePem,
         certificate: meta.certificate,
+        chainPem: [ca.intermediateCertPem],
       };
-    } else {
+      if (await this.revoked(onDisk, tenantId)) {
+        // Revocado: se aparta (no se borra, es evidencia) y se emite uno nuevo abajo. Siempre en la carpeta del tenant.
+        const serial = String(meta.certificate?.serialNumber ?? 'revocado').toLowerCase();
+        p12Path = join(tenantDir, `${safe}.p12`);
+        metaPath = join(tenantDir, `${safe}.json`);
+        for (const [from, ext] of [[p12Path, 'p12'], [metaPath, 'json']] as const) {
+          if (existsSync(from)) renameSync(from, join(tenantDir, `${safe}.revocado-${serial}.${ext}`));
+        }
+        this.log.warn(`El certificado ${serial} de ${cacheKey} está revocado: se emite uno nuevo`);
+      } else {
+        material = onDisk;
+      }
+    }
+    if (!material) {
       const leaf = issueLeaf(ca, {
         signerId,
         commonName: displayName?.trim() || `Firmante ${signerId}`,
         email: signerId.includes('@') ? signerId : undefined,
+        ...pkiPublicUrls('firma'),
       });
+      // Se anota ANTES de guardarlo: no existe un certificado de firma que el OCSP propio no conozca.
+      await this.issued?.record(leaf.certPem, { tenantId, signerId, purpose: 'FIRMA' });
       const p12 = buildP12(leaf, ca, PASSPHRASE());
       const certificate = describeCert(leaf.cert);
       writeFileSync(p12Path, p12, { mode: 0o600 });
       writeFileSync(metaPath, JSON.stringify({ certificatePem: leaf.certPem, certificate }, null, 2));
       this.log.log(`Certificado de firma emitido para ${cacheKey} (serie ${certificate.serialNumber})`);
-      material = { p12, passphrase: PASSPHRASE(), certificatePem: leaf.certPem, certificate };
+      material = { p12, passphrase: PASSPHRASE(), certificatePem: leaf.certPem, certificate, chainPem: [ca.intermediateCertPem] };
     }
 
     this.cache.set(cacheKey, material);
     return material;
+  }
+
+  private async revoked(material: SigningMaterial, tenantId: string): Promise<boolean> {
+    if (!this.issued) return false;
+    return this.issued.isRevoked(material.certificatePem, tenantId);
   }
 }

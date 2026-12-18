@@ -33,6 +33,11 @@ export interface CeremonyStatus {
   ineValidation?: IdentityView | null;
   requireLiveness?: boolean;
   liveness?: IdentityView | null;
+  /**
+   * Firma biométrica pendiente: la validación de INE con selfie y, si aplica, la prueba de vida son ESA firma (no un
+   * candado previo). `liveness` es null cuando no se exige.
+   */
+  biometric?: { ineValidation: IdentityView | null; liveness: IdentityView | null } | null;
   /** Método SSH: mensaje exacto a firmar con `ssh-keygen -Y sign`. */
   ssh: { namespace: string; message: string } | null;
   /** Método VIDEOFIRMA: hay servicio de transcripción configurado. */

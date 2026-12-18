@@ -11,6 +11,8 @@ export interface RegisteredSignature {
   /** PKCS#7 enviado al servicio, en base64 (público). */
   pkcs7: string;
   certificate: SignedCertificate;
+  /** Certificado del firmante (DER en base64), para consultar su revocación. */
+  certificateDer?: string;
 }
 
 /** Se pidió el hash al servicio y falta la firma que hace el navegador. */
@@ -46,6 +48,7 @@ export class MultilateralLedger {
       signatureHash: row.signatureHash ?? '',
       pkcs7: row.pkcs7 ?? '',
       certificate: row.certificate as unknown as SignedCertificate,
+      ...(row.certificateDer ? { certificateDer: row.certificateDer } : {}),
     };
   }
 

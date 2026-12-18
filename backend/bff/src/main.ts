@@ -20,6 +20,7 @@ import { AppModule } from './app.module';
 import { assertRuntimeSecrets } from './config/runtime-secrets';
 import { envPositiveInt } from './common/env-number';
 import { correlationMiddleware } from './common/log-context';
+import { UPLOAD_PART_BYTES } from './documents/upload-limits';
 
 /**
  * Bootstrap del BFF de Prestige.
@@ -65,10 +66,18 @@ async function bootstrap() {
     /json/i.test(String(req.headers['content-type'] ?? ''));
   app.useBodyParser('json', { limit: importLimit, type: (req: Parameters<typeof isLookupImport>[0]) => isLookupImport(req) });
 
+  // Peticiones OCSP (RFC 6960): DER crudo, pequeñas.
+  app.useBodyParser('raw', { type: 'application/ocsp-request', limit: '8kb' });
+
   // Webhook de Veriff: cuerpo CRUDO (Buffer) para verificar la firma HMAC byte a byte. Solo esa ruta.
   const isIdvHook = (req: { method?: string; url?: string; originalUrl?: string }) =>
     req.method === 'POST' && /^\/idv-hooks\/veriff\/?(\?|$)/.test(req.originalUrl ?? req.url ?? '');
   app.useBodyParser('raw', { limit: '1mb', type: (req: Parameters<typeof isIdvHook>[0]) => isIdvHook(req) });
+
+  // Partes de la subida de documentos (`PUT /documents/uploads/:id/parts/:n`): bytes crudos (Buffer), solo esa ruta.
+  const isUploadPart = (req: { method?: string; url?: string; originalUrl?: string }) =>
+    req.method === 'PUT' && /^\/documents\/uploads\/[^/?]+\/parts\/\d+\/?(\?|$)/.test(req.originalUrl ?? req.url ?? '');
+  app.useBodyParser('raw', { limit: UPLOAD_PART_BYTES + 1024, type: (req: Parameters<typeof isUploadPart>[0]) => isUploadPart(req) });
 
   const bodyLimit = process.env.BODY_LIMIT ?? '2mb';
   app.useBodyParser('json', { limit: bodyLimit });

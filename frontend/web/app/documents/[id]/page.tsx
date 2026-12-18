@@ -13,6 +13,7 @@ import { PresenceIndicator } from "@/components/documents/presence-indicator";
 import { CaseAttachments } from "@/components/documents/case-attachments";
 import { CommentThread } from "@/components/documents/comment-thread";
 import { SignMethodDialog } from "@/components/signature/sign-method-dialog";
+import { planSigning } from "@/libs/signing-plan";
 import type { MultilateralMaterial } from "@/libs/multilateral-material";
 import { useOneShot } from "@/libs/use-one-shot";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -143,7 +144,7 @@ export default function DocumentDetailPage({
       const remaining = remainingAfterSign(result);
       toast.success(
         remaining.length
-          ? `Paso registrado. Te falta: ${describeRule(remaining)}.`
+          ? `Firma registrada. Te falta: ${describeRule(remaining)}.`
           : "Documento firmado. El trazo queda dentro del recuadro verde.",
       );
       setMethodDialogOpen(false);
@@ -323,7 +324,7 @@ export default function DocumentDetailPage({
             ) : me?.status === "FIRMADO" ? (
               <p className="mt-6 text-center text-sm font-medium text-foreground">
                 Ya firmaste este documento
-                {me.usedMethod ? ` · método: ${me.usedMethod.toLowerCase()}` : ""}.
+                {me.usedMethod ? ` · tipo de firma: ${me.usedMethod.toLowerCase()}` : ""}.
               </p>
             ) : null}
 
@@ -400,10 +401,25 @@ export default function DocumentDetailPage({
           open={methodDialogOpen}
           onOpenChange={setMethodDialogOpen}
           allowedMethods={request.methods}
-          allowedMethodsNow={me?.allowedMethodsNow ?? request.allowedMethodsNow}
+          allowedMethodsNow={
+            planSigning({
+              rule: me?.methodRule,
+              pending: me?.pendingSteps,
+              completed: me?.completedMethods,
+              requestMethods: request.methods,
+              allowedNow: me?.allowedMethodsNow ?? request.allowedMethodsNow,
+            }).now
+          }
           consentText={consentQuery.data}
           requirePasskey={request.requirePasskey}
-          needsCeremony={Boolean((request.otpChannel && request.otpChannel !== "NONE") || request.requireIdScan || request.requirePasskey)}
+          needsCeremony={Boolean(
+            (request.otpChannel && request.otpChannel !== "NONE") ||
+              request.requireIdScan ||
+              request.requirePasskey ||
+              request.requireIneValidation ||
+              request.requireLiveness ||
+              (me?.pendingSteps?.length ?? 0) > 1,
+          )}
           ceremonyHref={`/documents/${request.documentId}/firmar`}
           onVerifyPasskey={() => verifyInternalPasskey(request.id)}
           biometricReady={capsQuery.data?.find((c) => c.method === "BIOMETRICA")?.configured}

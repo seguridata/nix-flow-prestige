@@ -68,6 +68,14 @@ describe('SearchService: criterios', () => {
     expect(json(req.signatureRequests.some.AND[0])).toContain('"contains":"olga"');
   });
 
+  it('el folio PRS-000156 busca la solicitud con ese folio, dentro del alcance de quien busca', () => {
+    const { svc } = make();
+    const w = json(svc.documentWhere('acme', signerUser, parseSearch('PRS-000156', { now: NOW })));
+    expect(w).toContain('"folio":156');
+    expect(w).toContain('"signerId":"olga"');
+    expect(json(svc.documentWhere('acme', admin, parseSearch('contrato', { now: NOW })))).not.toContain('"folio"');
+  });
+
   it('estado y método los cumple una misma solicitud', () => {
     const { svc } = make();
     const w = svc.documentWhere('acme', admin, parseSearch('estado:completada metodo:passkey', { now: NOW })) as { AND: Record<string, unknown>[] };

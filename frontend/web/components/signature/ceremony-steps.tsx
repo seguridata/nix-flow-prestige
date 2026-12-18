@@ -425,7 +425,7 @@ export function VideoStep({
   );
 
   if (available === false) {
-    return <ErrorText>La videofirma no está configurada todavía (falta el servicio de transcripción). Elige otro método.</ErrorText>;
+    return <ErrorText>La videofirma no está configurada todavía (falta el servicio de transcripción). Elige otro tipo de firma.</ErrorText>;
   }
 
   async function start() {

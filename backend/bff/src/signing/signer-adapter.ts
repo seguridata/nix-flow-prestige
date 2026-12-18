@@ -1,4 +1,5 @@
 import type { SignatureMethod } from '@prisma/client';
+import type { RevocationResult } from './revocation/ocsp';
 
 export interface SignatureFieldRect {
   page: number;
@@ -21,6 +22,8 @@ export interface SignCommand {
   signerId: string;
   signerName?: string;
   documentId: string;
+  /** Nombre del documento (para constancias legibles, p. ej. la de la firma biométrica). */
+  documentTitle?: string | null;
   /** Tenant del documento — lo necesita PasskeySignerAdapter para `consume()`. */
   tenantId: string;
   /** La `SignatureRequest` de esta ceremonia — una PasskeyAssertion está atada a una, no a un documento en general. */
@@ -59,7 +62,7 @@ export interface SignCommand {
 
 /** Prueba de ceremonia que el orquestador guarda en la transacción de la firma y entra al manifiesto. */
 export interface SignProof {
-  kind: 'SSH_SIGNATURE' | 'DYNAMIC_SIGNATURE' | 'ONE_TIME_CERTIFICATE' | 'VIDEO_SIGNATURE' | 'NOM151_CONSTANCIA';
+  kind: 'SSH_SIGNATURE' | 'DYNAMIC_SIGNATURE' | 'ONE_TIME_CERTIFICATE' | 'VIDEO_SIGNATURE' | 'NOM151_CONSTANCIA' | 'BIOMETRIC_SIGNATURE';
   data: Record<string, unknown>;
   objectKey?: string;
   enc?: unknown;
@@ -75,6 +78,8 @@ export interface SignResult {
   signedPdf?: Buffer;
   /** Certificado del firmante (DIGITAL). Es público; se guarda en la evidencia. */
   certificate?: SignedCertificate;
+  /** Estado de revocación del certificado al firmar (respuesta OCSP firmada, o el motivo de que no la haya). */
+  revocation?: RevocationResult;
   /** Firma iniciada pero no concluida (2FA / biometría / firma asíncrona). */
   pending?: boolean;
   /** Referencia opaca de la operación pendiente para reconciliar más tarde. */

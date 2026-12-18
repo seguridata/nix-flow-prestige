@@ -237,7 +237,7 @@ function ActionQueue({
     <div>
       {first ? <QueueItem item={first} due={dueById.get(first.id)} lead /> : null}
       {rest.length > 0 ? (
-        <ul className="mt-3 divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
+        <ul className="mt-3 divide-y divide-border overflow-hidden rounded-xl border border-border/80 bg-background shadow-card">
           {rest.map((item) => (
             <li key={item.id}>
               <QueueItem item={item} due={dueById.get(item.id)} />
@@ -263,9 +263,12 @@ function QueueItem({ item, due, lead = false }: { item: ActionItem; due?: string
     <div
       className={cn(
         "flex flex-col gap-4 sm:flex-row sm:items-center",
-        lead ? "rounded-lg border-2 border-foreground bg-background p-5 shadow-subtle" : "bg-background px-4 py-3.5",
+        lead
+          ? "relative overflow-hidden rounded-xl border border-foreground/25 bg-background p-5 pl-6 shadow-lift"
+          : "bg-background px-4 py-3.5 transition-colors hover:bg-muted/40",
       )}
     >
+      {lead ? <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-primary" /> : null}
       <span className={cn("grid shrink-0 place-items-center rounded-full bg-muted", lead ? "size-11" : "size-9")}>
         <Icon className={lead ? "size-5" : "size-4"} aria-hidden />
       </span>
@@ -341,7 +344,7 @@ function InProgressList({
     );
   }
   return (
-    <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
+    <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border/80 bg-background shadow-card">
       {rows.map((row) => (
         <li key={row.signatureRequestId}>
           <Link
@@ -386,7 +389,7 @@ function SystemBlock({
   const ok = !!health && health.postgres && health.objectStorage && !healthFailed;
   const problem = !healthLoading && !ok;
   return (
-    <details className="group mt-10 rounded-lg border border-border bg-background" open={problem ? true : undefined}>
+    <details className="group mt-10 rounded-xl border border-border/80 bg-background shadow-card" open={problem ? true : undefined}>
       <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         {healthLoading ? (
           <span className="text-muted-foreground">Revisando el sistema…</span>

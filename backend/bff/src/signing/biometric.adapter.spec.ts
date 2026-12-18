@@ -1,64 +1,130 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BadRequestException, UnprocessableEntityException } from '@nestjs/common';
-import { BiometricSignerAdapter } from './biometric.adapter';
+import { describe, expect, it, vi } from 'vitest';
+import { PDFDocument } from 'pdf-lib';
+import { BiometricSignerAdapter, biometricBinding } from './biometric.adapter';
+import { buildBiometricEvidencePdf, summarizeVerificamex } from './biometric-evidence';
 import type { SignCommand } from './signer-adapter';
+
+vi.mock('./tsa/rfc3161', () => ({ requestTimestamp: vi.fn(async () => null) }));
 
 const cmd = (over: Partial<SignCommand> = {}): SignCommand => ({
   method: 'BIOMETRICA',
-  signerId: 'ana',
+  signerId: 'ana@x.mx',
+  signerName: 'Ana Pérez',
   documentId: 'doc-1',
+  documentTitle: 'Contrato.pdf',
   tenantId: 't',
   signatureRequestId: 'sr-1',
-  documentHash: 'h'.repeat(64),
+  documentHash: 'a'.repeat(64),
   pdfBytes: Buffer.from('%PDF-1.4'),
-  biometricSessionId: 'sess-1',
   ...over,
 });
 
-describe('BiometricSignerAdapter.sign', () => {
-  const adapter = new BiometricSignerAdapter();
-  const fetchMock = vi.fn();
+const row = (provider: string, sha: string) => ({
+  id: `${provider}-row`,
+  providerRef: `${provider}-ref`,
+  decidedAt: new Date('2026-12-18T10:00:00Z'),
+  resultSha256: sha,
+});
 
-  beforeEach(() => {
-    process.env.BIOMETRIC_PROVIDER_URL = 'https://bio.example/';
-    process.env.BIOMETRIC_API_KEY = 'k';
-    vi.stubGlobal('fetch', fetchMock);
-    fetchMock.mockReset();
+function setup(opts: { ine?: boolean; liveness?: boolean; livenessRequired?: boolean; verificamex?: boolean } = {}) {
+  const idv = {
+    availability: () => ({
+      VERIFICAMEX: opts.verificamex === false ? { configured: false, reason: 'falta VERIFICAMEX_API_KEY' } : { configured: true, reason: null },
+      VERIFF: { configured: Boolean(opts.livenessRequired), reason: null },
+    }),
+    biometricLivenessRequired: () => Boolean(opts.livenessRequired),
+    approvedEvidence: vi.fn(async ({ provider }: { provider: string }) => {
+      if (provider === 'VERIFICAMEX' && opts.ine !== false) {
+        return {
+          row: row('VERIFICAMEX', 'b'.repeat(64)),
+          result: {
+            result: {
+              validation: {
+                dataOcr: { first_name: 'ANA', curp: 'PEXA900101MDFRRN09' },
+                documentInformation: { documentVerifications: [{ name: 'Comprobación Facial', result: 'Ok' }] },
+              },
+              media: [],
+            },
+          },
+        };
+      }
+      if (provider === 'VERIFF' && opts.liveness) return { row: row('VERIFF', 'c'.repeat(64)), result: null };
+      return null;
+    }),
+    readMedia: vi.fn(),
+  };
+  const storage = { putObject: vi.fn(async () => ({ objectKey: 'evidence/t/biometria/x.pdf', enc: { v: 1 }, sha256: 'd'.repeat(64) })) };
+  return { adapter: new BiometricSignerAdapter(idv as never, storage as never), idv, storage };
+}
+
+describe('BiometricSignerAdapter', () => {
+  it('sin Verificamex no está disponible', () => {
+    expect(setup({ verificamex: false }).adapter.capabilities()).toMatchObject({ configured: false });
+    expect(setup().adapter.capabilities()).toMatchObject({ configured: true });
   });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    delete process.env.BIOMETRIC_PROVIDER_URL;
+
+  it('sin INE aprobada responde 409 INE_VALIDATION_REQUIRED', async () => {
+    await expect(setup({ ine: false }).adapter.sign(cmd())).rejects.toMatchObject({ response: { error: 'INE_VALIDATION_REQUIRED' } });
   });
 
-  const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
-
-  it('exige biometricSessionId (sin fallback a latest) y no llama al proveedor', async () => {
-    await expect(adapter.sign(cmd({ biometricSessionId: undefined }))).rejects.toBeInstanceOf(BadRequestException);
-    await expect(adapter.sign(cmd({ biometricSessionId: '  ' }))).rejects.toBeInstanceOf(BadRequestException);
-    expect(fetchMock).not.toHaveBeenCalled();
+  it('con prueba de vida exigida y sin aprobar responde 409 LIVENESS_REQUIRED', async () => {
+    await expect(setup({ livenessRequired: true }).adapter.sign(cmd())).rejects.toMatchObject({ response: { error: 'LIVENESS_REQUIRED' } });
   });
 
-  it('codifica el id de sesion en la URL y aplica un timeout (AbortSignal)', async () => {
-    fetchMock.mockResolvedValue(ok({ status: 'completed' }));
-    const weird = '../admin?x=1/../';
-    await adapter.sign(cmd({ biometricSessionId: weird }));
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('https://bio.example/sessions/' + encodeURIComponent(weird) + '/verify');
-    expect(url).not.toContain('/../');
-    expect(init.signal).toBeInstanceOf(AbortSignal);
+  it('firma: une documento y resultados, guarda la constancia y deja la prueba', async () => {
+    const { adapter, storage } = setup({ livenessRequired: true, liveness: true });
+    const out = await adapter.sign(cmd());
+    const expected = biometricBinding({ documentHash: 'a'.repeat(64), signerId: 'ana@x.mx', ineResultSha256: 'b'.repeat(64), livenessResultSha256: 'c'.repeat(64) });
+    expect(out.signatureHash).toBe(expected);
+    expect(out.pending).toBeUndefined();
+    expect(out.proofs?.[0]).toMatchObject({ kind: 'BIOMETRIC_SIGNATURE', objectKey: 'evidence/t/biometria/x.pdf' });
+    expect(out.proofs?.[0].data).toMatchObject({ bindingHash: expected, ine: { validationId: 'VERIFICAMEX-ref' }, liveness: { sessionId: 'VERIFF-ref' } });
+    const pdf = (storage.putObject.mock.calls[0] as unknown as [{ bytes: Buffer }])[0].bytes;
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
   });
 
-  it('rechaza una sesion que el proveedor atribuye a OTRO firmante o a OTRO documento', async () => {
-    fetchMock.mockResolvedValue(ok({ status: 'completed', signerId: 'otra-persona' }));
-    await expect(adapter.sign(cmd())).rejects.toBeInstanceOf(UnprocessableEntityException);
-    fetchMock.mockResolvedValue(ok({ status: 'completed', documentHash: 'otro-doc' }));
-    await expect(adapter.sign(cmd())).rejects.toBeInstanceOf(UnprocessableEntityException);
+  it('el hash cambia si cambia el documento o el resultado del proveedor', () => {
+    const base = { documentHash: 'a'.repeat(64), signerId: 's', ineResultSha256: 'b'.repeat(64), livenessResultSha256: null };
+    expect(biometricBinding(base)).not.toBe(biometricBinding({ ...base, documentHash: 'e'.repeat(64) }));
+    expect(biometricBinding(base)).not.toBe(biometricBinding({ ...base, ineResultSha256: 'f'.repeat(64) }));
+  });
+});
+
+describe('constancia biométrica', () => {
+  it('resume la lectura de la INE y las revisiones', () => {
+    const s = summarizeVerificamex({
+      result: {
+        validation: { dataOcr: { first_name: 'ANA', curp: 'X', ignored: 'y' }, documentInformation: { documentVerifications: [{ name: 'RENAPO', result: 'Ok' }] } },
+        certificatePdfBase64: Buffer.from('%PDF').toString('base64'),
+        certificateSha256: 'f'.repeat(64),
+      },
+    });
+    expect(s.ocr).toEqual([
+      { label: 'Nombre(s)', value: 'ANA' },
+      { label: 'CURP', value: 'X' },
+    ]);
+    expect(s.checks).toEqual([{ name: 'RENAPO', result: 'Ok' }]);
+    expect(s.certificate?.toString()).toBe('%PDF');
   });
 
-  it('acepta la sesion cuando firmante y documento coinciden (o el proveedor no los informa)', async () => {
-    fetchMock.mockResolvedValue(ok({ status: 'completed', signerId: 'ana', documentHash: 'h'.repeat(64) }));
-    await expect(adapter.sign(cmd())).resolves.toMatchObject({ algorithm: 'BIOMETRIC-LIVENESS' });
-    fetchMock.mockResolvedValue(ok({ status: 'pending', ref: 'op-1' }));
-    await expect(adapter.sign(cmd())).resolves.toMatchObject({ pending: true, pendingRef: 'op-1' });
+  it('copia las páginas del certificado del proveedor al final', async () => {
+    const cert = await PDFDocument.create();
+    cert.addPage();
+    cert.addPage();
+    const pdf = await buildBiometricEvidencePdf({
+      signerName: 'Ana Pérez Núñez',
+      signerId: 'ana',
+      documentHash: 'a'.repeat(64),
+      signatureRequestId: 'sr',
+      signedAt: new Date(),
+      bindingRule: 'r',
+      bindingHash: 'b'.repeat(64),
+      ine: { provider: 'Verificamex', validationId: 'v', decidedAt: null, resultSha256: null, certificateSha256: null, ocr: [], checks: [{ name: 'Comprobación Facial', result: 'Ok' }] },
+      liveness: null,
+      images: [],
+      providerCertificate: Buffer.from(await cert.save()),
+    });
+    const doc = await PDFDocument.load(pdf);
+    expect(doc.getPageCount()).toBeGreaterThanOrEqual(3);
   });
 });

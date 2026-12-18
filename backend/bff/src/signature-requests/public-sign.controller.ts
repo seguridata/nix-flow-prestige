@@ -136,6 +136,9 @@ export class PublicSignController {
       allowedMethodsNow: request ? (signer ? allowedMethodsForSigner(request, signer) : allowedMethodsForRequest(request)) : [],
       /** ADR-009 — pasos de su regla que aún le faltan (cada paso: basta uno de sus métodos). */
       pendingSteps: request && signer ? pendingSteps(effectiveRule(signer.methodRule, request.methods), signer.completedMethods ?? []) : [],
+      /** Regla completa y métodos ya cumplidos: el portal muestra «paso 2 de 3» en orden, sin mezclar pasos. */
+      ruleSteps: request && signer ? effectiveRule(signer.methodRule, request.methods) : [],
+      completedMethods: signer?.completedMethods ?? [],
       order: request?.order ?? null,
       status: request?.status ?? null,
       myStatus: signer?.status ?? null,

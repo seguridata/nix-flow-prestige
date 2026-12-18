@@ -22,10 +22,10 @@ export default function ConfiguracionPage() {
         <div className="flex flex-col gap-8">
           {sections.map((section) => (
             <section key={section.id} aria-labelledby={`cfg-${section.id}`}>
-              <h2 id={`cfg-${section.id}`} className="mb-3 text-xs font-medium uppercase tracking-[0.08em] text-muted-foreground">
+              <h2 id={`cfg-${section.id}`} className="mb-3 text-sm font-medium text-muted-foreground">
                 {section.label}
               </h2>
-              <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background shadow-subtle">
+              <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border/80 bg-background shadow-card">
                 {section.items.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -34,7 +34,7 @@ export default function ConfiguracionPage() {
                         href={item.href}
                         className="group flex items-center gap-4 px-5 py-4 outline-none transition-colors duration-150 hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border text-foreground">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground shadow-subtle transition-colors duration-200 group-hover:border-primary/50 group-hover:bg-accent">
                           <Icon className="size-4" strokeWidth={1.75} />
                         </span>
                         <span className="min-w-0 flex-1">

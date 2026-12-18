@@ -241,7 +241,7 @@ function Filters({ q, onChange }: { q: string; onChange: (q: string) => void }) 
           </Select>
         </div>
         <div className={fieldCls}>
-          <label htmlFor="f-metodo">Método</label>
+          <label htmlFor="f-metodo">Tipo de firma</label>
           <Select id="f-metodo" value={criterionValue(q, "metodo")} onChange={(e) => onChange(setCriterion(q, "metodo", e.target.value))}>
             <option value="">Cualquiera</option>
             {METHOD_OPTIONS.map((o) => (
@@ -276,7 +276,7 @@ function Filters({ q, onChange }: { q: string; onChange: (q: string) => void }) 
         <div className="flex min-w-36 flex-col gap-1.5 text-sm font-medium">
           <label htmlFor="f-periodo">Periodo</label>
           <Select id="f-periodo" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
-            <option value="preset">Rápido</option>
+            <option value="preset">Reciente</option>
             <option value="week">Una semana</option>
             <option value="range">Entre dos fechas</option>
           </Select>
@@ -358,6 +358,7 @@ function DocRow({ doc }: { doc: SearchDocument }) {
           </p>
           {r ? (
             <p className="mt-1 text-sm text-muted-foreground">
+              {r.folio ? <span className="font-mono text-xs tracking-[0.08em]">{r.folio} · </span> : null}
               {r.envia ? `Envió ${r.envia} el ${fmt(r.enviada)}` : `Enviado el ${fmt(r.enviada)}`}
               {signed.length ? ` · firmó ${signed.map((f) => `${f.nombre} (${fmt(f.firmo)})`).join(", ")}` : ""}
               {doc.solicitudes > 1 ? ` · ${doc.solicitudes} envíos` : ""}

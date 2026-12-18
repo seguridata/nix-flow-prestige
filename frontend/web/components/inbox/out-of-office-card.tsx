@@ -42,7 +42,7 @@ export function OutOfOfficeCard() {
   const active = ooo.data ?? null;
 
   return (
-    <details className="group mt-8 rounded-lg border border-border bg-background" open={active ? true : undefined}>
+    <details className="group mt-8 rounded-xl border border-border/80 bg-background shadow-card" open={active ? true : undefined}>
       <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <span className="font-medium">Fuera de oficina</span>
         {active ? (

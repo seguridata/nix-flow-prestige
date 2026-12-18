@@ -29,18 +29,18 @@ describe('reglas Y/O por firmante (ADR-009)', () => {
   });
 
   it('valida: pasos no vacíos, métodos de la solicitud y sin repetir entre pasos', () => {
-    expect(() => validateRule([[]], LOCAL, 'Ana')).toThrow(/vacío/);
+    expect(() => validateRule([[]], LOCAL, 'Ana')).toThrow(/sin tipo de firma/);
     expect(() => validateRule([M('BIOMETRICA')], LOCAL, 'Ana')).toThrow(/no está autorizado/);
-    expect(() => validateRule([M('DIGITAL'), M('DIGITAL', 'ACCEPT')], LOCAL, 'Ana')).toThrow(/dos pasos/);
+    expect(() => validateRule([M('DIGITAL'), M('DIGITAL', 'ACCEPT')], LOCAL, 'Ana')).toThrow(/se repite en la firma/);
     expect(validateRule([M('DIGITAL', 'DIGITAL')], LOCAL, 'Ana')).toEqual([M('DIGITAL')]);
   });
 
-  it('la firma avanzada se combina en la regla (Y y O), y BIOMETRICA solo en reglas de un paso', () => {
+  it('la firma avanzada se combina en la regla (Y y O), y BIOMETRICA también va en reglas de varios pasos', () => {
     const withMl = ['MULTILATERAL', 'ACCEPT', 'AUTOGRAFA'] as SignatureMethod[];
     expect(validateRule([M('MULTILATERAL')], M('MULTILATERAL'), 'Ana')).toEqual([M('MULTILATERAL')]);
     expect(validateRule([M('MULTILATERAL', 'ACCEPT')], withMl, 'Ana')).toEqual([M('MULTILATERAL', 'ACCEPT')]);
     expect(validateRule([M('AUTOGRAFA'), M('MULTILATERAL')], withMl, 'Ana')).toEqual([M('AUTOGRAFA'), M('MULTILATERAL')]);
-    expect(() => validateRule([M('DIGITAL'), M('BIOMETRICA')], [...LOCAL, 'BIOMETRICA'], 'Ana')).toThrow(/biometría/);
+    expect(validateRule([M('BIOMETRICA'), M('DIGITAL')], [...LOCAL, 'BIOMETRICA'], 'Ana')).toHaveLength(2);
     expect(validateRule([M('BIOMETRICA', 'DIGITAL')], [...LOCAL, 'BIOMETRICA'], 'Ana')).toHaveLength(1);
   });
 

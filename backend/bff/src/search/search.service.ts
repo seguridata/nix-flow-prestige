@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { caseVisibleWhere, isRequestPrivileged, participantWhere, restrictsCases, type RequestViewer } from '../common/request-visibility';
+import { parseFolio, formatFolio } from '../signature-requests/folio';
 import { parseSearch, type Criterion, type DateRange, type SearchCriteria } from './search-query';
 
 /**
@@ -24,6 +25,8 @@ export interface SearchSigner {
 
 export interface SearchRequestSummary {
   id: string;
+  /** Folio corto por empresa (PRS-000156) o null en solicitudes sin folio. */
+  folio: string | null;
   estado: string;
   envia: string | null;
   enviada: string;
@@ -119,8 +122,11 @@ export class SearchService {
     const scope = this.requestScope(tenantId, viewer);
     // Cada palabra libre debe aparecer en el documento, el expediente o alguna solicitud visible (quien envía o firma).
     for (const w of c.words) {
+      // «PRS-000156» o «156» también busca por folio de la solicitud.
+      const folio = parseFolio(w);
       and.push({
         OR: [
+          ...(folio ? [{ signatureRequests: { some: { ...scope, folio } } }] : []),
           { filename: ci(w) },
           { case: { tenantId, title: ci(w) } },
           { signatureRequests: { some: { ...scope, OR: [{ requestedByName: ci(w) }, { requestedBy: ci(w) }, { signers: { some: signerMatches(w) } }] } } },
@@ -176,6 +182,7 @@ export class SearchService {
           take: 1,
           select: {
             id: true,
+            folio: true,
             status: true,
             requestedByName: true,
             requestedBy: true,
@@ -202,6 +209,7 @@ export class SearchService {
         solicitud: r
           ? {
               id: r.id,
+              folio: formatFolio(r.folio),
               estado: r.status,
               envia: r.requestedByName ?? r.requestedBy ?? null,
               enviada: r.createdAt.toISOString(),

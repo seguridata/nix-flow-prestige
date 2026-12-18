@@ -10,7 +10,8 @@ export type CeremonyProofKind =
   | 'DYNAMIC_SIGNATURE'
   | 'ONE_TIME_CERTIFICATE'
   | 'VIDEO_SIGNATURE'
-  | 'NOM151_CONSTANCIA';
+  | 'NOM151_CONSTANCIA'
+  | 'BIOMETRIC_SIGNATURE';
 
 /**
  * Pruebas de ceremonia que entran al manifiesto de evidencia (sección `ceremonies`). Se escriben dentro de la

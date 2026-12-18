@@ -17,10 +17,10 @@ import {
   MethodOption,
   SIGNING_METHOD_TEXT,
   SigningSteps,
-  unavailableReason,
-  type SigningMethod,
 } from "@/components/signature/signing-parts";
-import { splitMethods } from "@/libs/allowed-methods";
+import { METHOD_ORDER, planSigning, type SigningPlan } from "@/libs/signing-plan";
+import { METHOD_ICONS } from "@/libs/method-icons";
+import { BiometricSignature, PlanTracker, biometricMissing } from "@/components/signature/signing-plan";
 import { runMultilateralSign } from "@/libs/multilateral-flow";
 import { describeRule, remainingAfterSign } from "@/libs/method-rule";
 import type { SignatureMethod } from "@/libs/types";
@@ -53,8 +53,7 @@ function publicErrorMessage(e: Error): string {
   return e.message || "No se pudo completar la operación.";
 }
 
-type Method = Exclude<SigningMethod, "BIOMETRICA">;
-const METHOD_ORDER: Method[] = ["ACCEPT", "PASSKEY", "AUTOGRAFA", "DIGITAL", "CERTIFICADO_UNICO", "SSH", "VIDEOFIRMA", "MULTILATERAL"];
+type Method = SignatureMethod;
 
 /** Estado de los pasos de verificación y de los métodos que piden algo más que un clic. */
 interface CeremonyState {
@@ -71,12 +70,18 @@ interface CeremonyState {
   refetch: () => void;
 }
 const isMethod = (m: string): m is Method => METHOD_ORDER.includes(m as Method);
-const byOrder = (a: Method, b: Method) => METHOD_ORDER.indexOf(a) - METHOD_ORDER.indexOf(b);
+const methodsOf = (list?: string[]) => (list ? list.filter(isMethod) : undefined);
+const stepsOf = (steps?: string[][]) => (steps ? steps.map((s) => s.filter(isMethod)).filter((s) => s.length) : undefined);
 
-function splitFor(ctx: PublicLinkContext) {
-  const base = (ctx.methods.length ? ctx.methods : ["DIGITAL"]).filter(isMethod);
-  const split = splitMethods(base, ctx.allowedMethodsNow?.filter(isMethod));
-  return { usable: [...split.usable].sort(byOrder), unavailable: [...split.unavailable].sort(byOrder) };
+/** Plan del firmante: sus pasos en orden y solo los métodos del paso actual que hoy se pueden usar. */
+function planFor(ctx: PublicLinkContext): SigningPlan {
+  return planSigning({
+    rule: stepsOf(ctx.ruleSteps),
+    pending: stepsOf(ctx.pendingSteps),
+    completed: methodsOf(ctx.completedMethods),
+    requestMethods: methodsOf(ctx.methods.length ? ctx.methods : ["DIGITAL"]),
+    allowedNow: methodsOf(ctx.allowedMethodsNow),
+  });
 }
 
 export default function FirmarPage({ params }: { params: Promise<{ token: string }> }) {
@@ -123,9 +128,10 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     storageKey: `prestige:sesion-firma-enlace:${token}`,
   });
   const session = signingSession.session;
-  const usable = link.data ? splitFor(link.data).usable : [];
+  const plan = link.data ? planFor(link.data) : null;
+  const usable = plan?.now ?? [];
   // Con un solo método posible no hay nada que elegir: queda seleccionado.
-  const method = pickedMethod ?? (usable.length === 1 ? (usable[0] ?? null) : null);
+  const method = pickedMethod && usable.includes(pickedMethod) ? pickedMethod : usable.length === 1 ? (usable[0] ?? null) : null;
 
   const sign = useMutation({
     mutationFn: async () => {
@@ -164,7 +170,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
         setSshSignature("");
         setVideoChallengeId(null);
         // Passkey y código siguen valiendo: la sesión de firma cubre todos los pasos.
-        toast.success(`Paso registrado. Te falta: ${describeRule(remaining as SignatureMethod[][])}.`);
+        toast.success(`Parte firmada. Sigue: ${describeRule(remaining as SignatureMethod[][])}.`);
         void link.refetch();
         return;
       }
@@ -285,7 +291,6 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     );
   } else {
     const ctx = link.data!;
-    const { unavailable } = splitFor(ctx);
     const materialReady = method !== "MULTILATERAL" || isMaterialReady(material);
     const ceremonyMissing = !ceremonyData
       ? "Cargando los pasos de verificación…"
@@ -303,7 +308,9 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
             ? "Pega tu firma SSH para continuar."
             : method === "VIDEOFIRMA" && !videoChallengeId
               ? "Graba la videofirma para continuar."
-              : null;
+              : method === "BIOMETRICA"
+                ? biometricMissing(ceremonyData)
+                : null;
     const canSubmit =
       consent &&
       !!method &&
@@ -331,7 +338,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
         <SignStep
           ctx={ctx}
           usable={usable}
-          unavailable={unavailable}
+          plan={plan!}
           consent={consent}
           setConsent={setConsent}
           method={method}
@@ -480,7 +487,7 @@ function ReviewStep({
 function SignStep({
   ctx,
   usable,
-  unavailable,
+  plan,
   consent,
   setConsent,
   method,
@@ -502,7 +509,7 @@ function SignStep({
 }: {
   ctx: PublicLinkContext;
   usable: Method[];
-  unavailable: Method[];
+  plan: SigningPlan;
   consent: boolean;
   setConsent: (v: boolean) => void;
   method: Method | null;
@@ -545,9 +552,11 @@ function SignStep({
         <p className="mt-2 break-words text-base text-muted-foreground">{ctx.documentTitle ?? "Documento por firmar"}</p>
       </section>
 
+      <PlanTracker plan={plan} />
+
       <fieldset>
         <legend className="mb-3 text-base font-semibold">
-          {usable.length > 1 ? "Elige cómo firmar" : "Cómo vas a firmar"}
+          {usable.length > 1 ? "Elige cómo firmar esta parte" : "Ahora firmas con"}
         </legend>
         <div className="space-y-2.5">
           {usable.map((m) => (
@@ -558,8 +567,12 @@ function SignStep({
                 if (m !== "MULTILATERAL") setMaterial(EMPTY_MATERIAL);
                 setMethod(m);
               }}
+              icon={METHOD_ICONS[m]}
               {...SIGNING_METHOD_TEXT[m]}
             >
+              {m === "BIOMETRICA" && method === "BIOMETRICA" ? (
+                <BiometricSignature status={status} api={ceremony.api} onChange={ceremony.refetch} />
+              ) : null}
               {m === "AUTOGRAFA" && method === "AUTOGRAFA" ? (
                 <div className="mt-3">
                   <AutographPad onChange={setStroke} onDynamic={ceremony.setDynamicStroke} />
@@ -583,13 +596,10 @@ function SignStep({
               ) : null}
             </MethodOption>
           ))}
-          {unavailable.map((m) => (
-            <MethodOption key={m} disabled selected={false} label={SIGNING_METHOD_TEXT[m].label} hint={unavailableReason(m)} />
-          ))}
         </div>
         {usable.length === 0 ? (
           <p role="alert" className="mt-3 text-sm text-destructive">
-            Ningún método de firma está disponible para este documento. Avisa al remitente.
+            Ninguna firma está disponible ahora para este documento. Avisa al remitente.
           </p>
         ) : null}
       </fieldset>

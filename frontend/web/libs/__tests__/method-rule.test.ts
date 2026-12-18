@@ -3,9 +3,9 @@ import { cleanRule, describeRule, remainingAfterSign, ruleProblem, sequentialCon
 
 describe("reglas Y/O en la web (ADR-009)", () => {
   it("describe la regla en español", () => {
-    expect(describeRule(null)).toBe("Cualquiera de los métodos autorizados");
-    expect(describeRule([["DIGITAL"], ["ACCEPT", "AUTOGRAFA"]])).toBe("Digital y (Acepto o Autógrafa)");
-    expect(describeRule([["DIGITAL", "ACCEPT"]])).toBe("Digital o Acepto");
+    expect(describeRule(null)).toBe("Cualquiera de los tipos de firma autorizados");
+    expect(describeRule([["DIGITAL"], ["ACCEPT", "AUTOGRAFA"]])).toBe("Firma digital y (Acepto o Autógrafa)");
+    expect(describeRule([["DIGITAL", "ACCEPT"]])).toBe("Firma digital o Acepto");
   });
 
   it("limpia pasos vacíos y métodos ya no autorizados", () => {
@@ -14,7 +14,7 @@ describe("reglas Y/O en la web (ADR-009)", () => {
   });
 
   it("detecta reglas inválidas y el choque autógrafa-después-de-digital en secuencial", () => {
-    expect(ruleProblem([["DIGITAL"], ["DIGITAL"]])).toMatch(/dos pasos/);
+    expect(ruleProblem([["DIGITAL"], ["DIGITAL"]])).toMatch(/repetirse en dos firmas/);
     expect(ruleProblem([["MULTILATERAL", "DIGITAL"]])).toMatch(/firma avanzada/);
     expect(ruleProblem([["DIGITAL"], ["ACCEPT"]])).toBeNull();
     expect(sequentialConflict([[["DIGITAL"]], [["AUTOGRAFA"]]])).toBe(1);
