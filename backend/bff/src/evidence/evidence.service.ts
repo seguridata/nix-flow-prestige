@@ -34,8 +34,49 @@ export interface CeremonyEntry {
 
 export interface EvidenceDossier {
   manifestId: string;
+  /** Folio de la solicitud (PRS-000156) o null si es anterior al folio. */
+  folio: string | null;
+  /** Nombre base del expediente: carpeta raíz dentro del ZIP y nombre del archivo descargado. */
+  baseName: string;
   files: { path: string; content: Buffer | string }[];
 }
+
+/** Orden de lectura del expediente: primero lo legible, luego los documentos, las pruebas y al final lo técnico. */
+const DOSSIER_ORDER: [RegExp, number][] = [
+  [/^LEEME\.txt$/, 0],
+  [/^certificado-de-evidencia\.pdf$/, 1],
+  [/^documento-firmado\.pdf$/, 2],
+  [/^document\.(pdf|sha256)$/, 3],
+  [/^nom151\//, 4],
+  [/^identificacion\//, 5],
+  [/^videofirma\//, 6],
+  [/^revocacion\//, 7],
+  [/^anexos\.json$/, 8],
+  [/^manifiesto\./, 9],
+  [/^tsa-token\.tsr$/, 10],
+  [/^events\.jsonl$/, 11],
+  [/^ca\//, 12],
+  [/^verificador\//, 13],
+  [/^pack\.sha256$/, 99],
+];
+const dossierRank = (path: string) => DOSSIER_ORDER.find(([re]) => re.test(path))?.[1] ?? 50;
+
+/** Índice del LEEME: solo describe lo que de verdad trae este expediente. */
+const DOSSIER_INDEX: [RegExp, string, string][] = [
+  [/^certificado-de-evidencia\.pdf$/, 'certificado-de-evidencia.pdf', 'Versión legible de todo el expediente. Empieza aquí.'],
+  [/^documento-firmado\.pdf$/, 'documento-firmado.pdf', 'El documento con todas las firmas PAdES incrustadas.'],
+  [/^document\.pdf$/, 'document.pdf', 'El original congelado antes de firmar (su SHA-256 en document.sha256).'],
+  [/^nom151\//, 'nom151/', 'Constancias de conservación NOM-151 (.tsr, RFC 3161).'],
+  [/^identificacion\//, 'identificacion/', 'INE capturada por cada firmante.'],
+  [/^videofirma\//, 'videofirma/', 'Video de la videofirma de cada firmante.'],
+  [/^revocacion\//, 'revocacion/', 'Respuesta OCSP firmada de cada certificado al momento de firmar.'],
+  [/^anexos\.json$/, 'anexos.json', 'Anexos del expediente: nombre, tamaño y SHA-256.'],
+  [/^manifiesto\.json$/, 'manifiesto.json', 'Manifiesto de evidencia firmado con Ed25519 (clave pública en manifiesto.pub.pem).'],
+  [/^tsa-token\.tsr$/, 'tsa-token.tsr', 'Sello de tiempo RFC 3161 sobre el paquete.'],
+  [/^events\.jsonl$/, 'events.jsonl', 'Bitácora encadenada (prevHash/hash) del proceso completo.'],
+  [/^ca\//, 'ca/', 'Certificados de la autoridad certificadora interna.'],
+  [/^verificador\//, 'verificador/', 'Verificador sin conexión (Node.js).'],
+];
 
 export type { EvidenceManifest };
 
@@ -708,7 +749,7 @@ export class EvidenceService {
    * Certificado de evidencia (PDF legible): datos generales, constancia NOM-151 decodificada, evidencia por firmante,
    * integridad, bitácora encadenada, cómo verificar y glosario. Sale SOLO de lo guardado; el manifiesto va adjunto.
    */
-  async buildCertificate(manifestId: string, tenantId: string): Promise<{ filename: string; content: Buffer }> {
+  async buildCertificate(manifestId: string, tenantId: string): Promise<{ filename: string; content: Buffer; folio: string | null }> {
     const m = await this.findByManifestId(manifestId, tenantId);
     const request = await this.prisma.signatureRequest.findUnique({
       where: { id: m.signatureRequestId, tenantId },
@@ -812,7 +853,7 @@ export class EvidenceService {
       manifestJson: this.manifestFileJson(m),
       generatedAt: new Date(),
     });
-    return { filename: 'certificado-de-evidencia.pdf', content };
+    return { filename: 'certificado-de-evidencia.pdf', content, folio: formatFolio(request.folio) };
   }
 
   /**
@@ -842,6 +883,12 @@ export class EvidenceService {
       doc.presentedObjectKey && doc.presentedEnc
         ? await this.storage.getObject(doc.presentedObjectKey, doc.presentedEnc as unknown as EncMeta, tenantId)
         : canonical;
+
+    const request = await this.prisma.signatureRequest
+      .findUnique({ where: { id: m.signatureRequestId, tenantId }, select: { folio: true } })
+      .catch(() => null);
+    const folio = formatFolio(request?.folio);
+    const baseName = folio ? `${folio}-expediente` : `expediente-${m.manifestId}`;
 
     const files: EvidenceDossier['files'] = [
       { path: 'manifiesto.json', content: this.manifestFileJson(m) },
@@ -979,13 +1026,20 @@ export class EvidenceService {
       this.log.warn(`Certificado de evidencia no generado para ${manifestId}: ${(error as Error).message}`);
     }
 
+    const index = DOSSIER_INDEX.filter(([re]) => files.some((f) => re.test(f.path)))
+      .map(([, name, what]) => `  ${name.padEnd(30)} ${what}`)
+      .join('\n');
     files.push({
       path: 'LEEME.txt',
       content:
         'EXPEDIENTE PROBATORIO — Prestige (SeguriData)\n\n' +
+        (folio ? `Folio: ${folio}\n` : '') +
         `Manifiesto: ${m.manifestId}\n\n` +
         'Empieza por certificado-de-evidencia.pdf: la versión legible de todo el expediente (firmantes, constancia\n' +
         'NOM-151, sellos, bitácora y glosario). Lleva el manifiesto adjunto y un QR al verificador en línea.\n\n' +
+        'Contenido:\n' +
+        index +
+        '\n  pack.sha256                    SHA-256 de cada archivo (`sha256sum -c pack.sha256`).\n\n' +
         'Para verificar sin conexión:\n' +
         '  cd verificador && npm install && node verify.mjs ..\n\n' +
         'Comprueba: hash del manifiesto, firma Ed25519, cadena de custodia SHA-256,\n' +
@@ -997,13 +1051,14 @@ export class EvidenceService {
     // pack.sha256 — sha256 de cada archivo del expediente hasta este punto;
     // se verifica con `sha256sum -c pack.sha256` desde dentro del ZIP
     // extraído (objetivo medible: reducir la memoria del evidence pack).
+    files.sort((a, b) => dossierRank(a.path) - dossierRank(b.path) || a.path.localeCompare(b.path));
     const packSha256 =
       files
         .map((f) => `${createHash('sha256').update(f.content).digest('hex')}  ${f.path}`)
         .join('\n') + '\n';
     files.push({ path: 'pack.sha256', content: packSha256 });
 
-    return { manifestId: m.manifestId, files };
+    return { manifestId: m.manifestId, folio, baseName, files };
   }
 
   private hashSignedSet(signers: (Signer & { signedAt: Date })[]): string {
