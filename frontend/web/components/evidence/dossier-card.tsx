@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, Download } from "lucide-react";
+import { Check, Copy, Download, FileCheck2 } from "lucide-react";
 
 import { HashChip } from "@/components/evidence/hash-chip";
 import { Button } from "@/components/ui/button";
 import { OFFLINE_VERIFY_COMMAND, custodyLabel } from "@/libs/evidence-checks";
-import { evidenceDossierUrl } from "@/services/evidence-service";
+import { evidenceCertificateUrl, evidenceDossierUrl } from "@/services/evidence-service";
 
 export interface CustodyEvent {
   action: string;
@@ -43,15 +43,24 @@ export function DossierCard({ manifestId }: { manifestId: string }) {
         </p>
       </div>
 
-      <div>
+      <div className="space-y-2">
         <Button asChild size="lg" className="w-full">
+          <a href={evidenceCertificateUrl(manifestId)} download>
+            <FileCheck2 /> Certificado de evidencia (PDF)
+          </a>
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          Para leerlo y presentarlo: firmantes, constancia NOM-151, sellos, bitácora y glosario, con QR al verificador y
+          el manifiesto firmado adjunto.
+        </p>
+        <Button asChild size="lg" variant="outline" className="w-full">
           <a href={evidenceDossierUrl(manifestId)} download>
             <Download /> Descargar expediente (ZIP)
           </a>
         </Button>
-        <p className="mt-1.5 text-xs text-muted-foreground">
-          Incluye el manifiesto firmado, el PDF congelado, la copia firmada, el sello de tiempo, los certificados y el
-          verificador.
+        <p className="text-xs text-muted-foreground">
+          Incluye el certificado, el manifiesto firmado, el PDF congelado, la copia firmada, los sellos, las constancias y
+          el verificador.
         </p>
       </div>
 

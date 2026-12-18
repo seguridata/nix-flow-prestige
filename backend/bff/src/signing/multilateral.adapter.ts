@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, HttpException, Injectable, Logger } from '@nestjs/common';
 import { parseCertificate } from './multilateral/certificate-info';
+import { checkRevocation } from './revocation/ocsp';
+
+const derToPem = (b64: string) => `-----BEGIN CERTIFICATE-----\n${b64.match(/.{1,64}/g)!.join('\n')}\n-----END CERTIFICATE-----\n`;
 import { MultilateralClient } from './multilateral/multilateral.client';
 import { MultilateralLedger, type RegisteredSignature } from './multilateral/multilateral.ledger';
 import { verifyDetachedPkcs7 } from './multilateral/pkcs7-verify';
@@ -131,6 +134,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
       signatureHash: signature.signatureHash,
       certificate: signature.certificate,
       multilateralProcessId: signature.processId,
+      ...(signature.certificateDer ? { revocation: await checkRevocation(derToPem(signature.certificateDer)) } : {}),
     };
     if (!command.isLastSigner) return base;
 
@@ -220,6 +224,7 @@ export class MultilateralSignerAdapter implements SignerAdapter {
       signatureHash: sha256(pkcs7),
       pkcs7: pkcs7.toString('base64'),
       certificate: begun.certificate,
+      certificateDer: begun.certificateDer,
     };
     await this.ledger.recordRegistered({ signatureRequestId: command.signatureRequestId, signerId: command.signerId, tenantId: command.tenantId, ...signature });
     this.log.log(`Firma multilateral registrada por ${command.signerId} (proceso ${begun.processId})`);

@@ -65,16 +65,20 @@ const byDue = (a: EnvelopeRow, b: EnvelopeRow) => {
   return ta - tb;
 };
 
-/** Fila que requiere acción: pesa más que el resto (borde grueso, botón con relleno). */
+/**
+ * Fila que requiere acción: pesa más que el resto (filo verde, elevación y botón con relleno).
+ * La selección se marca con un anillo carbón, no solo con color de fondo.
+ */
 function ActionRow({ row, selected, onSelect }: { row: EnvelopeRow; selected: boolean; onSelect: () => void }) {
   return (
     <li>
       <div
         className={cn(
-          "rounded-lg border-2 bg-background p-4 shadow-subtle sm:p-5",
-          selected ? "border-foreground bg-muted/50" : "border-foreground",
+          "relative overflow-hidden rounded-xl border border-foreground/25 bg-background p-4 pl-5 shadow-lift transition-[box-shadow,transform] duration-200 ease-[var(--ease-out-quart)] hover:-translate-y-px hover:shadow-elevated sm:p-5 sm:pl-6",
+          selected && "ring-2 ring-foreground ring-offset-2 ring-offset-background",
         )}
       >
+        <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-primary" />
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <button
             type="button"
@@ -82,6 +86,7 @@ function ActionRow({ row, selected, onSelect }: { row: EnvelopeRow; selected: bo
             aria-current={selected ? "true" : undefined}
             className="min-w-0 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           >
+            {row.folio ? <span className="mb-1 block font-mono text-xs tracking-[0.14em] text-muted-foreground">{row.folio}</span> : null}
             <span className="block text-lg font-semibold leading-snug">{row.caseTitle || row.documentTitle}</span>
             <span className="mt-1 block text-sm text-muted-foreground">{statusSentence(row)}</span>
             <span className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -121,7 +126,10 @@ function ListRow({ row, selected, onSelect }: { row: EnvelopeRow; selected: bool
           <span className={cn("block truncate text-base", finished ? "font-normal" : "font-medium")}>
             {row.caseTitle || row.documentTitle}
           </span>
-          <span className="mt-0.5 block text-sm text-muted-foreground">{statusSentence(row)}</span>
+          <span className="mt-0.5 block text-sm text-muted-foreground">
+            {row.folio ? <span className="font-mono text-xs tracking-[0.08em]">{row.folio} · </span> : null}
+            {statusSentence(row)}
+          </span>
         </span>
         <span className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:justify-end">
           <EnvelopeState status={row.status} />
@@ -348,7 +356,7 @@ function Bandeja() {
                         ))}
                       </ul>
                     ) : (
-                      <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
+                      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border/80 bg-background shadow-card">
                         {groups[id].map((r) => (
                           <ListRow key={r.signatureRequestId} row={r} selected={selected?.signatureRequestId === r.signatureRequestId} onSelect={select(r)} />
                         ))}

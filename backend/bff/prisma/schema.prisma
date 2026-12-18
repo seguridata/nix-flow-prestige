@@ -158,6 +158,9 @@ model SignatureRequest {
   verificationCode String?          @unique
   /// Firma multilateral — id del proceso en el servicio remoto (uno por solicitud, se crea con el primer firmante).
   multilateralProcessId String?
+  /// Folio corto por empresa (se muestra PRS-000156). Lo asigna un disparador de la base al insertar
+  /// (migración 20261218120000_folio_por_empresa); nunca se escribe desde el código.
+  folio           Int?
   createdAt       DateTime          @default(now())
 
   document         Document            @relation(fields: [documentId], references: [id])
@@ -174,6 +177,7 @@ model SignatureRequest {
   /// Búsqueda avanzada: estado + rango "enviado" dentro del tenant, y "lo que pedí yo" (participación).
   @@index([tenantId, status, createdAt])
   @@index([requestedBy])
+  @@unique([tenantId, folio])
 }
 
 /// Firma multilateral — libro durable de lo que el servicio remoto YA tiene registrado. Se escribe FUERA de la
@@ -1117,4 +1121,25 @@ model SignatureCeremonyProof {
   createdAt          DateTime @default(now())
 
   @@index([tenantId, signatureRequestId])
+}
+
+/// Certificados emitidos por la CA interna. Lo consulta el servicio OCSP propio (/pki/ocsp): lo que no está aquí
+/// responde «desconocido». `serial` en hex minúsculas sin ceros a la izquierda.
+model IssuedCertificate {
+  id               String    @id @default(uuid())
+  serial           String    @unique
+  tenantId         String
+  signerId         String
+  subject          String
+  /// FIRMA (certificado del firmante, larga vida) | UN_SOLO_USO (CERTIFICADO_UNICO, minutos).
+  purpose          String
+  notBefore        DateTime
+  notAfter         DateTime
+  issuedAt         DateTime  @default(now())
+  revokedAt        DateTime?
+  /// CRLReason de RFC 5280 (0 sin especificar, 1 llave comprometida, 3 cambio de afiliación, 4 reemplazado, 5 cese).
+  revocationReason Int?
+  revokedBy        String?
+
+  @@index([tenantId, signerId])
 }

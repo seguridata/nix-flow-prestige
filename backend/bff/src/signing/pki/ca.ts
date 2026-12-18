@@ -30,8 +30,14 @@ function attrs(cn: string, ou: string) {
   ];
 }
 
+/**
+ * Serie aleatoria de 128 bits, siempre POSITIVA (RFC 5280 §4.1.2.2): forge escribe el hex tal cual en el INTEGER, así
+ * que un primer byte ≥ 0x80 daría una serie negativa que OpenSSL, Node y los servicios OCSP leen distinto.
+ */
 function serial(): string {
-  return forge.util.bytesToHex(forge.random.getBytesSync(16));
+  const bytes = forge.random.getBytesSync(16);
+  const first = (bytes.charCodeAt(0) & 0x7f) || 0x01;
+  return forge.util.bytesToHex(String.fromCharCode(first) + bytes.slice(1));
 }
 
 /** Genera raíz + intermedia bajo `dir` si no existen. Idempotente. */
@@ -113,6 +119,9 @@ export function issueLeaf(
     /** Validez exacta en ms (certificado de un solo uso); si viene, gana sobre `validityDays`. */
     validityMs?: number;
     organizationalUnit?: string;
+    /** URL del servicio OCSP y del certificado de la AC emisora: van en la extensión AIA (RFC 5280 §4.2.2.1). */
+    ocspUrl?: string;
+    caIssuersUrl?: string;
   },
 ): IssuedLeaf {
   const keys = forge.pki.rsa.generateKeyPair(2048);
@@ -141,9 +150,31 @@ export function issueLeaf(
   if (params.email) {
     extensions.push({ name: 'subjectAltName', altNames: [{ type: 1, value: params.email }] });
   }
+  const aia = authorityInfoAccessExtension(params.ocspUrl, params.caIssuersUrl);
+  if (aia) extensions.push(aia);
   cert.setExtensions(extensions);
   cert.sign(ca.intermediateKey, forge.md.sha256.create());
   return { keyPem: forge.pki.privateKeyToPem(keys.privateKey), certPem: forge.pki.certificateToPem(cert), cert };
+}
+
+const OID_AIA = '1.3.6.1.5.5.7.1.1';
+const OID_AD_OCSP = '1.3.6.1.5.5.7.48.1';
+const OID_AD_CA_ISSUERS = '1.3.6.1.5.5.7.48.2';
+
+/** AuthorityInfoAccessSyntax con un AccessDescription por URL (GeneralName uniformResourceIdentifier = [6] IA5String). */
+function authorityInfoAccessExtension(ocspUrl?: string, caIssuersUrl?: string): Record<string, unknown> | null {
+  const { asn1 } = forge;
+  const access = (oid: string, url: string) =>
+    asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, [
+      asn1.create(asn1.Class.UNIVERSAL, asn1.Type.OID, false, asn1.oidToDer(oid).getBytes()),
+      asn1.create(asn1.Class.CONTEXT_SPECIFIC, 6, false, url),
+    ]);
+  const items = [
+    ...(ocspUrl ? [access(OID_AD_OCSP, ocspUrl)] : []),
+    ...(caIssuersUrl ? [access(OID_AD_CA_ISSUERS, caIssuersUrl)] : []),
+  ];
+  if (!items.length) return null;
+  return { id: OID_AIA, critical: false, value: asn1.toDer(asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, items)).getBytes() };
 }
 
 /** Empaqueta llave + cadena en un PKCS#12 (DER) cifrado con `passphrase`. Los P12 nuevos usan AES-256; los 3DES existentes se siguen leyendo. */

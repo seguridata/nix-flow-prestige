@@ -26,3 +26,7 @@ export function verifyEvidenceManifest(manifestId: string) {
 
 /** Expediente probatorio en ZIP (PDF firmado, manifiesto, sello de tiempo y verificador sin conexión). */
 export const evidenceDossierUrl = (manifestId: string) => `/api/bff/evidence/${encodeURIComponent(manifestId)}/dossier`;
+
+/** Certificado de evidencia en PDF: versión legible del expediente (constancia, firmantes, bitácora y glosario). */
+export const evidenceCertificateUrl = (manifestId: string) =>
+  `/api/bff/evidence/${encodeURIComponent(manifestId)}/certificate`;

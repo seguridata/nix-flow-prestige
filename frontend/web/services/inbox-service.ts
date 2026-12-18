@@ -2,6 +2,8 @@ import { apiClient } from "./api-client";
 
 export interface InboxItem {
   signatureRequestId: string;
+  /** Folio corto por empresa (PRS-000156); null en solicitudes anteriores al folio. */
+  folio?: string | null;
   documentId: string;
   documentTitle: string;
   caseTitle: string;
@@ -60,6 +62,6 @@ export function mergeInboxPages(pages: readonly InboxPage[] = []): InboxItem[] {
 
 export function filterInboxItems(items: InboxItem[], criterion: string) {
   const term = criterion.trim().toLocaleLowerCase("es");
-  return term ? items.filter(item => [item.documentTitle, item.caseTitle, item.requestedByName, item.status, ...(item.signers ?? []).map(s => s.name ?? s.signerId)]
+  return term ? items.filter(item => [item.folio ?? "", item.documentTitle, item.caseTitle, item.requestedByName, item.status, ...(item.signers ?? []).map(s => s.name ?? s.signerId)]
     .join(" ").toLocaleLowerCase("es").includes(term)) : items;
 }

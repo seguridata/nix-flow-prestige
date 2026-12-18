@@ -13,6 +13,8 @@ import { SignaturePolicyService } from './signature-policy';
 import { KEY_CUSTODIAN } from './pki/key-custodian';
 import { Pkcs11KeyCustodian } from './pki/pkcs11-key-custodian';
 import { SoftwareKeyCustodian } from './pki/software-key-custodian';
+import { IssuedCertificatesService } from './pki/issued-certificates.service';
+import { PkiController } from './pki/pki.controller';
 import { WebauthnModule } from '../webauthn/webauthn.module';
 import { CeremonyModule } from '../ceremony/ceremony.module';
 import { SshSignerAdapter } from './ssh.adapter';
@@ -29,7 +31,9 @@ const keyCustodianProvider = {
 
 @Module({
   imports: [WebauthnModule, CeremonyModule],
+  controllers: [PkiController],
   providers: [
+    IssuedCertificatesService,
     keyCustodianProvider,
     SoftwareKeyCustodian,
     Pkcs11KeyCustodian,

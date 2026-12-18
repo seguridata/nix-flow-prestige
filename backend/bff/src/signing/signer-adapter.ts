@@ -1,4 +1,5 @@
 import type { SignatureMethod } from '@prisma/client';
+import type { RevocationResult } from './revocation/ocsp';
 
 export interface SignatureFieldRect {
   page: number;
@@ -77,6 +78,8 @@ export interface SignResult {
   signedPdf?: Buffer;
   /** Certificado del firmante (DIGITAL). Es público; se guarda en la evidencia. */
   certificate?: SignedCertificate;
+  /** Estado de revocación del certificado al firmar (respuesta OCSP firmada, o el motivo de que no la haya). */
+  revocation?: RevocationResult;
   /** Firma iniciada pero no concluida (2FA / biometría / firma asíncrona). */
   pending?: boolean;
   /** Referencia opaca de la operación pendiente para reconciliar más tarde. */

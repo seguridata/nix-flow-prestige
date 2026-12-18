@@ -6,6 +6,8 @@ import { Providers } from "./providers";
 const dmSans = DM_Sans({
   variable: "--font-dm-sans",
   subsets: ["latin"],
+  // Eje óptico: los titulares grandes se ven más finos y el texto chico, más legible.
+  axes: ["opsz"],
   display: "swap",
 });
 

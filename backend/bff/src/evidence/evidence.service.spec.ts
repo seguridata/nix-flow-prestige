@@ -54,6 +54,19 @@ function makeService(events: Record<string, unknown>[], attachments: Record<stri
     },
     signerIdCapture: { findMany: async () => [] },
     signatureCeremonyProof: { findMany: async () => [] },
+    signatureEventTimestamp: { findMany: async () => [] },
+    tenant: { findUnique: async () => ({ name: 'SeguriData Privada' }) },
+    signatureRequest: {
+      findUnique: async () => ({
+        id: 'sr-1',
+        folio: 156,
+        requestedByName: 'Ana',
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        verificationCode: 'Kq3vX9mP2sTa',
+        signers: [],
+        document: { filename: 'contrato.pdf', case: { title: 'Compras', loose: false } },
+      }),
+    },
   } as unknown as PrismaService;
 
   const storage = {
@@ -66,6 +79,17 @@ function makeService(events: Record<string, unknown>[], attachments: Record<stri
 }
 
 describe('EvidenceService.buildDossier', () => {
+  it('incluye el certificado de evidencia en PDF, con el manifiesto adjunto y dentro de pack.sha256', async () => {
+    const { files } = await makeService([]).buildDossier('man-1', 'seguridata');
+    const cert = files.find((f) => f.path === 'certificado-de-evidencia.pdf');
+    expect(cert).toBeDefined();
+    const bytes = cert!.content as Buffer;
+    expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(bytes.includes(Buffer.from('manifiesto.json'))).toBe(true);
+    const pack = files.find((f) => f.path === 'pack.sha256')!.content as string;
+    expect(pack).toContain(`${createHash('sha256').update(bytes).digest('hex')}  certificado-de-evidencia.pdf`);
+  });
+
   it('incluye events.jsonl con la bitácora encadenada, en el mismo orden que la consulta', async () => {
     const events = [
       {
@@ -138,6 +162,27 @@ describe('EvidenceService.buildDossier', () => {
     const { files } = await svc.buildDossier('man-1', 'seguridata');
     const sha = files.find((f) => f.path === 'document.sha256');
     expect(sha!.content).toBe(`${MANIFEST.originalHash}  document.pdf\n`);
+  });
+});
+
+describe('EvidenceService.buildDossier: expediente ordenado', () => {
+  it('lleva el folio en el nombre, el LEEME primero con su índice y pack.sha256 al final', async () => {
+    const { files, folio, baseName } = await makeService([]).buildDossier('man-1', 'seguridata');
+    expect(folio).toBe('PRS-000156');
+    expect(baseName).toBe('PRS-000156-expediente');
+    const paths = files.map((f) => f.path);
+    expect(paths[0]).toBe('LEEME.txt');
+    expect(paths[1]).toBe('certificado-de-evidencia.pdf');
+    expect(paths[2]).toBe('documento-firmado.pdf');
+    expect(paths[paths.length - 1]).toBe('pack.sha256');
+    const leeme = files[0].content as string;
+    expect(leeme).toContain('Folio: PRS-000156');
+    expect(leeme).toContain('certificado-de-evidencia.pdf');
+    expect(leeme).not.toContain('videofirma/');
+    // El verificador sin conexión sigue leyendo sus archivos en la raíz del expediente.
+    for (const p of ['manifiesto.json', 'documento-firmado.pdf']) expect(paths).toContain(p);
+    const pack = files[files.length - 1].content as string;
+    expect(pack.split('\n').filter(Boolean)).toHaveLength(files.length - 1);
   });
 });
 

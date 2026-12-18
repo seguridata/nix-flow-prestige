@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { assertNoPriorSignatureForVisualStamp } from './pdf-signatures';
+import { drawLegend, type SignatureLegend } from './signature-legend';
 
 interface FieldPct {
   page: number;
@@ -39,6 +40,8 @@ export class PdfStampService {
     field?: { page: number; xPct: number; yPct: number; widthPct: number; heightPct: number },
     /** Archivo a incrustar en el MISMO guardado (sobre cifrado de la firma dinámica). */
     attachment?: { name: string; bytes: Buffer; description: string },
+    /** Leyenda del recuadro (firmante, fecha, tipo de firma, razón y hash). Sin ella solo va el trazo. */
+    legend?: SignatureLegend,
   ): Promise<Buffer> {
     // Nunca se traga el error: si el estampado falla, se propaga y el firmante NO queda FIRMADO.
     assertNoPriorSignatureForVisualStamp(pdfBytes);
@@ -56,11 +59,34 @@ export class PdfStampService {
       const boxX = pct.xPct * width;
       const boxY = height - pct.yPct * height - boxH;
 
+      // Con leyenda: trazo a la izquierda y texto a la derecha si el recuadro es ancho; si es alto, trazo arriba.
+      let imgX = boxX;
+      let imgY = boxY;
+      let imgW = boxW;
+      let imgH = boxH;
+      if (legend) {
+        const fonts = {
+          regular: await pdf.embedFont(StandardFonts.Helvetica),
+          bold: await pdf.embedFont(StandardFonts.HelveticaBold),
+          mono: await pdf.embedFont(StandardFonts.Courier),
+        };
+        const inset = Math.min(boxW, boxH) * 0.06;
+        if (boxW >= 170) {
+          imgW = boxW * 0.42;
+          drawLegend(page, legend, { x: boxX + imgW + inset, y: boxY + inset, w: boxW - imgW - inset * 2, h: boxH - inset * 2 }, fonts);
+        } else if (boxH >= 70) {
+          imgH = boxH * 0.5;
+          imgY = boxY + boxH - imgH;
+          drawLegend(page, legend, { x: boxX + inset, y: boxY + inset, w: boxW - inset * 2, h: boxH - imgH - inset }, fonts);
+        }
+        page.drawRectangle({ x: boxX, y: boxY, width: boxW, height: boxH, borderColor: rgb(0.52, 0.74, 0), borderWidth: 0.6 });
+      }
+
       const imgAspect = png.width / png.height;
-      const boxAspect = boxW / Math.max(boxH, 1);
-      const pad = Math.min(boxW, boxH) * 0.08;
-      const innerW = Math.max(boxW - pad * 2, 8);
-      const innerH = Math.max(boxH - pad * 2, 8);
+      const boxAspect = imgW / Math.max(imgH, 1);
+      const pad = Math.min(imgW, imgH) * 0.08;
+      const innerW = Math.max(imgW - pad * 2, 8);
+      const innerH = Math.max(imgH - pad * 2, 8);
       let drawW: number;
       let drawH: number;
       if (imgAspect > boxAspect) {
@@ -70,8 +96,8 @@ export class PdfStampService {
         drawH = innerH;
         drawW = drawH * imgAspect;
       }
-      const drawX = boxX + (boxW - drawW) / 2;
-      const drawY = boxY + (boxH - drawH) / 2;
+      const drawX = imgX + (imgW - drawW) / 2;
+      const drawY = imgY + (imgH - drawH) / 2;
 
       this.log.log(
         `Autógrafa en recuadro x=${boxX.toFixed(1)} y=${boxY.toFixed(1)} ${boxW.toFixed(1)}×${boxH.toFixed(1)}`,
@@ -95,7 +121,7 @@ export class PdfStampService {
    */
   async stampDigitalAppearance(
     pdfBytes: Buffer,
-    info: { name: string; subject: string; serialNumber: string; at: Date },
+    info: { name: string; subject: string; serialNumber: string; at: Date; legend?: SignatureLegend },
     field?: FieldPct,
   ): Promise<Buffer> {
     assertNoPriorSignatureForVisualStamp(pdfBytes);
@@ -126,6 +152,11 @@ export class PdfStampService {
         color: rgb(1, 1, 1),
         opacity: 0.9,
       });
+      if (info.legend) {
+        const mono = await pdf.embedFont(StandardFonts.Courier);
+        drawLegend(page, info.legend, { x: boxX + pad, y: boxY + pad, w: boxW - pad * 2, h: boxH - pad * 2 }, { regular: font, bold, mono });
+        return Buffer.from(await pdf.save());
+      }
       const lines: [string, boolean][] = [
         ['Firma electrónica — Prestige', true],
         [info.name, true],

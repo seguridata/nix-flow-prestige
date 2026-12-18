@@ -17,7 +17,7 @@ export class EvidenceController {
     @CurrentUser() user: AuthenticatedUser,
     @Res() res: Response,
   ): Promise<void> {
-    const { files } = await this.evidence.buildDossier(manifestId, user.tenantId);
+    const { files, baseName } = await this.evidence.buildDossier(manifestId, user.tenantId);
 
     const zip = new ZipArchive({ zlib: { level: 9 } });
     const chunks: Buffer[] = [];
@@ -26,7 +26,8 @@ export class EvidenceController {
       zip.on('end', () => resolve(Buffer.concat(chunks)));
       zip.on('error', reject);
     });
-    for (const f of files) zip.append(f.content, { name: f.path });
+    // Todo dentro de una carpeta con el folio: al descomprimir no se mezcla con otros expedientes.
+    for (const f of files) zip.append(f.content, { name: `${baseName}/${f.path}` });
     await zip.finalize();
     const body = await done;
 
@@ -34,8 +35,24 @@ export class EvidenceController {
       .status(200)
       .setHeader('Content-Type', 'application/zip')
       .setHeader('Content-Length', body.length)
-      .setHeader('Content-Disposition', `attachment; filename="expediente-${manifestId}.zip"`)
+      .setHeader('Content-Disposition', `attachment; filename="${baseName}.zip"`)
       .end(body);
+  }
+
+  /** Certificado de evidencia en PDF: la versión legible del expediente, con el manifiesto adjunto. */
+  @Get(':manifestId/certificate')
+  async certificate(
+    @Param('manifestId') manifestId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res() res: Response,
+  ): Promise<void> {
+    const { content, folio } = await this.evidence.buildCertificate(manifestId, user.tenantId);
+    res
+      .status(200)
+      .setHeader('Content-Type', 'application/pdf')
+      .setHeader('Content-Length', content.length)
+      .setHeader('Content-Disposition', `attachment; filename="${folio ? `${folio}-certificado-de-evidencia` : `certificado-de-evidencia-${manifestId}`}.pdf"`)
+      .end(content);
   }
 
   @Get('by-request/:signatureRequestId')

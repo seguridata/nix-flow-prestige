@@ -358,6 +358,7 @@ function DocRow({ doc }: { doc: SearchDocument }) {
           </p>
           {r ? (
             <p className="mt-1 text-sm text-muted-foreground">
+              {r.folio ? <span className="font-mono text-xs tracking-[0.08em]">{r.folio} · </span> : null}
               {r.envia ? `Envió ${r.envia} el ${fmt(r.enviada)}` : `Enviado el ${fmt(r.enviada)}`}
               {signed.length ? ` · firmó ${signed.map((f) => `${f.nombre} (${fmt(f.firmo)})`).join(", ")}` : ""}
               {doc.solicitudes > 1 ? ` · ${doc.solicitudes} envíos` : ""}
