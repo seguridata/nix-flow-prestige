@@ -6,6 +6,7 @@ import { IdCaptureService } from '../ceremony/id-capture.service';
 import { VideoSignService } from '../ceremony/video/video-sign.service';
 import { SSHSIG_NAMESPACE, sshSigningMessage } from '../ceremony/ssh/sshsig';
 import { IdentityVerificationService } from '../ceremony/idv/identity-verification.service';
+import { effectiveRule, pendingSteps } from './method-rule';
 
 /** Candado de identidad con proveedor, como lo nombra la ruta: `ine` (Verificamex) o `liveness` (Veriff). */
 export const IDENTITY_CHECKS = { ine: 'ine', liveness: 'liveness' } as const;
@@ -48,6 +49,21 @@ export class SignatureCeremonyService {
     }
   }
 
+  /**
+   * ¿Le falta al firmante la firma biométrica? Entonces la validación de INE (y la prueba de vida, si aplica) son parte
+   * de ESA firma, no un candado previo de todas las firmas.
+   */
+  private biometricPending(ctx: Awaited<ReturnType<SignatureCeremonyService['context']>>): boolean {
+    const rule = effectiveRule(ctx.signer.methodRule, ctx.request.methods);
+    return pendingSteps(rule, ctx.signer.completedMethods ?? []).some((step) => step.includes('BIOMETRICA'));
+  }
+
+  /** ¿Aplica este paso de identidad al firmante? Candado de la solicitud (legado) o parte de su firma biométrica. */
+  private checkApplies(ctx: Awaited<ReturnType<SignatureCeremonyService['context']>>, check: IdentityCheck): boolean {
+    if (check === 'ine') return ctx.request.requireIneValidation || this.biometricPending(ctx);
+    return ctx.request.requireLiveness || (this.biometricPending(ctx) && this.idv.biometricLivenessRequired());
+  }
+
   /** Lo que el firmante tiene que hacer antes de firmar (para armar la ceremonia en la UI). */
   async status(id: string, tenantId: string, actorId: string) {
     const ctx = await this.context(id, tenantId, actorId);
@@ -55,9 +71,10 @@ export class SignatureCeremonyService {
     const totp = ctx.request.otpChannel === 'TOTP' ? await this.totp.status({ tenantId, actorId }) : null;
     const scope = { tenantId, signatureRequestId: id, signerId: actorId };
     const [ineValidation, liveness] = await Promise.all([
-      ctx.request.requireIneValidation ? this.idv.status({ ...scope, provider: 'VERIFICAMEX' }) : null,
-      ctx.request.requireLiveness ? this.idv.status({ ...scope, provider: 'VERIFF' }) : null,
+      this.checkApplies(ctx, 'ine') ? this.idv.status({ ...scope, provider: 'VERIFICAMEX' }) : null,
+      this.checkApplies(ctx, 'liveness') ? this.idv.status({ ...scope, provider: 'VERIFF' }) : null,
     ]);
+    const biometricPending = this.biometricPending(ctx);
     return {
       otpChannel: ctx.request.otpChannel,
       emailOtpAvailable: this.otp.emailAvailable,
@@ -69,6 +86,10 @@ export class SignatureCeremonyService {
       ineValidation,
       requireLiveness: ctx.request.requireLiveness,
       liveness,
+      // Firma biométrica: la INE con comparación facial (y la prueba de vida, si aplica) SON esta firma.
+      biometric: biometricPending
+        ? { ineValidation, liveness: this.idv.biometricLivenessRequired() ? liveness : null }
+        : null,
       ssh: ctx.request.methods.includes('SSH')
         ? { namespace: SSHSIG_NAMESPACE, message: sshSigningMessage({ signatureRequestId: id, signerId: actorId, documentHash: ctx.request.document.hash }) }
         : null,
@@ -114,8 +135,7 @@ export class SignatureCeremonyService {
   async identityStart(id: string, tenantId: string, actorId: string, check: IdentityCheck, restart = false) {
     const ctx = await this.context(id, tenantId, actorId);
     this.assertOpen(ctx);
-    const required = check === 'ine' ? ctx.request.requireIneValidation : ctx.request.requireLiveness;
-    if (!required) throw new BadRequestException(check === 'ine' ? 'Esta solicitud no exige validar la INE' : 'Esta solicitud no exige prueba de vida');
+    if (!this.checkApplies(ctx, check)) throw new BadRequestException(check === 'ine' ? 'Esta solicitud no exige validar la INE' : 'Esta solicitud no exige prueba de vida');
     return this.idv.start({
       tenantId,
       signatureRequestId: id,
@@ -131,7 +151,7 @@ export class SignatureCeremonyService {
   async ineCapture(id: string, tenantId: string, actorId: string, files: { front?: Buffer; back?: Buffer; selfie?: Buffer }) {
     const ctx = await this.context(id, tenantId, actorId);
     this.assertOpen(ctx);
-    if (!ctx.request.requireIneValidation) throw new BadRequestException('Esta solicitud no exige validar la INE');
+    if (!this.checkApplies(ctx, 'ine')) throw new BadRequestException('Esta solicitud no exige validar la INE');
     return this.idv.submitIneCapture({ tenantId, signatureRequestId: id, signerId: actorId, ...files });
   }
 
@@ -139,7 +159,7 @@ export class SignatureCeremonyService {
   async livenessCapture(id: string, tenantId: string, actorId: string, faces: Buffer[]) {
     const ctx = await this.context(id, tenantId, actorId);
     this.assertOpen(ctx);
-    if (!ctx.request.requireLiveness) throw new BadRequestException('Esta solicitud no exige prueba de vida');
+    if (!this.checkApplies(ctx, 'liveness')) throw new BadRequestException('Esta solicitud no exige prueba de vida');
     return this.idv.submitVeriffCapture({ tenantId, signatureRequestId: id, signerId: actorId, faces });
   }
 

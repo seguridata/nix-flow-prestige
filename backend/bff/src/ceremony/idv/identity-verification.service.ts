@@ -17,6 +17,23 @@ import { runWithTenant } from '../../prisma/rls';
 import { VeriffClient, type VeriffDecision } from './veriff.client';
 import { VerificamexClient } from './verificamex.client';
 import { relayProblem } from './outbound';
+import type { EncMeta } from '../../storage/object-crypto';
+
+/** Foto de la INE o selfie guardada cifrada para la evidencia de la firma biométrica. */
+export interface IdvMediaRef {
+  role: 'ine-frente' | 'ine-reverso' | 'selfie';
+  objectKey: string;
+  enc: unknown;
+  sha256: string;
+  mime: string;
+}
+
+/** Verificación APROBADA con su resultado descifrado (lo usa la firma biométrica para su evidencia). */
+export interface ApprovedIdv {
+  row: SignerIdentityVerification;
+  /** `{ provider, providerRef, status, result }` tal como se guardó cifrado. */
+  result: Record<string, unknown> | null;
+}
 
 export const IDV_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const IDV_MAX_FACE_FRAMES = 5;
@@ -106,6 +123,15 @@ export class IdentityVerificationService {
       return { configured: reason === null, reason };
     };
     return { VERIFICAMEX: of(this.verificamex.problem), VERIFF: of(this.veriff.problem) };
+  }
+
+  /**
+   * La firma biométrica siempre valida la INE con comparación facial (Verificamex). La prueba de vida (Veriff) se suma
+   * cuando Veriff está configurado, salvo `BIOMETRIC_LIVENESS=off` (p. ej. mientras Veriff no habilite Liveness).
+   */
+  biometricLivenessRequired(): boolean {
+    if ((process.env.BIOMETRIC_LIVENESS ?? '').trim().toLowerCase() === 'off') return false;
+    return this.availability().VERIFF.configured;
   }
 
   /** Para crear una solicitud: el proveedor pedido debe estar configurado. */
@@ -296,6 +322,22 @@ export class IdentityVerificationService {
       ineBackSha256: sha(back.bytes),
       selfieSha256: sha(selfie.bytes),
     });
+    // La INE y la selfie se guardan CIFRADAS para la evidencia de la firma biométrica (nunca en columnas).
+    const media: IdvMediaRef[] = [];
+    for (const [role, img] of [
+      ['ine-frente', front],
+      ['ine-reverso', back],
+      ['selfie', selfie],
+    ] as const) {
+      const put = await this.storage.putObject({
+        prefix: `evidence/${p.tenantId}/idv`,
+        filename: `${p.signatureRequestId}-${row.id}-${role}.${img.mime === 'image/png' ? 'png' : img.mime === 'image/webp' ? 'webp' : 'jpg'}`,
+        bytes: img.bytes,
+        contentType: img.mime,
+        tenantId: p.tenantId,
+      });
+      media.push({ role, objectKey: put.objectKey, enc: put.enc, sha256: put.sha256, mime: img.mime });
+    }
     let result;
     try {
       result = await this.verificamex.validateIne({ front, back, selfie });
@@ -324,6 +366,7 @@ export class IdentityVerificationService {
         validation: result.raw,
         certificatePdfBase64: result.certificate ? result.certificate.toString('base64') : null,
         certificateSha256: result.certificate ? sha(result.certificate) : null,
+        media,
       },
     });
     return this.view('VERIFICAMEX', updated);
@@ -401,6 +444,26 @@ export class IdentityVerificationService {
     if (!row) return 'unknown';
     await runWithTenant(row.tenantId, () => this.applyVeriff(row, d));
     return 'applied';
+  }
+
+  /** La verificación APROBADA del firmante en la solicitud, con su resultado descifrado; `null` si no hay. */
+  async approvedEvidence(p: { tenantId: string; signatureRequestId: string; signerId: string; provider: IdentityProvider }): Promise<ApprovedIdv | null> {
+    const row = await this.prisma.signerIdentityVerification.findFirst({
+      where: { tenantId: p.tenantId, signatureRequestId: p.signatureRequestId, signerId: p.signerId, provider: p.provider, status: 'APPROVED' },
+      orderBy: { decidedAt: 'desc' },
+    });
+    if (!row) return null;
+    let result: Record<string, unknown> | null = null;
+    if (row.resultObjectKey && row.resultEnc) {
+      const bytes = await this.storage.getObject(row.resultObjectKey, row.resultEnc as unknown as EncMeta, p.tenantId);
+      result = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
+    }
+    return { row, result };
+  }
+
+  /** Bytes de una foto guardada por `submitIneCapture` (para la evidencia biométrica). */
+  readMedia(ref: IdvMediaRef, tenantId: string): Promise<Buffer> {
+    return this.storage.getObject(ref.objectKey, ref.enc as EncMeta, tenantId);
   }
 
   /** Candado de `sign()`: el firmante debe tener una verificación APPROVED de ese proveedor en la solicitud. */

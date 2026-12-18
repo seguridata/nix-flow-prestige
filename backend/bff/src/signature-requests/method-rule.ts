@@ -9,9 +9,6 @@ import { PADES_METHODS, VISUAL_STAMP_METHODS, allowedMethodsForRequest } from '.
  */
 export type MethodRule = SignatureMethod[][];
 
-/** Métodos asíncronos (los cierra el reconciliador): solo en reglas de un paso. */
-const ASYNC_METHODS: readonly SignatureMethod[] = ['BIOMETRICA'];
-
 const ruleError = (error: string, message: string) => new BadRequestException({ error, message });
 
 /** La regla efectiva: la guardada o, si no hay, un paso con todos los métodos de la solicitud. */
@@ -40,9 +37,6 @@ export function validateRule(rule: MethodRule, requestMethods: readonly Signatur
     }
     return unique;
   });
-  if (clean.length > 1 && clean.some((step) => step.some((m) => ASYNC_METHODS.includes(m)))) {
-    throw ruleError('INVALID_METHOD_RULE', `La biometría no puede ser parte de una regla de varios pasos (${who})`);
-  }
   return clean;
 }
 
