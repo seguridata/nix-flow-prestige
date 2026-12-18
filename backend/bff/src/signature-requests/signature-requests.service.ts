@@ -460,7 +460,7 @@ export class SignatureRequestsService {
       const bio = this.signing.capabilities().find((c) => c.method === 'BIOMETRICA');
       if (bio && bio.configured === false) {
         throw new BadRequestException(
-          'El método BIOMETRICA no está disponible: no hay proveedor biométrico configurado',
+          `La firma biométrica no está disponible: ${bio.reason ?? 'falta configurar la validación de INE'}`,
         );
       }
     }
@@ -1305,6 +1305,7 @@ export class SignatureRequestsService {
         signerId: body.signerId,
         signerName: (onBehalfOf ? signer.delegatedToName : signer.name) ?? signer.name ?? undefined,
         documentId: request.documentId,
+        documentTitle: request.document.filename,
         tenantId: request.tenantId,
         signatureRequestId: request.id,
         documentHash: request.document.hash,

@@ -1,123 +1,184 @@
-import {
-  BadRequestException,
-  Injectable,
-  ServiceUnavailableException,
-  UnprocessableEntityException,
-} from '@nestjs/common';
-import type { ReconcileResult, SignCommand, SignResult, SignerAdapter } from './signer-adapter';
+import { createHash } from 'node:crypto';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import type { SignCommand, SignResult, SignerAdapter } from './signer-adapter';
+import { IdentityVerificationService, type IdvMediaRef } from '../ceremony/idv/identity-verification.service';
+import { StorageService } from '../storage/storage.service';
+import { requestTimestamp } from './tsa/rfc3161';
+import { buildBiometricEvidencePdf, summarizeVerificamex } from './biometric-evidence';
 
-const BIOMETRIC_TIMEOUT_MS = 10_000;
+const MEDIA_LABEL: Record<IdvMediaRef['role'], string> = {
+  'ine-frente': 'INE · frente',
+  'ine-reverso': 'INE · reverso',
+  selfie: 'Selfie (comparación facial)',
+};
+
+export const BIOMETRIC_BINDING_RULE =
+  'sha256(utf8("biometrica|" + documentHash + "|" + signerId + "|" + ineResultSha256 + "|" + (livenessResultSha256 || "-")))';
+
+export function biometricBinding(p: { documentHash: string; signerId: string; ineResultSha256: string; livenessResultSha256: string | null }) {
+  return createHash('sha256')
+    .update(`biometrica|${p.documentHash}|${p.signerId}|${p.ineResultSha256}|${p.livenessResultSha256 ?? '-'}`)
+    .digest('hex');
+}
 
 /**
- * Entorno listo para un motor biométrico de pago (SeguriData 3D / INE).
- * Sin BIOMETRIC_PROVIDER_URL no se llama a terceros.
+ * FIRMA BIOMÉTRICA — es un tipo de firma, no un candado previo. El firmante:
+ *  1. valida su INE con Verificamex (frente, reverso y selfie: OCR, comparación facial, Lista Nominal y RENAPO);
+ *  2. si Veriff está configurado (y `BIOMETRIC_LIVENESS` no es `off`), hace la prueba de vida;
+ *  3. firma: se calcula el hash que une el documento congelado con el hash de cada resultado del proveedor, se sella
+ *     con RFC 3161 y se emite la constancia en PDF (datos, revisiones, INE, selfie y el certificado del proveedor).
+ * No toca el PDF (como ACEPTO), así que se combina con cualquier otro método y no invalida un PAdES.
  */
 @Injectable()
 export class BiometricSignerAdapter implements SignerAdapter {
   readonly method = 'BIOMETRICA' as const;
+  private readonly log = new Logger(BiometricSignerAdapter.name);
+
+  constructor(
+    private readonly idv: IdentityVerificationService,
+    private readonly storage: StorageService,
+  ) {}
 
   capabilities() {
-    const url = process.env.BIOMETRIC_PROVIDER_URL?.trim();
-    if (!url) {
-      return {
-        configured: false,
-        reason: 'BIOMETRIC_PROVIDER_URL vacío — el entorno está preparado, el proveedor se conecta al final',
-      };
+    const ine = this.idv.availability().VERIFICAMEX;
+    if (!ine.configured) {
+      return { configured: false, reason: `Validación de INE no disponible: ${ine.reason ?? 'falta configurar Verificamex'}` };
     }
-    return { configured: true };
+    return {
+      configured: true,
+      reason: this.idv.biometricLivenessRequired()
+        ? 'INE validada con comparación facial (Verificamex) y prueba de vida (Veriff).'
+        : 'INE validada con comparación facial contra una selfie (Verificamex).',
+    };
   }
 
   async sign(command: SignCommand): Promise<SignResult> {
-    const caps = this.capabilities();
-    if (!caps.configured) {
-      throw new ServiceUnavailableException(
-        'Firma biométrica pendiente de proveedor. Configura BIOMETRIC_PROVIDER_URL y BIOMETRIC_API_KEY.',
-      );
+    const scope = { tenantId: command.tenantId, signatureRequestId: command.signatureRequestId, signerId: command.signerId };
+    const ine = await this.idv.approvedEvidence({ ...scope, provider: 'VERIFICAMEX' });
+    if (!ine?.row.resultSha256) {
+      throw new ConflictException({ error: 'INE_VALIDATION_REQUIRED', message: 'Para la firma biométrica primero valida tu INE con tu selfie' });
     }
-    // Sin sesión explícita no hay forma de saber QUÉ verificación se está
-    // usando: nunca se cae a una sesión «latest» del proveedor.
-    const sessionId = command.biometricSessionId?.trim();
-    if (!sessionId) {
-      throw new BadRequestException('biometricSessionId es requerido para la firma biométrica');
+    const needsLiveness = this.idv.biometricLivenessRequired();
+    const liveness = needsLiveness ? await this.idv.approvedEvidence({ ...scope, provider: 'VERIFF' }) : null;
+    if (needsLiveness && !liveness?.row.resultSha256) {
+      throw new ConflictException({ error: 'LIVENESS_REQUIRED', message: 'Para la firma biométrica falta la prueba de vida' });
     }
-    const url = process.env.BIOMETRIC_PROVIDER_URL as string;
-    const res = await fetch(`${url.replace(/\/$/, '')}/sessions/${encodeURIComponent(sessionId)}/verify`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${process.env.BIOMETRIC_API_KEY ?? ''}`,
-      },
-      body: JSON.stringify({ signerId: command.signerId, documentHash: command.documentHash }),
-      signal: AbortSignal.timeout(BIOMETRIC_TIMEOUT_MS),
+
+    const bindingHash = biometricBinding({
+      documentHash: command.documentHash,
+      signerId: command.signerId,
+      ineResultSha256: ine.row.resultSha256,
+      livenessResultSha256: liveness?.row.resultSha256 ?? null,
     });
-    if (!res.ok) {
-      throw new ServiceUnavailableException(`Proveedor biométrico respondió ${res.status}`);
-    }
-    const body = (await res.json()) as {
-      status?: 'completed' | 'pending';
-      ref?: string;
-      signatureHash?: string;
-      detail?: string;
-      /** Si el proveedor los devuelve, se contrastan con el firmante/documento reales. */
-      signerId?: string;
-      documentHash?: string;
-    };
 
-    // La sesión debe ser DE ESTE firmante y DE ESTE documento (cuando el
-    // proveedor lo informa): evita reutilizar la sesión de otra persona/PDF.
-    if (body.signerId !== undefined && body.signerId !== command.signerId) {
-      throw new UnprocessableEntityException('La sesión biométrica no pertenece al firmante');
-    }
-    if (body.documentHash !== undefined && body.documentHash !== command.documentHash) {
-      throw new UnprocessableEntityException('La sesión biométrica no corresponde a este documento');
+    let timestamp: { provider: string; token: string; tokenHash: string; issuedAt: string } | null = null;
+    try {
+      const ts = await requestTimestamp(Buffer.from(bindingHash, 'hex'));
+      if (ts) {
+        timestamp = {
+          provider: ts.tsaUrl,
+          token: ts.token.toString('base64'),
+          tokenHash: createHash('sha256').update(ts.token).digest('hex'),
+          issuedAt: new Date(ts.info.genTime).toISOString(),
+        };
+      }
+    } catch (error) {
+      this.log.warn(`Firma biométrica sin sello RFC 3161 propio (TSA no disponible): ${(error as Error).message}`);
     }
 
-    // El proveedor puede responder de forma ASÍNCRONA: `pending` + `ref`. La
-    // firma queda a la espera y el reconciliador la cierra con `reconcile()`.
-    if (body.status === 'pending' && body.ref) {
-      return {
-        algorithm: 'BIOMETRIC-LIVENESS',
-        provider: url,
-        signatureHash: command.documentHash,
-        pending: true,
-        pendingRef: body.ref,
-        detail: body.detail,
-      };
-    }
-
-    if (body.status === 'completed') {
-      return {
-        algorithm: 'BIOMETRIC-LIVENESS',
-        signatureHash: body.signatureHash ?? command.documentHash,
-        provider: url,
-      };
-    }
-
-    // Cualquier otro estado (failed, rejected, ausente) es un rechazo — nunca
-    // se trata como firma exitosa.
-    throw new UnprocessableEntityException(
-      body.detail ?? `Verificación biométrica no exitosa (status: ${body.status ?? 'desconocido'})`,
+    const summary = summarizeVerificamex(ine.result);
+    const mediaRefs = (((ine.result?.result as Record<string, unknown> | undefined)?.media ?? []) as IdvMediaRef[]).filter(
+      (m) => m && typeof m.objectKey === 'string',
     );
-  }
-
-  async reconcile(pendingRef: string, command: SignCommand): Promise<ReconcileResult> {
-    const url = process.env.BIOMETRIC_PROVIDER_URL?.trim();
-    if (!url) return { status: 'failed', reason: 'BIOMETRIC_PROVIDER_URL no configurado' };
-    const res = await fetch(`${url.replace(/\/$/, '')}/operations/${encodeURIComponent(pendingRef)}`, {
-      headers: { authorization: `Bearer ${process.env.BIOMETRIC_API_KEY ?? ''}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (res.status === 404) return { status: 'pending' };
-    if (!res.ok) return { status: 'pending', reason: `proveedor respondió ${res.status}` };
-    const b = (await res.json()) as {
-      status?: 'completed' | 'failed' | 'pending';
-      signatureHash?: string;
-      reason?: string;
-    };
-    if (b.status === 'completed') {
-      return { status: 'completed', signatureHash: b.signatureHash ?? command.documentHash };
+    const images: { label: string; bytes: Buffer; mime: string }[] = [];
+    for (const ref of mediaRefs) {
+      try {
+        images.push({ label: MEDIA_LABEL[ref.role] ?? ref.role, bytes: await this.idv.readMedia(ref, command.tenantId), mime: ref.mime });
+      } catch (error) {
+        this.log.warn(`Foto ${ref.role} no disponible para la constancia biométrica: ${(error as Error).message}`);
+      }
     }
-    if (b.status === 'failed') return { status: 'failed', reason: b.reason };
-    return { status: 'pending' };
+    const signedAt = new Date();
+    const livenessDecision = liveness ? 'Aprobada: persona presente' : null;
+    const evidencePdf = await buildBiometricEvidencePdf({
+      signerName: command.signerName ?? command.signerId,
+      signerId: command.signerId,
+      documentTitle: command.documentTitle,
+      documentHash: command.documentHash,
+      signatureRequestId: command.signatureRequestId,
+      signedAt,
+      bindingRule: BIOMETRIC_BINDING_RULE,
+      bindingHash,
+      ine: {
+        provider: 'Verificamex',
+        validationId: ine.row.providerRef,
+        decidedAt: ine.row.decidedAt,
+        resultSha256: ine.row.resultSha256,
+        certificateSha256: summary.certificateSha256,
+        ocr: summary.ocr,
+        checks: summary.checks,
+      },
+      liveness: liveness
+        ? {
+            provider: 'Veriff',
+            sessionId: liveness.row.providerRef,
+            decidedAt: liveness.row.decidedAt,
+            resultSha256: liveness.row.resultSha256,
+            decision: livenessDecision!,
+          }
+        : null,
+      timestamp,
+      images,
+      providerCertificate: summary.certificate,
+    });
+    const stored = await this.storage.putObject({
+      prefix: `evidence/${command.tenantId}/biometria`,
+      filename: `${command.signatureRequestId}-${command.signerId}.pdf`,
+      bytes: evidencePdf,
+      contentType: 'application/pdf',
+      tenantId: command.tenantId,
+    });
+
+    return {
+      algorithm: 'SHA-256(documento|INE|prueba de vida) + RFC 3161',
+      provider: liveness ? 'Verificamex + Veriff' : 'Verificamex',
+      signatureHash: bindingHash,
+      proofs: [
+        {
+          kind: 'BIOMETRIC_SIGNATURE',
+          objectKey: stored.objectKey,
+          enc: stored.enc,
+          sha256: stored.sha256,
+          data: {
+            format: 'prestige-firma-biometrica/v1',
+            bindingRule: BIOMETRIC_BINDING_RULE,
+            bindingHash,
+            documentHash: command.documentHash,
+            signedAt: signedAt.toISOString(),
+            ine: {
+              provider: 'VERIFICAMEX',
+              verificationId: ine.row.id,
+              validationId: ine.row.providerRef,
+              decidedAt: ine.row.decidedAt?.toISOString() ?? null,
+              resultSha256: ine.row.resultSha256,
+              certificateSha256: summary.certificateSha256,
+              checks: summary.checks,
+              mediaSha256: Object.fromEntries(mediaRefs.map((m) => [m.role, m.sha256])),
+            },
+            liveness: liveness
+              ? {
+                  provider: 'VERIFF',
+                  verificationId: liveness.row.id,
+                  sessionId: liveness.row.providerRef,
+                  decidedAt: liveness.row.decidedAt?.toISOString() ?? null,
+                  resultSha256: liveness.row.resultSha256,
+                }
+              : null,
+            timestamp,
+            evidencePdfSha256: stored.sha256,
+          },
+        },
+      ],
+    };
   }
 }

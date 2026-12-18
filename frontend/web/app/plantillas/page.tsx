@@ -68,7 +68,7 @@ export default function PlantillasPage() {
       return;
     }
     if (methods.length === 0) {
-      toast.error("Autoriza al menos un método.");
+      toast.error("Autoriza al menos un tipo de firma.");
       return;
     }
     save.mutate();
@@ -78,7 +78,7 @@ export default function PlantillasPage() {
     <AppShell title="Plantillas">
       <PageHeader
         title="Plantillas de envío"
-        description="Una plantilla guarda el orden, los métodos de firma, la verificación de identidad y el plazo. Al enviar un documento la eliges y partes de ahí."
+        description="Una plantilla guarda el orden, los tipos de firma, la verificación de identidad y el plazo. Al enviar un documento la eliges y partes de ahí."
       />
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <section aria-labelledby="tpl-lista" className="min-w-0">
@@ -136,7 +136,7 @@ export default function PlantillasPage() {
             <Input id="tpl-name" value={name} onChange={(event) => setName(event.target.value)} />
           </Field>
           <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">Métodos de firma</legend>
+            <legend className="text-sm font-medium">Tipos de firma</legend>
             <div className="grid grid-cols-2 gap-2">
               {ENVELOPE_METHOD_OPTIONS.map(({ value, label }) => {
                 const Icon = METHOD_ICONS[value];

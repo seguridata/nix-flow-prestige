@@ -150,14 +150,14 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
   const pdfProblems = !isForm && !saved && !file ? ["Sube el PDF base."] : [];
   const flowStepProblems = [...(isForm && flow.variables.length === 0 ? ["Agrega al menos un dato que se pida."] : []), ...flowProblems(flow, lookupTables.data)];
   const attachmentProblems = specProblems(specs);
-  const rulesProblems = chosenMethods.length === 0 ? ["Elige al menos un método de firma."] : [];
+  const rulesProblems = chosenMethods.length === 0 ? ["Elige al menos un tipo de firma."] : [];
 
   const stepDefs: { id: string; label: string; description: string; icon: LucideIcon; problems: string[] }[] = isForm
     ? [
         { id: "info", label: "Información", description: "Nombre, categoría y descripción.", icon: Info, problems: nameProblems },
         { id: "flujo", label: "Firmantes", description: "Qué se pide y quién firma.", icon: FilePenLine, problems: flowStepProblems },
         { id: "anexos", label: "Anexos", description: "Archivos que se deben adjuntar.", icon: Paperclip, problems: attachmentProblems },
-        { id: "reglas", label: "Reglas", description: "Métodos y verificación.", icon: ClipboardCheck, problems: rulesProblems },
+        { id: "reglas", label: "Reglas", description: "Tipos de firma y verificación.", icon: ClipboardCheck, problems: rulesProblems },
         { id: "revisar", label: "Revisar y guardar", description: "Resumen antes de guardar.", icon: Save, problems: [] },
       ]
     : [
@@ -165,7 +165,7 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
         { id: "flujo", label: "Firmantes", description: "Qué se pide y quién firma.", icon: FilePenLine, problems: flowStepProblems },
         { id: "ubicar", label: "Ubicar datos", description: "Dónde va cada dato en el PDF.", icon: Crosshair, problems: [] },
         { id: "anexos", label: "Anexos", description: "Archivos que se deben adjuntar.", icon: Paperclip, problems: attachmentProblems },
-        { id: "reglas", label: "Reglas", description: "Métodos y verificación.", icon: ClipboardCheck, problems: rulesProblems },
+        { id: "reglas", label: "Reglas", description: "Tipos de firma y verificación.", icon: ClipboardCheck, problems: rulesProblems },
         { id: "revisar", label: "Revisar y guardar", description: "Resumen antes de guardar.", icon: Save, problems: [] },
       ];
   const problems = stepDefs.flatMap((s) => s.problems);
@@ -404,7 +404,7 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
   const rulesStep = (
     <div className="space-y-6">
       <fieldset>
-        <legend className="text-sm font-medium">Métodos permitidos</legend>
+        <legend className="text-sm font-medium">Tipos de firma permitidos</legend>
         <p className="mb-3 mt-0.5 text-sm text-muted-foreground">Quien firma elige uno.</p>
         <ul className="grid gap-2.5 sm:grid-cols-2">
           {ENVELOPE_METHOD_OPTIONS.filter((m) => !allowed || allowed.includes(m.value)).map((m) => {
@@ -447,7 +447,7 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
           El certificado de un solo uso se emite después de validar al firmante: pide código o passkey.
         </p>
       ) : null}
-      <Field label="Exigir passkey" htmlFor="ed-passkey" hint="Se pide la passkey para firmar con cualquier método.">
+      <Field label="Exigir passkey" htmlFor="ed-passkey" hint="Se pide la passkey para firmar con cualquier tipo de firma.">
         <Switch id="ed-passkey" checked={requirePasskey} onCheckedChange={touch(setRequirePasskey)} />
       </Field>
     </div>
@@ -496,7 +496,7 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
           </ul>
         ),
     },
-    { id: "reglas", label: "Métodos permitidos", value: chosenMethods.map((m) => ENVELOPE_METHOD_OPTIONS.find((o) => o.value === m)?.label ?? m).join(", ") || "Ninguno" },
+    { id: "reglas", label: "Tipos de firma permitidos", value: chosenMethods.map((m) => ENVELOPE_METHOD_OPTIONS.find((o) => o.value === m)?.label ?? m).join(", ") || "Ninguno" },
     {
       id: "reglas",
       label: "Verificación",
@@ -592,7 +592,7 @@ export function FormatEditor({ initial, mode = "PDF", proposal }: { initial?: Fo
       text: "Archivos que quien llena el formato debe adjuntar, por ejemplo cotizaciones o comprobantes. Cada anexo define su mínimo. Se guardan cifrados en el mismo expediente y quienes reciben la solicitud pueden leerlos.",
       body: attachmentsStep,
     },
-    reglas: { title: "Reglas de firma", text: "Con qué métodos se puede firmar y qué identidad se verifica.", body: rulesStep },
+    reglas: { title: "Reglas de firma", text: "Con qué tipos de firma se puede firmar y qué identidad se verifica.", body: rulesStep },
     revisar: { title: "Revisar y guardar", text: "Revisa el resumen; con «Cambiar» vuelves al paso que quieras.", body: reviewStep },
   };
   const view = content[stepId ?? "info"] ?? content[stepDefs[0]?.id ?? "info"] ?? content.info!;

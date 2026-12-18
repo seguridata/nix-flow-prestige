@@ -161,7 +161,7 @@ export default function OperationsPage() {
             </a>
           </Collapsible>
 
-          <Collapsible title="Métodos de firma disponibles" hint="La biometría espera proveedor; el resto es real.">
+          <Collapsible title="Tipos de firma disponibles" hint="Cada tipo indica si está listo para usarse.">
             {health.data ? (
               <ul className="divide-y divide-border text-sm">
                 {health.data.adapters.map((a) => (

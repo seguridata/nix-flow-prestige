@@ -93,7 +93,7 @@ const METHOD_ALIASES: Record<string, SignatureMethod> = {
 };
 
 const FIELD_LABEL: Record<string, string> = {
-  estado: 'Estado', metodo: 'Método', firmante: 'Firmante', emisor: 'Envía', expediente: 'Expediente', proceso: 'Proceso',
+  estado: 'Estado', metodo: 'Tipo de firma', firmante: 'Firmante', emisor: 'Envía', expediente: 'Expediente', proceso: 'Proceso',
   creado: 'Creado', enviado: 'Enviado', firmado: 'Firmado', vence: 'Vence', anexos: 'Anexos',
 };
 
@@ -154,7 +154,7 @@ function applyField(c: SearchCriteria, field: string, value: string, now: Date, 
     case 'metodo': {
       for (const part of value.split(',')) {
         const m = METHOD_ALIASES[fold(part.trim())] ?? METHOD_ALIASES[part.trim().toLowerCase()];
-        if (!m) { c.warnings.push(`Método «${part}» no existe.`); continue; }
+        if (!m) { c.warnings.push(`Tipo de firma «${part}» no existe.`); continue; }
         if (!c.methods.includes(m)) { c.methods.push(m); push(part.trim()); }
       }
       return;

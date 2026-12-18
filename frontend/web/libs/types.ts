@@ -83,6 +83,9 @@ export interface SignatureRequest {
   otpChannel?: OtpChannel;
   /** Pide escanear la INE como evidencia (sin validar). */
   requireIdScan?: boolean;
+  /** Candados de identidad con proveedor de solicitudes anteriores (hoy van dentro de la firma biométrica). */
+  requireIneValidation?: boolean;
+  requireLiveness?: boolean;
   requestedBy?: string;
   requestedByName?: string;
   createdAt: string;

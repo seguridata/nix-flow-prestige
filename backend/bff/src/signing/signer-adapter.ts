@@ -22,6 +22,8 @@ export interface SignCommand {
   signerId: string;
   signerName?: string;
   documentId: string;
+  /** Nombre del documento (para constancias legibles, p. ej. la de la firma biométrica). */
+  documentTitle?: string | null;
   /** Tenant del documento — lo necesita PasskeySignerAdapter para `consume()`. */
   tenantId: string;
   /** La `SignatureRequest` de esta ceremonia — una PasskeyAssertion está atada a una, no a un documento en general. */
@@ -60,7 +62,7 @@ export interface SignCommand {
 
 /** Prueba de ceremonia que el orquestador guarda en la transacción de la firma y entra al manifiesto. */
 export interface SignProof {
-  kind: 'SSH_SIGNATURE' | 'DYNAMIC_SIGNATURE' | 'ONE_TIME_CERTIFICATE' | 'VIDEO_SIGNATURE' | 'NOM151_CONSTANCIA';
+  kind: 'SSH_SIGNATURE' | 'DYNAMIC_SIGNATURE' | 'ONE_TIME_CERTIFICATE' | 'VIDEO_SIGNATURE' | 'NOM151_CONSTANCIA' | 'BIOMETRIC_SIGNATURE';
   data: Record<string, unknown>;
   objectKey?: string;
   enc?: unknown;

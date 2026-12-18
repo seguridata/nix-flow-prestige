@@ -14,11 +14,12 @@ import {
   MethodOption,
   SIGNING_METHOD_TEXT,
   SigningSteps,
-  unavailableReason,
 } from "@/components/signature/signing-parts";
+import { planSigning } from "@/libs/signing-plan";
+import { METHOD_ICONS } from "@/libs/method-icons";
+import { BiometricSignature, PlanTracker, biometricMissing } from "@/components/signature/signing-plan";
 import { useSession } from "@/store/session-store";
 import { signerBlockedBy } from "@/libs/signing-turn";
-import { splitMethods } from "@/libs/allowed-methods";
 import { DocumentViewer } from "@/components/documents/document-viewer";
 import { fetchDocument } from "@/services/documents-service";
 import { runMultilateralSign } from "@/libs/multilateral-flow";
@@ -87,15 +88,20 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
     return { request, signer, blockedBy: signerBlockedBy(request, signerId) };
   }, [requestsData, signerId]);
 
-  const { methods, unavailable } = useMemo(() => {
-    // ADR-009 — lo que este firmante puede usar hoy (su regla + estado del PDF); si el BFF no lo manda, el de la solicitud.
-    const split = splitMethods(mine?.request.methods ?? [], mine?.signer.allowedMethodsNow ?? mine?.request.allowedMethodsNow);
-    const configured = new Set((capsData ?? []).filter((c) => c.configured).map((c) => c.method));
-    return {
-      methods: split.usable.filter((m) => configured.size === 0 || configured.has(m)),
-      unavailable: split.unavailable,
-    };
-  }, [mine, capsData]);
+  // ADR-009 — sus pasos en orden: solo se ofrecen los métodos del paso actual que hoy se pueden usar.
+  const plan = useMemo(
+    () =>
+      planSigning({
+        rule: mine?.signer.methodRule,
+        pending: mine?.signer.pendingSteps,
+        completed: mine?.signer.completedMethods,
+        requestMethods: mine?.request.methods ?? [],
+        allowedNow: mine?.signer.allowedMethodsNow ?? mine?.request.allowedMethodsNow,
+        configured: new Set((capsData ?? []).filter((c) => c.configured).map((c) => c.method)),
+      }),
+    [mine, capsData],
+  );
+  const methods = plan.now;
 
   const requestId = mine?.request.id;
   const ceremonyApi = useMemo(() => (requestId ? internalCeremonyApi(requestId) : null), [requestId]);
@@ -138,7 +144,7 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
   }, [mine, signerId]);
 
   // Con un solo método posible no hay nada que elegir: queda seleccionado.
-  const method = pickedMethod ?? (methods.length === 1 ? (methods[0] ?? null) : null);
+  const method = pickedMethod && methods.includes(pickedMethod) ? pickedMethod : methods.length === 1 ? (methods[0] ?? null) : null;
 
   async function submit() {
     if (!mine || mine.blockedBy || !method) return;
@@ -175,7 +181,7 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
         setSshSignature("");
         setVideoChallengeId(null);
         // Passkey y código siguen valiendo: la sesión de firma cubre todos los pasos.
-        toast.success(`Paso registrado. Te falta: ${describeRule(remaining)}.`);
+        toast.success(`Parte firmada. Sigue: ${describeRule(remaining)}.`);
         await requests.refetch();
         return;
       }
@@ -210,6 +216,7 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
     (method !== "AUTOGRAFA" || !!stroke) &&
     (method !== "SSH" || sshSignature.includes("BEGIN SSH SIGNATURE")) &&
     (method !== "VIDEOFIRMA" || Boolean(videoChallengeId)) &&
+    (method !== "BIOMETRICA" || !biometricMissing(ceremonyData)) &&
     (method !== "MULTILATERAL" || isMaterialReady(material));
   const missing = !method
     ? "Elige cómo firmar."
@@ -233,6 +240,8 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
                 ? "Pega tu firma SSH para continuar."
                 : method === "VIDEOFIRMA" && !videoChallengeId
                   ? "Graba la videofirma para continuar."
+                  : method === "BIOMETRICA" && biometricMissing(ceremonyData)
+                    ? biometricMissing(ceremonyData)
                   : method === "MULTILATERAL" && !isMaterialReady(material)
                     ? "Carga tu certificado, tu llave y la contraseña para continuar."
                     : !consent
@@ -343,9 +352,10 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
 
             {step === "firmar" ? (
               <div className="space-y-5">
+                <PlanTracker plan={plan} />
                 <fieldset>
                   <legend className="mb-3 text-base font-semibold">
-                    {methods.length > 1 ? "Elige cómo firmar" : "Cómo vas a firmar"}
+                    {methods.length > 1 ? "Elige cómo firmar esta parte" : "Ahora firmas con"}
                   </legend>
                   <div className="space-y-2.5">
                     {methods.map((m) => (
@@ -356,8 +366,12 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
                           if (m !== "MULTILATERAL") setMaterial(EMPTY_MATERIAL);
                           setMethod(m);
                         }}
+                        icon={METHOD_ICONS[m]}
                         {...SIGNING_METHOD_TEXT[m]}
                       >
+                        {m === "BIOMETRICA" && method === "BIOMETRICA" && ceremonyApi ? (
+                          <BiometricSignature status={ceremonyData} api={ceremonyApi} onChange={() => void ceremony.refetch()} />
+                        ) : null}
                         {m === "AUTOGRAFA" && method === "AUTOGRAFA" ? (
                           <div className="mt-3">
                             <AutographPad onChange={setStroke} onDynamic={setDynamicStroke} />
@@ -381,13 +395,10 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
                         ) : null}
                       </MethodOption>
                     ))}
-                    {unavailable.map((m) => (
-                      <MethodOption key={m} disabled selected={false} label={SIGNING_METHOD_TEXT[m].label} hint={unavailableReason(m)} />
-                    ))}
                   </div>
                   {methods.length === 0 ? (
                     <p role="alert" className="mt-3 text-sm text-destructive">
-                      Ningún método de firma está disponible ahora. Avisa a quien envió el documento.
+                      Ninguna firma está disponible ahora. Avisa a quien envió el documento.
                     </p>
                   ) : null}
                 </fieldset>

@@ -25,8 +25,8 @@ const METHOD_INFO: Record<
   { label: string; description: string; icon: typeof Fingerprint }
 > = {
   BIOMETRICA: {
-    label: "Biométrica",
-    description: "Prueba de vida contra el motor de SeguriData (pendiente de proveedor).",
+    label: "Firma biométrica",
+    description: "Validas tu INE con una selfie y, si aplica, una prueba de vida. Se hace en la pantalla de firma.",
     icon: Fingerprint,
   },
   AUTOGRAFA: {
@@ -72,7 +72,7 @@ const METHOD_INFO: Record<
 };
 
 /** Métodos que necesitan pasos de pantalla completa (terminal, cámara, validación previa). */
-const FULLSCREEN_METHODS: readonly SignatureMethod[] = ["SSH", "VIDEOFIRMA", "CERTIFICADO_UNICO"];
+const FULLSCREEN_METHODS: readonly SignatureMethod[] = ["SSH", "VIDEOFIRMA", "CERTIFICADO_UNICO", "BIOMETRICA"];
 
 interface SignMethodDialogProps {
   open: boolean;
@@ -262,7 +262,7 @@ export function SignMethodDialog({
             <p>
               {needsCeremony
                 ? "Esta firma pide verificar tu identidad (passkey, código o INE) antes de firmar; se verifica una sola vez para tus documentos pendientes."
-                : `${selected ? METHOD_INFO[selected].label : "Este método"} se firma en la pantalla de firma completa.`}
+                : `${selected ? METHOD_INFO[selected].label : "Este tipo de firma"} se firma en la pantalla de firma completa.`}
             </p>
             {ceremonyHref ? (
               <Button asChild className="mt-2 h-12 w-full">

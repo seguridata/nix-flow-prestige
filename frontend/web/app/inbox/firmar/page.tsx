@@ -9,6 +9,7 @@ import { AutographPad } from "@/components/signature/autograph-pad";
 import { IdScanStep } from "@/components/signature/ceremony-steps";
 import { SessionChecks } from "@/components/signature/session-checks";
 import { ConsentCheck, MethodOption, SIGNING_METHOD_TEXT } from "@/components/signature/signing-parts";
+import { planSigning } from "@/libs/signing-plan";
 import { useSigningSession } from "@/hooks/use-signing-session";
 import { describeRule, remainingAfterSign } from "@/libs/method-rule";
 import { signerBlockedBy } from "@/libs/signing-turn";
@@ -78,7 +79,14 @@ export default function FirmarVariosPage() {
       const request = (details[idx]?.data ?? []).find((r) => r.id === item.signatureRequestId);
       const me = request?.signers.find((s) => s.signerId === signerId || s.delegatedTo === signerId);
       if (!request || !me || signerBlockedBy(request, signerId)) return [];
-      const now = me.allowedMethodsNow ?? request.allowedMethodsNow ?? request.methods;
+      // Solo el paso actual de su regla (en orden): el lote nunca mezcla pasos.
+      const now = planSigning({
+        rule: me.methodRule,
+        pending: me.pendingSteps,
+        completed: me.completedMethods,
+        requestMethods: request.methods,
+        allowedNow: me.allowedMethodsNow ?? request.allowedMethodsNow,
+      }).now;
       const usable = now.filter((m) => BATCH_METHODS.includes(m) && (configured.size === 0 || configured.has(m)));
       return [{ requestId: request.id, documentId: item.documentId, title: item.documentTitle, usable, request }];
     });
@@ -133,7 +141,7 @@ export default function FirmarVariosPage() {
         const remaining = remainingAfterSign(result);
         setOutcomes((o) => ({
           ...o,
-          [c.requestId]: remaining.length ? { state: "partial", text: `Paso registrado. Te falta: ${describeRule(remaining)}.` } : { state: "ok", text: "Firmado" },
+          [c.requestId]: remaining.length ? { state: "partial", text: `Parte firmada. Sigue: ${describeRule(remaining)}.` } : { state: "ok", text: "Firmado" },
         }));
       } catch (e) {
         setOutcomes((o) => ({ ...o, [c.requestId]: { state: "error", text: (e as Error).message } }));
@@ -213,7 +221,7 @@ export default function FirmarVariosPage() {
                       <p className="text-xs text-muted-foreground">
                         {batchable
                           ? `Admite: ${c.usable.map((m) => SIGNING_METHOD_TEXT[m].label).join(", ")}`
-                          : "Su método se firma en la pantalla del documento"}
+                          : "Su tipo de firma se hace en la pantalla del documento"}
                       </p>
                       {outcome ? (
                         <p className={outcome.state === "error" ? "text-xs text-destructive" : "text-xs text-muted-foreground"} role="status">
@@ -343,7 +351,7 @@ export default function FirmarVariosPage() {
                         : targets.length === 0
                           ? signedCount > 0
                             ? `Listo: firmaste ${signedCount} ${signedCount === 1 ? "documento" : "documentos"}.`
-                            : "Ningún documento del lote admite este método."
+                            : "Ningún documento del lote admite este tipo de firma."
                           : method === "AUTOGRAFA" && !stroke
                             ? "Traza tu firma para continuar."
                             : "Marca el consentimiento para poder firmar."}

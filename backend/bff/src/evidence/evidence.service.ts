@@ -525,6 +525,14 @@ export class EvidenceService {
         if (ts?.token && !verifyTimestampToken(Buffer.from(ts.token, 'base64'), binding).valid) {
           problems.push(`Videofirma de ${e.signerId}: el sello RFC 3161 no cubre documento|video|frase`);
         }
+      } else if (e.kind === 'BIOMETRIC_SIGNATURE') {
+        if (e.data.documentHash !== documentHash) problems.push(`Firma biométrica de ${e.signerId}: no es de este documento`);
+        const ine = (e.data.ine ?? {}) as { resultSha256?: string };
+        const live = (e.data.liveness ?? null) as { resultSha256?: string } | null;
+        const binding = createHash('sha256')
+          .update(`biometrica|${documentHash}|${e.signerId}|${String(ine.resultSha256)}|${live?.resultSha256 ?? '-'}`)
+          .digest('hex');
+        if (binding !== e.data.bindingHash) problems.push(`Firma biométrica de ${e.signerId}: el hash no une documento y resultados`);
       } else if (e.kind === 'NOM151_CONSTANCIA') {
         // La constancia sella la copia presentada: el PDF que entregó el servicio multilateral o, con NOM151_URL, la copia
         // presentada al completar la solicitud (cualquier método).
@@ -970,6 +978,9 @@ export class EvidenceService {
       const data = (p.data ?? {}) as Record<string, unknown>;
       if (p.kind === 'VIDEO_SIGNATURE') {
         files.push({ path: `videofirma/${safe(p.signerId)}.${ext(String(data.videoMime ?? ''))}`, content: bytes });
+      } else if (p.kind === 'BIOMETRIC_SIGNATURE') {
+        // Constancia de la firma biométrica: datos, revisiones, INE, selfie y el certificado del proveedor.
+        files.push({ path: `biometria/${safe(p.signerId)}-constancia-firma-biometrica.pdf`, content: bytes });
       }
     }
     // Constancias NOM-151 (firma avanzada o servicio NOM151_URL): también como archivo .tsr (TimeStampResp DER) para verificarla

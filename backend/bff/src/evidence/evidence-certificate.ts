@@ -123,6 +123,7 @@ const CEREMONY_LABELS: Record<string, string> = {
   DYNAMIC_SIGNATURE: 'Trazo dinámico cifrado (presión y tiempos)',
   OTP: 'Código de un solo uso verificado',
   ID_SCAN: 'Identificación oficial capturada',
+  BIOMETRIC_SIGNATURE: 'Firma biométrica: INE validada y rostro comparado (constancia adjunta)',
 };
 
 const EVENT_LABELS: Record<string, string> = {
@@ -425,6 +426,14 @@ function ceremonySummary(c: CertificateCeremony): string {
   const d = c.data ?? {};
   const bits: string[] = [];
   if (c.kind === 'ID_SCAN') bits.push(d.validated ? 'validada' : 'sin validar contra el padrón');
+  if (c.kind === 'BIOMETRIC_SIGNATURE') {
+    const ine = (d.ine ?? {}) as { checks?: { name?: unknown; result?: unknown }[]; validationId?: unknown };
+    const checks = Array.isArray(ine.checks) ? ine.checks : [];
+    if (typeof ine.validationId === 'string') bits.push(`Verificamex ${ine.validationId}`);
+    if (checks.length) bits.push(`${checks.filter((k) => /^(ok|true|válid|valid|aprob)/i.test(String(k.result ?? ''))).length}/${checks.length} revisiones correctas`);
+    bits.push(d.liveness ? 'con prueba de vida (Veriff)' : 'sin prueba de vida');
+    if (typeof d.bindingHash === 'string') bits.push(`vínculo ${shortHash(d.bindingHash, 8, 4)}`);
+  }
   if (typeof d.channel === 'string') bits.push(`canal ${String(d.channel).toLowerCase()}`);
   if (typeof d.fingerprint === 'string') bits.push(`huella ${String(d.fingerprint)}`);
   if (typeof d.phrase === 'string') bits.push(`frase «${String(d.phrase)}»`);
@@ -617,7 +626,7 @@ export async function renderEvidenceCertificate(input: EvidenceCertificateInput)
   L.section('03', 'Evidencia criptográfica por firmante', 'Cada firma queda ligada al hash del documento, con su método, las verificaciones de identidad que se cumplieron y su sello de tiempo propio.');
   input.signers.forEach((s, idx) => {
     L.subheading(`${idx + 1}. ${signerName(s)}`, s.email && s.name ? clean(s.email) : undefined);
-    L.row('Método', METHOD_LABELS[s.method ?? ''] ?? clean(s.method ?? '—'));
+    L.row('Tipo de firma', METHOD_LABELS[s.method ?? ''] ?? clean(s.method ?? '—'));
     L.row('Fecha de firma', `${utc(s.signedAt)} · ${mxTime(s.signedAt)}`);
     L.row('Algoritmo', s.algorithm ?? 'SHA-256');
     if (s.provider) L.row('Proveedor de firma', s.provider);

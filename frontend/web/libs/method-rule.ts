@@ -11,9 +11,9 @@ const LOCKS_PDF: readonly SignatureMethod[] = [...MULTILATERAL_INCOMPATIBLE, "MU
 export type MethodRule = SignatureMethod[][];
 
 export const METHOD_LABELS: Record<SignatureMethod, string> = {
-  DIGITAL: "Digital",
+  DIGITAL: "Firma digital",
   AUTOGRAFA: "Autógrafa",
-  BIOMETRICA: "Biométrica",
+  BIOMETRICA: "Firma biométrica",
   ACCEPT: "Acepto",
   PASSKEY: "Passkey",
   MULTILATERAL: "Firma avanzada",
@@ -34,6 +34,18 @@ export function describeRule(rule: MethodRule | null | undefined): string {
     .join(" y ");
 }
 
+/** Texto en secuencia para el remitente: «Primero Firma biométrica, después Firma digital». */
+export function describeSequence(rule: MethodRule | null | undefined): string {
+  const steps = (rule ?? []).filter((s) => s.length);
+  if (!steps.length) return "Sin firmas elegidas";
+  const names = steps.map((step) => {
+    const text = step.map((m) => METHOD_LABELS[m] ?? m).join(" o ");
+    return step.length > 1 ? `${text} (elige)` : text;
+  });
+  if (names.length === 1) return names[0]!;
+  return names.map((n, i) => (i === 0 ? `Primero ${n}` : i === names.length - 1 ? `al final ${n}` : `después ${n}`)).join(", ");
+}
+
 /** Quita pasos vacíos y métodos que ya no están autorizados. Devuelve null si no queda nada. */
 export function cleanRule(rule: MethodRule | null | undefined, authorized: readonly SignatureMethod[]): MethodRule | null {
   if (!rule) return null;
@@ -43,7 +55,7 @@ export function cleanRule(rule: MethodRule | null | undefined, authorized: reado
 
 /**
  * Error de una regla antes de mandarla (el BFF valida lo mismo): un método no se repite entre pasos; la firma
- * avanzada (MULTILATERAL) no va con métodos PAdES; la biometría no va en reglas de varios pasos.
+ * avanzada (MULTILATERAL) no va con métodos PAdES.
  */
 export function ruleProblem(rule: MethodRule | null): string | null {
   if (!rule) return null;
@@ -52,7 +64,6 @@ export function ruleProblem(rule: MethodRule | null): string | null {
   if (all.includes("MULTILATERAL") && all.some((m) => MULTILATERAL_INCOMPATIBLE.includes(m))) {
     return "La firma avanzada no se combina con la firma digital ni con el certificado de un solo uso.";
   }
-  if (rule.length > 1 && all.includes("BIOMETRICA")) return "La biométrica no puede ser parte de una regla de varios pasos.";
   return null;
 }
 
