@@ -65,6 +65,9 @@ async function bootstrap() {
     /json/i.test(String(req.headers['content-type'] ?? ''));
   app.useBodyParser('json', { limit: importLimit, type: (req: Parameters<typeof isLookupImport>[0]) => isLookupImport(req) });
 
+  // Peticiones OCSP (RFC 6960): DER crudo, pequeñas.
+  app.useBodyParser('raw', { type: 'application/ocsp-request', limit: '8kb' });
+
   const bodyLimit = process.env.BODY_LIMIT ?? '2mb';
   app.useBodyParser('json', { limit: bodyLimit });
   app.useBodyParser('urlencoded', { limit: bodyLimit, extended: true });

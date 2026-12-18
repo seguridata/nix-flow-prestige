@@ -1079,3 +1079,23 @@ model SignatureCeremonyProof {
 
   @@index([tenantId, signatureRequestId])
 }
+
+/// Certificados emitidos por la CA interna. Lo consulta el servicio OCSP propio (/pki/ocsp): lo que no está aquí
+/// responde «desconocido». `serial` en hex minúsculas sin ceros a la izquierda.
+model IssuedCertificate {
+  serial           String    @id
+  tenantId         String
+  signerId         String
+  subject          String
+  /// FIRMA (certificado del firmante, larga vida) | UN_SOLO_USO (CERTIFICADO_UNICO, minutos).
+  purpose          String
+  notBefore        DateTime
+  notAfter         DateTime
+  issuedAt         DateTime  @default(now())
+  revokedAt        DateTime?
+  /// CRLReason de RFC 5280 (0 sin especificar, 1 llave comprometida, 3 cambio de afiliación, 4 reemplazado, 5 cese).
+  revocationReason Int?
+  revokedBy        String?
+
+  @@index([tenantId, signerId])
+}

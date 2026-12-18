@@ -60,6 +60,8 @@ x-bff-env: &bff-env
   PKCS11_KEY_LABEL: ${PKCS11_KEY_LABEL:-}
   PKI_DIR: ./pki
   PKI_PASSPHRASE: ${PKI_PASSPHRASE:?}
+  # URL pública del BFF para la AIA de los certificados de la CA interna (OCSP propio en /pki/ocsp). Vacía = sin OCSP.
+  PKI_PUBLIC_URL: ${PKI_PUBLIC_URL:-}
   # TSA RFC 3161 de SeguriData (PSC). En producción el BFF no arranca sin ella ni con una TSA pública de terceros.
   TSA_URL: ${TSA_URL:-}
   TSA_USERNAME: ${TSA_USERNAME:-}
