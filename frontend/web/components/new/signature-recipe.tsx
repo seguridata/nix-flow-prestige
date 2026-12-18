@@ -25,7 +25,7 @@ export const METHOD_PITCH: Record<SignatureMethod, string> = {
 };
 
 const GROUPS: { title: string; methods: SignatureMethod[] }[] = [
-  { title: "Rápidas", methods: ["ACCEPT", "AUTOGRAFA", "PASSKEY"] },
+  { title: "Sencillas", methods: ["ACCEPT", "AUTOGRAFA", "PASSKEY"] },
   { title: "Con identidad comprobada", methods: ["BIOMETRICA", "VIDEOFIRMA"] },
   { title: "Con certificado", methods: ["DIGITAL", "CERTIFICADO_UNICO", "MULTILATERAL", "SSH"] },
 ];

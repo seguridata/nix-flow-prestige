@@ -221,7 +221,7 @@ export default function FirmarVariosPage() {
                       <p className="text-xs text-muted-foreground">
                         {batchable
                           ? `Admite: ${c.usable.map((m) => SIGNING_METHOD_TEXT[m].label).join(", ")}`
-                          : "Su método se firma en la pantalla del documento"}
+                          : "Su tipo de firma se hace en la pantalla del documento"}
                       </p>
                       {outcome ? (
                         <p className={outcome.state === "error" ? "text-xs text-destructive" : "text-xs text-muted-foreground"} role="status">
@@ -351,7 +351,7 @@ export default function FirmarVariosPage() {
                         : targets.length === 0
                           ? signedCount > 0
                             ? `Listo: firmaste ${signedCount} ${signedCount === 1 ? "documento" : "documentos"}.`
-                            : "Ningún documento del lote admite este método."
+                            : "Ningún documento del lote admite este tipo de firma."
                           : method === "AUTOGRAFA" && !stroke
                             ? "Traza tu firma para continuar."
                             : "Marca el consentimiento para poder firmar."}

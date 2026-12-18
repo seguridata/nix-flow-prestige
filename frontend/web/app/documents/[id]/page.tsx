@@ -324,7 +324,7 @@ export default function DocumentDetailPage({
             ) : me?.status === "FIRMADO" ? (
               <p className="mt-6 text-center text-sm font-medium text-foreground">
                 Ya firmaste este documento
-                {me.usedMethod ? ` · método: ${me.usedMethod.toLowerCase()}` : ""}.
+                {me.usedMethod ? ` · tipo de firma: ${me.usedMethod.toLowerCase()}` : ""}.
               </p>
             ) : null}
 
