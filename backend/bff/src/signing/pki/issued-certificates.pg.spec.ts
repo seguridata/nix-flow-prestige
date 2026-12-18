@@ -22,7 +22,7 @@ import { IssuedCertificatesService } from './issued-certificates.service';
 const APP_URL = process.env.RLS_TEST_DATABASE_URL;
 const OWNER_URL = process.env.RLS_TEST_OWNER_URL;
 const enabled = Boolean(APP_URL && OWNER_URL);
-const SYSTEM_KEY = 'llave-de-prueba-ocsp-propio-0123456789abcdef';
+const SYSTEM_KEY = 'llave-de-prueba-ocsp-propio-pg-spec-0000000';
 const LABEL = 'issued-certificates.pg.spec';
 const TENANTS = ['pki-a', 'pki-b'];
 

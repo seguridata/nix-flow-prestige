@@ -20,6 +20,9 @@ commits = [
   "c0fdaa82b43da4ab73f541ce440872d24d64bc3d",
   "acd4bcd2bb31c13b2258a4c9bee90caeb40652dc",
   "9464608c7bd9553b95c96f67c55e2d081b647fc7",
+  # Llave de modo sistema inventada para una prueba de Postgres local (issued-certificates.pg.spec.ts); la propia prueba
+  # la registra y la borra. No existe en ningún ambiente. El valor ya se cambió por uno de relleno.
+  "3b0c9ae3746a6accb95161a6093276af23fade3f",
 ]
 
 # Formato propio de Prestige. Las reglas genéricas no distinguen un
