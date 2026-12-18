@@ -8,6 +8,7 @@ import { cn } from "@/libs/utils";
 
 interface Verification {
   code: string;
+  folio?: string | null;
   documentTitle: string;
   status: string;
   createdAt: string;
@@ -98,7 +99,9 @@ export default function VerificarPage({ params }: { params: Promise<{ code: stri
       ) : v ? (
         <div className="space-y-8">
           <section>
-            <p className="text-sm text-muted-foreground">Documento</p>
+            <p className="text-sm text-muted-foreground">
+              Documento{v.folio ? <span className="font-mono text-xs tracking-[0.08em]"> · Folio {v.folio}</span> : null}
+            </p>
             <h1 className="mt-1 break-words text-2xl font-semibold leading-tight tracking-tight">{v.documentTitle}</h1>
             <p className="mt-2 text-sm">
               <span className="font-medium">{STATUS[v.status] ?? v.status}</span>

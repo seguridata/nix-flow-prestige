@@ -17,6 +17,7 @@ import { cloudEvent, EVENT_TYPES } from '../webhooks/cloud-events';
 import { AuditChainService } from '../collaboration/audit-chain.service';
 import { verifyPasskeyProof, verifyPasskeySessionProof, type PasskeyDocumentProof, type PasskeySessionProof } from '../ceremony/passkey-proof';
 import { SshSigError, verifySshSignature } from '../ceremony/ssh/sshsig';
+import { formatFolio } from '../signature-requests/folio';
 import { verificationUrl } from '../signature-requests/verification-url';
 import { renderEvidenceCertificate, type CertificateSigner } from './evidence-certificate';
 import { describeTimestamp, type TimestampDescription } from './timestamp-describe';
@@ -771,7 +772,7 @@ export class EvidenceService {
     const content = await renderEvidenceCertificate({
       tenantName: tenant?.name ?? tenantId,
       document: { filename: request.document.filename, caseTitle: request.document.case?.loose ? null : request.document.case?.title },
-      request: { requestedByName: request.requestedByName, createdAt: request.createdAt.toISOString() },
+      request: { requestedByName: request.requestedByName, createdAt: request.createdAt.toISOString(), folio: formatFolio(request.folio) },
       manifest: {
         manifestId: m.manifestId,
         signatureRequestId: m.signatureRequestId,

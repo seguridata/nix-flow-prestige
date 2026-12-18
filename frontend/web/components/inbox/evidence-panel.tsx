@@ -45,6 +45,7 @@ export function EvidencePanel({ row }: { row: EnvelopeRow }) {
   return (
     <section aria-label="Evidencia del sobre" className="flex flex-col gap-6">
       <header>
+        {row.folio ? <p className="mb-1 font-mono text-xs tracking-[0.14em] text-white/60">{row.folio}</p> : null}
         <h2 className="text-xl font-semibold leading-tight text-balance">{row.caseTitle || row.documentTitle}</h2>
         <p className="mt-1 text-sm text-white/70">{statusSentence(row)}</p>
       </header>

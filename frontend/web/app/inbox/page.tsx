@@ -82,6 +82,7 @@ function ActionRow({ row, selected, onSelect }: { row: EnvelopeRow; selected: bo
             aria-current={selected ? "true" : undefined}
             className="min-w-0 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           >
+            {row.folio ? <span className="mb-1 block font-mono text-xs tracking-[0.14em] text-muted-foreground">{row.folio}</span> : null}
             <span className="block text-lg font-semibold leading-snug">{row.caseTitle || row.documentTitle}</span>
             <span className="mt-1 block text-sm text-muted-foreground">{statusSentence(row)}</span>
             <span className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -121,7 +122,10 @@ function ListRow({ row, selected, onSelect }: { row: EnvelopeRow; selected: bool
           <span className={cn("block truncate text-base", finished ? "font-normal" : "font-medium")}>
             {row.caseTitle || row.documentTitle}
           </span>
-          <span className="mt-0.5 block text-sm text-muted-foreground">{statusSentence(row)}</span>
+          <span className="mt-0.5 block text-sm text-muted-foreground">
+            {row.folio ? <span className="font-mono text-xs tracking-[0.08em]">{row.folio} · </span> : null}
+            {statusSentence(row)}
+          </span>
         </span>
         <span className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:justify-end">
           <EnvelopeState status={row.status} />

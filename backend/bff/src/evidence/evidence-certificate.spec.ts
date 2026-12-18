@@ -16,7 +16,7 @@ function baseInput(overrides: Partial<EvidenceCertificateInput['manifest']> = {}
   return {
     tenantName: 'SeguriData Privada',
     document: { filename: 'Aviso de Privacidad Integral V4 — agosto 2026.pdf', caseTitle: 'Compras 2027' },
-    request: { requestedByName: 'Olga García', createdAt: '2026-12-16T23:46:00.000Z' },
+    request: { requestedByName: 'Olga García', createdAt: '2026-12-16T23:46:00.000Z', folio: 'PRS-000156' },
     manifest: {
       manifestId: 'a1b2c3d4e5f60708',
       signatureRequestId: '7f0c2a3e-1111-4c4c-9e9e-0123456789ab',

@@ -2,10 +2,13 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { CasesService } from '../cases/cases.service';
 import { DocumentsService } from '../documents/documents.service';
 import { SignatureRequestsService } from '../signature-requests/signature-requests.service';
+import { formatFolio } from '../signature-requests/folio';
 import { pageArgs, type Page, type PageQueryDto } from '../common/pagination';
 
 export interface InboxItem {
   signatureRequestId: string;
+  /** Folio corto por empresa (PRS-000156); null en solicitudes sin folio. */
+  folio: string | null;
   documentId: string;
   documentTitle: string;
   caseTitle: string;
@@ -111,6 +114,7 @@ export class InboxService {
 
         return {
           signatureRequestId: request.id,
+          folio: formatFolio(request.folio),
           documentId: request.documentId,
           documentTitle: document?.filename ?? 'Documento',
           caseTitle: kase?.title ?? '',
@@ -150,6 +154,7 @@ export class InboxService {
         const pending = request.signers.filter((s) => s.status === 'PENDIENTE');
         return {
           signatureRequestId: request.id,
+          folio: formatFolio(request.folio),
           documentId: request.documentId,
           documentTitle: document?.filename ?? 'Documento',
           caseTitle: kase?.title ?? '',

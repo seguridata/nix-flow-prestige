@@ -147,6 +147,9 @@ model SignatureRequest {
   verificationCode String?          @unique
   /// Firma multilateral — id del proceso en el servicio remoto (uno por solicitud, se crea con el primer firmante).
   multilateralProcessId String?
+  /// Folio corto por empresa (se muestra PRS-000156). Lo asigna un disparador de la base al insertar
+  /// (migración 20261218120000_folio_por_empresa); nunca se escribe desde el código.
+  folio           Int?
   createdAt       DateTime          @default(now())
 
   document         Document            @relation(fields: [documentId], references: [id])
@@ -163,6 +166,7 @@ model SignatureRequest {
   /// Búsqueda avanzada: estado + rango "enviado" dentro del tenant, y "lo que pedí yo" (participación).
   @@index([tenantId, status, createdAt])
   @@index([requestedBy])
+  @@unique([tenantId, folio])
 }
 
 /// Firma multilateral — libro durable de lo que el servicio remoto YA tiene registrado. Se escribe FUERA de la

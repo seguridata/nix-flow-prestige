@@ -54,7 +54,7 @@ export interface CertificateConstancia {
 export interface EvidenceCertificateInput {
   tenantName: string;
   document: { filename: string; caseTitle?: string | null };
-  request: { requestedByName?: string | null; createdAt?: string | null };
+  request: { requestedByName?: string | null; createdAt?: string | null; /** PRS-000156, ya formateado. */ folio?: string | null };
   manifest: {
     manifestId: string;
     signatureRequestId: string;
@@ -450,7 +450,7 @@ export async function renderEvidenceCertificate(input: EvidenceCertificateInput)
   const L = new Layout(pdf, fonts, mark);
 
   pdf.setTitle(`Certificado de evidencia · ${clean(input.document.filename)}`);
-  pdf.setSubject(`Manifiesto ${m.manifestId} · solicitud ${m.signatureRequestId}`);
+  pdf.setSubject(`${input.request.folio ? `Folio ${input.request.folio} · ` : ''}Manifiesto ${m.manifestId} · solicitud ${m.signatureRequestId}`);
   pdf.setAuthor('Prestige · SeguriData Privada S.A. de C.V.');
   pdf.setCreator('Prestige');
   pdf.setProducer('Prestige · certificado de evidencia');
@@ -472,7 +472,9 @@ export async function renderEvidenceCertificate(input: EvidenceCertificateInput)
   page.drawText('SeguriData', { x: M.left + 34, y: A4[1] - 60, size: 15, font: fonts.bold, color: C.carbon });
   page.drawText('Prestige · Evidencia criptográfica', { x: M.left + 34, y: A4[1] - 73, size: 8.5, font: fonts.regular, color: C.slate });
   L.spaced('CERTIFICADO DE EVIDENCIA', A4[0] - M.right, A4[1] - 58, 7.5, fonts.medium, C.greenDeep, 1.6, 'right');
-  const emitted = `Emitido ${mxTime(input.generatedAt.toISOString())}`;
+  const emitted = [input.request.folio ? `Folio ${input.request.folio}` : null, `Emitido ${mxTime(input.generatedAt.toISOString())}`]
+    .filter(Boolean)
+    .join(' · ');
   page.drawText(emitted, { x: A4[0] - M.right - fonts.regular.widthOfTextAtSize(emitted, 7.5), y: A4[1] - 72, size: 7.5, font: fonts.regular, color: C.slate });
 
   L.y = A4[1] - 118;
@@ -524,6 +526,7 @@ export async function renderEvidenceCertificate(input: EvidenceCertificateInput)
   const colW = (CONTENT_W - 24) / 2;
   const startY = L.y;
   const leftRows: [string, string][] = [
+    ...(input.request.folio ? ([['Folio', input.request.folio]] as [string, string][]) : []),
     ['Enviado por', clean(input.request.requestedByName) || '—'],
     ['Enviado el', mxTime(input.request.createdAt)],
     ['Orden de firma', m.signingOrder === 'PARALELO' ? 'En paralelo' : 'Secuencial'],
@@ -575,6 +578,7 @@ export async function renderEvidenceCertificate(input: EvidenceCertificateInput)
   L.row('Documento', input.document.filename);
   if (input.document.caseTitle) L.row('Expediente', input.document.caseTitle);
   L.row('Empresa', input.tenantName);
+  if (input.request.folio) L.row('Folio de la solicitud', input.request.folio, { mono: true });
   L.row('ID del documento', m.documentId, { mono: true });
   L.row('ID de la solicitud', m.signatureRequestId, { mono: true });
   L.row('ID del manifiesto', m.manifestId, { mono: true });

@@ -5,6 +5,7 @@ import { runAsSystem } from '../prisma/tenant-guard';
 import { runWithTenant } from '../prisma/rls';
 import { PrismaService } from '../prisma/prisma.service';
 import { EvidenceService } from './evidence.service';
+import { formatFolio } from '../signature-requests/folio';
 
 const CODE_RE = /^[A-Za-z0-9_-]{16}$/;
 
@@ -44,6 +45,7 @@ export class PublicVerificationController {
       const verification = manifest ? await this.evidence.verify(manifest.manifestId).catch(() => null) : null;
       return {
         code,
+        folio: formatFolio(request.folio),
         documentTitle: request.document.filename,
         status: request.status,
         createdAt: request.createdAt,
