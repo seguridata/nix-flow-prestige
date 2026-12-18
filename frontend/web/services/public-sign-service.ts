@@ -26,6 +26,9 @@ export interface PublicLinkContext {
   allowedMethodsNow?: string[];
   /** ADR-009 — pasos de la regla que aún le faltan (cada paso: basta uno de sus métodos). */
   pendingSteps?: string[][];
+  /** Regla completa del firmante y los métodos que ya cumplió (para «paso 2 de 3»). */
+  ruleSteps?: string[][];
+  completedMethods?: string[];
   order: string | null;
   status: string | null;
   myStatus: string | null;

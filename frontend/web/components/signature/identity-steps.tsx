@@ -15,8 +15,8 @@ import { IdSide } from "@/components/signature/ceremony-steps";
  * Los enlaces al proveedor se abren con `rel="noopener noreferrer"`: el proveedor no recibe Referer de esta app.
  */
 
-const TITLES: Record<IdentityCheck, string> = { ine: "Valida tu INE", liveness: "Prueba de vida" };
-const DONE: Record<IdentityCheck, string> = { ine: "INE validada", liveness: "Prueba de vida aprobada" };
+const TITLES: Record<IdentityCheck, string> = { ine: "Tu INE y una selfie", liveness: "Prueba de vida" };
+const DONE: Record<IdentityCheck, string> = { ine: "INE validada y rostro comparado", liveness: "Prueba de vida aprobada" };
 const POLL_MS = 5_000;
 const FRAMES = 3;
 const FRAME_GAP_MS = 700;
@@ -115,8 +115,8 @@ export function IdentityCheckStep({
       <div className="mt-2 space-y-3">
         <p className="text-sm text-muted-foreground">
           {check === "ine"
-            ? "Antes de firmar validamos tu INE contra la lista nominal y RENAPO, y que tu cara coincida con la de la credencial."
-            : "Antes de firmar confirmamos que eres una persona presente frente a la cámara."}
+            ? "Fotografía tu INE por ambos lados y tómate una selfie. El proveedor lee la credencial, compara tu cara y la consulta en la Lista Nominal y RENAPO."
+            : "Confirmamos con tu cámara que eres una persona presente."}
         </p>
         {note ? <p className="text-sm">{note}</p> : null}
 

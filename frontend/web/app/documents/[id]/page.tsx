@@ -13,6 +13,7 @@ import { PresenceIndicator } from "@/components/documents/presence-indicator";
 import { CaseAttachments } from "@/components/documents/case-attachments";
 import { CommentThread } from "@/components/documents/comment-thread";
 import { SignMethodDialog } from "@/components/signature/sign-method-dialog";
+import { planSigning } from "@/libs/signing-plan";
 import type { MultilateralMaterial } from "@/libs/multilateral-material";
 import { useOneShot } from "@/libs/use-one-shot";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -400,10 +401,25 @@ export default function DocumentDetailPage({
           open={methodDialogOpen}
           onOpenChange={setMethodDialogOpen}
           allowedMethods={request.methods}
-          allowedMethodsNow={me?.allowedMethodsNow ?? request.allowedMethodsNow}
+          allowedMethodsNow={
+            planSigning({
+              rule: me?.methodRule,
+              pending: me?.pendingSteps,
+              completed: me?.completedMethods,
+              requestMethods: request.methods,
+              allowedNow: me?.allowedMethodsNow ?? request.allowedMethodsNow,
+            }).now
+          }
           consentText={consentQuery.data}
           requirePasskey={request.requirePasskey}
-          needsCeremony={Boolean((request.otpChannel && request.otpChannel !== "NONE") || request.requireIdScan || request.requirePasskey)}
+          needsCeremony={Boolean(
+            (request.otpChannel && request.otpChannel !== "NONE") ||
+              request.requireIdScan ||
+              request.requirePasskey ||
+              request.requireIneValidation ||
+              request.requireLiveness ||
+              (me?.pendingSteps?.length ?? 0) > 1,
+          )}
           ceremonyHref={`/documents/${request.documentId}/firmar`}
           onVerifyPasskey={() => verifyInternalPasskey(request.id)}
           biometricReady={capsQuery.data?.find((c) => c.method === "BIOMETRICA")?.configured}

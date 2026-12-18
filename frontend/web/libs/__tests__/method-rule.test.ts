@@ -4,8 +4,8 @@ import { cleanRule, describeRule, remainingAfterSign, ruleProblem, sequentialCon
 describe("reglas Y/O en la web (ADR-009)", () => {
   it("describe la regla en español", () => {
     expect(describeRule(null)).toBe("Cualquiera de los métodos autorizados");
-    expect(describeRule([["DIGITAL"], ["ACCEPT", "AUTOGRAFA"]])).toBe("Digital y (Acepto o Autógrafa)");
-    expect(describeRule([["DIGITAL", "ACCEPT"]])).toBe("Digital o Acepto");
+    expect(describeRule([["DIGITAL"], ["ACCEPT", "AUTOGRAFA"]])).toBe("Firma digital y (Acepto o Autógrafa)");
+    expect(describeRule([["DIGITAL", "ACCEPT"]])).toBe("Firma digital o Acepto");
   });
 
   it("limpia pasos vacíos y métodos ya no autorizados", () => {

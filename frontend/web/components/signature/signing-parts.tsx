@@ -15,7 +15,10 @@ export const SIGNING_METHOD_TEXT: Record<SigningMethod, { label: string; hint: s
   PASSKEY: { label: "Passkey", hint: "Usa tu huella o el desbloqueo del dispositivo." },
   AUTOGRAFA: { label: "Autógrafa", hint: "Dibuja tu firma con el dedo o el mouse." },
   DIGITAL: { label: "Firma digital", hint: "Certificado emitido por la CA interna de SeguriData." },
-  BIOMETRICA: { label: "Biométrica", hint: "Prueba de vida contra el motor de SeguriData." },
+  BIOMETRICA: {
+    label: "Firma biométrica",
+    hint: "Validas tu INE con una selfie (y una prueba de vida, si aplica). Tu firma lleva esa prueba adjunta.",
+  },
   MULTILATERAL: { label: "Firma avanzada", hint: "Firmas con tu e.firma: certificado (.cer) y llave (.key)." },
   CERTIFICADO_UNICO: {
     label: "Certificado de un solo uso",
@@ -83,6 +86,7 @@ export function MethodOption({
   selected,
   disabled = false,
   onSelect,
+  icon: Icon,
   children,
 }: {
   label: string;
@@ -90,14 +94,18 @@ export function MethodOption({
   selected: boolean;
   disabled?: boolean;
   onSelect?: () => void;
+  icon?: React.ComponentType<{ className?: string; strokeWidth?: number; "aria-hidden"?: boolean }>;
   children?: React.ReactNode;
 }) {
   return (
     <label
       className={cn(
-        "relative flex min-h-14 items-start gap-3 rounded-lg border p-4",
+        "relative flex min-h-14 items-start gap-3 rounded-xl border p-4 transition-[background-color,border-color,box-shadow] duration-200 ease-out",
         disabled ? "cursor-not-allowed border-border bg-muted/50" : "cursor-pointer",
-        !disabled && (selected ? "border-2 border-foreground" : "border-border hover:bg-muted/50"),
+        !disabled &&
+          (selected
+            ? "border-foreground bg-[color-mix(in_oklab,var(--accent)_55%,white)] shadow-[0_1px_2px_rgba(25,25,25,0.06),0_8px_24px_-12px_rgba(25,25,25,0.18)]"
+            : "border-border hover:border-foreground/40 hover:bg-muted/40"),
       )}
     >
       <input type="radio" name="metodo" className="peer sr-only" checked={selected} disabled={disabled} onChange={onSelect} />
@@ -111,7 +119,10 @@ export function MethodOption({
         {selected ? <span className="size-2.5 rounded-full bg-foreground" /> : null}
       </span>
       <span className="min-w-0 flex-1">
-        <span className={cn("block text-base font-medium", disabled && "text-muted-foreground")}>{label}</span>
+        <span className={cn("flex items-center gap-2 text-base font-medium", disabled && "text-muted-foreground")}>
+          {Icon ? <Icon className="size-4 shrink-0 text-[var(--brand-slate)]" strokeWidth={1.75} aria-hidden /> : null}
+          {label}
+        </span>
         <span className="block text-sm text-muted-foreground">{hint}</span>
         {children}
       </span>
