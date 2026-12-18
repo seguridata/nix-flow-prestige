@@ -29,9 +29,9 @@ describe('reglas Y/O por firmante (ADR-009)', () => {
   });
 
   it('valida: pasos no vacíos, métodos de la solicitud y sin repetir entre pasos', () => {
-    expect(() => validateRule([[]], LOCAL, 'Ana')).toThrow(/vacío/);
+    expect(() => validateRule([[]], LOCAL, 'Ana')).toThrow(/sin tipo de firma/);
     expect(() => validateRule([M('BIOMETRICA')], LOCAL, 'Ana')).toThrow(/no está autorizado/);
-    expect(() => validateRule([M('DIGITAL'), M('DIGITAL', 'ACCEPT')], LOCAL, 'Ana')).toThrow(/dos pasos/);
+    expect(() => validateRule([M('DIGITAL'), M('DIGITAL', 'ACCEPT')], LOCAL, 'Ana')).toThrow(/se repite en la firma/);
     expect(validateRule([M('DIGITAL', 'DIGITAL')], LOCAL, 'Ana')).toEqual([M('DIGITAL')]);
   });
 

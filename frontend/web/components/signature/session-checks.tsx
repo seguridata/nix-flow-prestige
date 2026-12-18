@@ -64,7 +64,7 @@ export function SessionChecks({
   const many = session.items.length > 1;
   const note = many
     ? `Vale para tus ${session.items.length} documentos pendientes hasta las ${until}.`
-    : `Vale para todos los pasos de este documento hasta las ${until}.`;
+    : `Vale para todas las firmas de este documento hasta las ${until}.`;
 
   async function verifyPasskey() {
     setVerifying(true);

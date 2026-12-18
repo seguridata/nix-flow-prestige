@@ -144,7 +144,7 @@ export default function DocumentDetailPage({
       const remaining = remainingAfterSign(result);
       toast.success(
         remaining.length
-          ? `Paso registrado. Te falta: ${describeRule(remaining)}.`
+          ? `Firma registrada. Te falta: ${describeRule(remaining)}.`
           : "Documento firmado. El trazo queda dentro del recuadro verde.",
       );
       setMethodDialogOpen(false);
