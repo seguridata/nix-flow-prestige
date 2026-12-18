@@ -32,7 +32,7 @@ function NavList({
     <nav className="flex flex-col gap-5" aria-label="Principal" data-tour="nav">
       {groups.map((group) => (
         <div key={group.id} className="flex flex-col gap-0.5">
-          <p className="px-3 pb-1 text-xs font-medium text-white/45">{group.label}</p>
+          <p className="px-3 pb-1.5 text-xs font-medium text-white/40">{group.label}</p>
           {group.items.map((item) => {
             const active = isActive(pathname, item.href);
             const Icon = item.icon;
@@ -47,14 +47,20 @@ function NavList({
                 className={cn(
                   "group relative flex items-center gap-2.5 rounded-md px-3 py-2 text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-primary",
                   active
-                    ? "bg-white/10 font-medium text-white"
-                    : "text-white/70 hover:bg-white/5 hover:text-white",
+                    ? "bg-white/[0.08] font-medium text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/0.06)]"
+                    : "text-white/70 hover:bg-white/[0.05] hover:text-white",
                 )}
               >
                 {active ? (
                   <span aria-hidden className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary" />
                 ) : null}
-                <Icon className="size-4 shrink-0" strokeWidth={1.75} />
+                <Icon
+                  className={cn(
+                    "size-4 shrink-0 transition-colors duration-150",
+                    active ? "text-primary" : "text-white/55 group-hover:text-white/85",
+                  )}
+                  strokeWidth={1.75}
+                />
                 <span className="truncate">{item.label}</span>
               </Link>
             );
@@ -96,7 +102,7 @@ export function AppShell({
       >
         Saltar al contenido
       </a>
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col bg-secondary text-secondary-foreground md:flex">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col border-r border-white/[0.06] bg-secondary bg-[linear-gradient(180deg,#1e1e1e_0%,#191919_40%,#141414_100%)] text-secondary-foreground md:flex">
         <div className="px-5 pb-4 pt-5">
           <SeguriDataLogo inverted />
         </div>
