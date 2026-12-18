@@ -9,8 +9,6 @@
  * NUNCA apuntarlas a una base compartida: la prueba borra lo que siembra (solo sus tenants `rls-firma-*`).
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { NotFoundException } from '@nestjs/common';
 import { PrismaClient, type SignatureMethod } from '@prisma/client';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
@@ -29,7 +27,6 @@ import { PasskeyCeremonyService } from '../webauthn/passkey-ceremony.service';
 import { PasskeyRegistrationService } from '../webauthn/passkey-registration.service';
 import { TestAuthenticator } from '../webauthn/test-authenticator';
 import { WebauthnConfig } from '../webauthn/webauthn.config';
-import { SignatureReconcileService } from './signature-reconcile.service';
 import { SignatureRequestsService } from './signature-requests.service';
 import { SigningSessionService } from './signing-session.service';
 
@@ -59,27 +56,25 @@ class MemoryStorage {
   }
 }
 
-/** Proveedor biométrico falso: responde lo que diga `next` (completed | pending) y luego confirma la operación. */
-async function startBiometricProvider() {
-  const state = { next: 'completed' as 'completed' | 'pending', operation: 'pending' as 'pending' | 'completed' | 'failed', seen: [] as unknown[] };
-  const server: Server = createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => {
-      res.setHeader('content-type', 'application/json');
-      if (req.method === 'POST' && req.url?.startsWith('/sessions/')) {
-        const body = JSON.parse(Buffer.concat(chunks).toString() || '{}') as { signerId: string; documentHash: string };
-        state.seen.push(body);
-        return res.end(JSON.stringify(state.next === 'pending' ? { status: 'pending', ref: 'op-1', signerId: body.signerId } : { status: 'completed', signerId: body.signerId, documentHash: body.documentHash }));
-      }
-      if (req.url?.startsWith('/operations/')) return res.end(JSON.stringify({ status: state.operation }));
-      res.statusCode = 404;
-      res.end('{}');
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  return { url: `http://127.0.0.1:${port}`, state, close: () => new Promise<void>((r) => server.close(() => r())) };
+/**
+ * Validación de INE aprobada (la parte del proveedor ya probada en su servicio): aquí importa que la firma
+ * biométrica se cierre con RLS activo, guarde su constancia y quede sellada.
+ */
+function fakeIdv() {
+  const state = { approved: true };
+  return {
+    state,
+    availability: () => ({ VERIFICAMEX: { configured: true, reason: null }, VERIFF: { configured: false, reason: null } }),
+    biometricLivenessRequired: () => false,
+    approvedEvidence: async ({ provider }: { provider: string }) =>
+      provider === 'VERIFICAMEX' && state.approved
+        ? {
+            row: { id: 'idv-1', providerRef: 'vmx-1', decidedAt: new Date(), resultSha256: 'b'.repeat(64) },
+            result: { result: { validation: { dataOcr: { first_name: 'MARIA' }, documentInformation: { documentVerifications: [] } }, media: [] } },
+          }
+        : null,
+    readMedia: async () => Buffer.alloc(0),
+  };
 }
 
 async function tinyPdf(): Promise<Buffer> {
@@ -99,17 +94,16 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
   let owner: PrismaClient;
   let storage: MemoryStorage;
   let svc: SignatureRequestsService;
-  let reconciler: SignatureReconcileService;
   let sessions: SigningSessionService;
   let ceremony: PasskeyCeremonyService;
   let registration: PasskeyRegistrationService;
   let config: WebauthnConfig;
   let tsa: Awaited<ReturnType<typeof startLocalTsa>>;
-  let bio: Awaited<ReturnType<typeof startBiometricProvider>>;
+  let idv: ReturnType<typeof fakeIdv>;
   let pdf: Buffer;
   const audit = vi.fn(async () => undefined);
   const previous: Record<string, string | undefined> = {};
-  const ENV = ['DATABASE_URL', 'RLS_ENABLED', 'RLS_SYSTEM_KEY', 'TSA_URL', 'BIOMETRIC_PROVIDER_URL', 'BIOMETRIC_API_KEY', 'DYNSIG_ESCROW_PUBLIC_KEY'];
+  const ENV = ['DATABASE_URL', 'RLS_ENABLED', 'RLS_SYSTEM_KEY', 'TSA_URL', 'DYNSIG_ESCROW_PUBLIC_KEY'];
 
   const cleanup = async () => {
     const requests = await owner.signatureRequest.findMany({ where: { tenantId: { in: TENANTS } }, select: { id: true } });
@@ -165,13 +159,11 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
   beforeAll(async () => {
     for (const k of ENV) previous[k] = process.env[k];
     tsa = await startLocalTsa();
-    bio = await startBiometricProvider();
+    idv = fakeIdv();
     process.env.DATABASE_URL = APP_URL;
     process.env.RLS_ENABLED = 'true';
     process.env.RLS_SYSTEM_KEY = SYSTEM_KEY;
     process.env.TSA_URL = tsa.url;
-    process.env.BIOMETRIC_PROVIDER_URL = bio.url;
-    process.env.BIOMETRIC_API_KEY = 'prueba';
     delete process.env.DYNSIG_ESCROW_PUBLIC_KEY;
     app = new PrismaService();
     await app.$connect();
@@ -189,7 +181,7 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
     const router = new SigningRouter(
       undefined as never,
       new AutographSignerAdapter(stamp),
-      new BiometricSignerAdapter(),
+      new BiometricSignerAdapter(idv as never, storage as never),
       undefined as never,
       new PasskeySignerAdapter(ceremony),
       undefined as never,
@@ -218,7 +210,6 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
       new CeremonyProofsService(app),
       sessions,
     );
-    reconciler = new SignatureReconcileService(svc, router, storage as never, app);
   });
 
   afterAll(async () => {
@@ -229,7 +220,6 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
     await app?.$disconnect();
     await owner?.$disconnect();
     await tsa?.close();
-    await bio?.close();
     for (const k of ENV) {
       if (previous[k] === undefined) delete process.env[k];
       else process.env[k] = previous[k];
@@ -240,8 +230,7 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
     await cleanup();
     storage.objects.clear();
     audit.mockClear();
-    bio.state.next = 'completed';
-    bio.state.operation = 'pending';
+    idv.state.approved = true;
   });
 
   /** Alta de una passkey (autenticador software, criptografía real) con el rol de la app y el tenant de la petición. */
@@ -361,49 +350,27 @@ describe.skipIf(!enabled)('Firmas PASSKEY, AUTÓGRAFA y BIOMETRÍA con RLS activ
     expect(await tsOf(request.id)).toBeNull();
   });
 
-  it('BIOMETRÍA síncrona: el proveedor confirma, la firma se cierra y queda sellada', async () => {
+  it('BIOMETRÍA: con la INE validada firma, guarda la constancia ligada al documento y queda sellada', async () => {
     const { request } = await seed(A, ['BIOMETRICA']);
     const out = await runWithTenant(A, () =>
-      svc.sign(request.id, { signerId: 'maria', method: 'BIOMETRICA', biometricSessionId: 'bio-1', consentAccepted: true }, undefined, A),
+      svc.sign(request.id, { signerId: 'maria', method: 'BIOMETRICA', consentAccepted: true }, undefined, A),
     );
     expect(out).toMatchObject({ status: 'FIRMADO', requestStatus: 'COMPLETADA' });
-    expect(bio.state.seen).toEqual([{ signerId: 'maria', documentHash: (await owner.document.findFirstOrThrow({ where: { tenantId: A } })).hash }]);
+    const proof = await owner.signatureCeremonyProof.findFirstOrThrow({ where: { signatureRequestId: request.id } });
+    const docHash = (await owner.document.findFirstOrThrow({ where: { tenantId: A } })).hash;
+    expect(proof).toMatchObject({ tenantId: A, kind: 'BIOMETRIC_SIGNATURE' });
+    expect(proof.data).toMatchObject({ documentHash: docHash, ine: { verificationId: 'idv-1' } });
+    expect([...storage.objects.keys()].some((k) => k.startsWith(`evidence/${A}/biometria`))).toBe(true);
     await expectValidEventTimestamp(request.id);
   });
 
-  it('BIOMETRÍA asíncrona: queda pendiente y el reconciliador (barrido de sistema) la cierra con sello por evento', async () => {
-    bio.state.next = 'pending';
+  it('BIOMETRÍA: sin INE validada responde 409 y no deja firma ni sello', async () => {
+    idv.state.approved = false;
     const { request } = await seed(A, ['BIOMETRICA']);
-    const other = await seed(B, ['BIOMETRICA']);
-    for (const [tenant, id] of [[A, request.id], [B, other.request.id]] as const) {
-      const out = await runWithTenant(tenant, () =>
-        svc.sign(id, { signerId: 'maria', method: 'BIOMETRICA', biometricSessionId: 'bio-2', consentAccepted: true }, undefined, tenant),
-      );
-      expect(out).toMatchObject({ status: 'PENDIENTE', requestStatus: 'EN_FIRMA' });
-    }
-    expect(await tsOf(request.id)).toBeNull();
-
-    // Sin tenant de petición (como el @Interval): barre los dos tenants y cierra cada uno en el suyo.
-    bio.state.operation = 'completed';
-    const result = await reconciler.reconcileDue(0);
-    expect(result).toEqual({ checked: 2, completed: 2, failed: 0 });
-
-    for (const id of [request.id, other.request.id]) {
-      const signer = await owner.signer.findFirstOrThrow({ where: { signatureRequestId: id } });
-      expect(signer).toMatchObject({ status: 'FIRMADO', pendingRef: null });
-      expect((await owner.signatureRequest.findUniqueOrThrow({ where: { id } })).status).toBe('COMPLETADA');
-      await expectValidEventTimestamp(id);
-    }
-  });
-
-  it('BIOMETRÍA asíncrona rechazada por el proveedor: el reconciliador la marca RECHAZADA sin sello', async () => {
-    bio.state.next = 'pending';
-    const { request } = await seed(A, ['BIOMETRICA']);
-    await runWithTenant(A, () => svc.sign(request.id, { signerId: 'maria', method: 'BIOMETRICA', biometricSessionId: 'bio-3', consentAccepted: true }, undefined, A));
-    bio.state.operation = 'failed';
-    expect(await reconciler.reconcileDue(0)).toEqual({ checked: 1, completed: 0, failed: 1 });
-    expect((await owner.signer.findFirstOrThrow({ where: { signatureRequestId: request.id } })).status).toBe('RECHAZADO');
-    expect((await owner.signatureRequest.findUniqueOrThrow({ where: { id: request.id } })).status).toBe('RECHAZADA');
+    await expect(
+      runWithTenant(A, () => svc.sign(request.id, { signerId: 'maria', method: 'BIOMETRICA', consentAccepted: true }, undefined, A)),
+    ).rejects.toMatchObject({ response: { error: 'INE_VALIDATION_REQUIRED' } });
+    expect((await owner.signer.findFirstOrThrow({ where: { signatureRequestId: request.id } })).status).not.toBe('FIRMADO');
     expect(await tsOf(request.id)).toBeNull();
   });
 
