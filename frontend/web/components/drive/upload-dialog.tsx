@@ -51,6 +51,8 @@ export function UploadDialog({
   const [query, setQuery] = useState("");
   const [pickedCase, setPickedCase] = useState<string | null>(fixedCase?.id ?? null);
   const deferredQuery = useDeferredValue(query);
+  /** Avance de toda la subida (0 a 1); los PDF grandes van por partes y tardan. */
+  const [progress, setProgress] = useState(0);
 
   const cases = useQuery({
     queryKey: ["my-cases", deferredQuery],
@@ -68,15 +70,22 @@ export function UploadDialog({
 
   const upload = useMutation({
     mutationFn: async () => {
+      setProgress(0);
+      const total = files.reduce((n, f) => n + f.size, 0) || 1;
+      let done = 0;
+      const send = async (caseId: string, file: File) => {
+        await createDocument({ caseId, file, onProgress: (f) => setProgress((done + f * file.size) / total) });
+        done += file.size;
+      };
       if (mode === "new") {
         const kase = await createCase({ title: title.trim(), folderId });
-        for (const file of files) await createDocument({ caseId: kase.id, file });
+        for (const file of files) await send(kase.id, file);
       } else if (mode === "existing") {
-        for (const file of files) await createDocument({ caseId: pickedCase!, file });
+        for (const file of files) await send(pickedCase!, file);
       } else {
         for (const file of files) {
           const kase = await createCase({ title: caseTitleFromFilename(file.name), folderId, loose: true });
-          await createDocument({ caseId: kase.id, file });
+          await send(kase.id, file);
         }
       }
     },
@@ -227,7 +236,7 @@ export function UploadDialog({
             Cancelar
           </Button>
           <Button disabled={!ready} onClick={() => upload.mutate()}>
-            {upload.isPending ? "Subiendo…" : files.length > 1 ? `Subir ${files.length} documentos` : "Subir documento"}
+            {upload.isPending ? `Subiendo… ${Math.round(progress * 100)} %` : files.length > 1 ? `Subir ${files.length} documentos` : "Subir documento"}
           </Button>
         </div>
       </DialogContent>

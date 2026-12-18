@@ -28,6 +28,20 @@ export interface CreateSignatureRequestBody {
   otpChannel?: OtpChannel;
   /** Escaneo de INE como evidencia (sin validar). */
   requireIdScan?: boolean;
+  /** Validación de la INE con Verificamex antes de firmar. */
+  requireIneValidation?: boolean;
+  /** Prueba de vida con Veriff antes de firmar. */
+  requireLiveness?: boolean;
+}
+
+/** Verificaciones de identidad con proveedor y si están configuradas en el BFF. */
+export interface IdentityProviders {
+  VERIFICAMEX: { configured: boolean; reason: string | null };
+  VERIFF: { configured: boolean; reason: string | null };
+}
+
+export function fetchIdentityProviders() {
+  return apiClient.get<IdentityProviders>("/signature-requests/identity-providers");
 }
 
 export interface CreateEnvelopeTemplateBody {

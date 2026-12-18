@@ -156,7 +156,7 @@ export class SigningSessionService {
     const items = itemsOf(session);
     const requests = await this.prisma.signatureRequest.findMany({
       where: { id: { in: items.map((i) => i.signatureRequestId) }, tenantId },
-      select: { id: true, status: true, requireIdScan: true, otpChannel: true, requirePasskey: true, signers: { select: { signerId: true, delegatedTo: true, status: true } } },
+      select: { id: true, status: true, requireIdScan: true, requireIneValidation: true, requireLiveness: true, otpChannel: true, requirePasskey: true, signers: { select: { signerId: true, delegatedTo: true, status: true } } },
     });
     const byId = new Map(requests.map((r) => [r.id, r]));
     const captures = await this.prisma.signerIdCapture.findMany({
@@ -164,6 +164,16 @@ export class SigningSessionService {
       select: { signatureRequestId: true },
     });
     const captured = new Set(captures.map((c) => c.signatureRequestId));
+    // Validación de INE y prueba de vida: son por solicitud (el proveedor valida para ESE documento); la sesión solo
+    // informa qué falta en cada documento.
+    const withIdv = requests.filter((r) => r.requireIneValidation || r.requireLiveness).map((r) => r.id);
+    const approvedIdv = withIdv.length
+      ? await this.prisma.signerIdentityVerification.findMany({
+          where: { tenantId, signerId, status: 'APPROVED', signatureRequestId: { in: withIdv } },
+          select: { signatureRequestId: true, provider: true },
+        })
+      : [];
+    const idvOk = new Set(approvedIdv.map((v) => `${v.signatureRequestId}|${v.provider}`));
     const otp = await Promise.all(
       session.otpChannels.map(async (channel) => ({
         channel,
@@ -193,6 +203,9 @@ export class SigningSessionService {
           documentHash: i.documentHash,
           requestStatus: r?.status ?? null,
           myStatus: signer?.status ?? null,
+          /** `null` = no se exige; `true`/`false` = aprobada o pendiente. */
+          ineValidated: r?.requireIneValidation ? idvOk.has(`${i.signatureRequestId}|VERIFICAMEX`) : null,
+          livenessPassed: r?.requireLiveness ? idvOk.has(`${i.signatureRequestId}|VERIFF`) : null,
         };
       }),
     };

@@ -12,6 +12,7 @@ import {
   UploadedFile,
   UploadedFiles,
   UseInterceptors,
+  ParseEnumPipe,
 } from '@nestjs/common';
 import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
@@ -22,7 +23,8 @@ import { assertStepUpOrSigningSession, StepUp, type StepUpState } from '../auth/
 import type { AuthenticatedUser } from '../auth/jwt-auth.guard';
 import { SignatureRequestsService } from './signature-requests.service';
 import { SignatureReconcileService } from './signature-reconcile.service';
-import { SignatureCeremonyService } from './signature-ceremony.service';
+import { IDENTITY_CHECKS, SignatureCeremonyService, type IdentityCheck } from './signature-ceremony.service';
+import { IDV_IMAGE_MAX_BYTES, IDV_MAX_FACE_FRAMES } from '../ceremony/idv/identity-verification.service';
 import { ID_IMAGE_MAX_BYTES } from '../ceremony/id-capture.service';
 import { VIDEO_MAX_BYTES } from '../ceremony/video/video-sign.service';
 import {
@@ -37,6 +39,7 @@ import {
   SignActionDto,
   VideoUploadDto,
   toSignPayload,
+  IdentityStartDto,
 } from './dto';
 
 const MAX_STROKE_BYTES = 2 * 1024 * 1024; // 2 MB — un PNG de trazo es de ~10–100 KB
@@ -104,6 +107,12 @@ export class SignatureRequestsController {
   @Get('capabilities')
   capabilities() {
     return this.signatureRequests.capabilities();
+  }
+
+  /** Verificaciones de identidad con proveedor (INE con Verificamex, prueba de vida con Veriff) y si están configuradas. */
+  @Get('identity-providers')
+  identityProviders() {
+    return this.signatureRequests.identityProviders();
   }
 
   /** M10 — política de firma efectiva para el tenant del usuario. */
@@ -239,6 +248,55 @@ export class SignatureRequestsController {
     @UploadedFiles() files: { front?: Express.Multer.File[]; back?: Express.Multer.File[] },
   ) {
     return this.ceremony.captureId(id, user.tenantId, user.actorId, { front: files?.front?.[0]?.buffer, back: files?.back?.[0]?.buffer });
+  }
+
+  /** Inicia la validación de INE (`ine`, Verificamex) o la prueba de vida (`liveness`, Veriff) del firmante. */
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':id/identity/:check/start')
+  identityStart(
+    @Param('id') id: string,
+    @Param('check', new ParseEnumPipe(IDENTITY_CHECKS)) check: IdentityCheck,
+    @Body() body: IdentityStartDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.ceremony.identityStart(id, user.tenantId, user.actorId, check, body.restart ?? false);
+  }
+
+  /** Validación de INE (Verificamex): multipart `front`, `back` y `selfie`. */
+  @Throttle({ default: { limit: 4, ttl: 60_000 } })
+  @Post(':id/identity/ine/capture')
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'front', maxCount: 1 },
+        { name: 'back', maxCount: 1 },
+        { name: 'selfie', maxCount: 1 },
+      ],
+      { limits: { fileSize: IDV_IMAGE_MAX_BYTES } },
+    ),
+  )
+  ineCapture(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFiles() files: { front?: Express.Multer.File[]; back?: Express.Multer.File[]; selfie?: Express.Multer.File[] },
+  ) {
+    return this.ceremony.ineCapture(id, user.tenantId, user.actorId, {
+      front: files?.front?.[0]?.buffer,
+      back: files?.back?.[0]?.buffer,
+      selfie: files?.selfie?.[0]?.buffer,
+    });
+  }
+
+  /** Prueba de vida en modo api: 2 a 5 tomas de la cara (multipart `face`). */
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @Post(':id/identity/liveness/capture')
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'face', maxCount: IDV_MAX_FACE_FRAMES }], { limits: { fileSize: IDV_IMAGE_MAX_BYTES } }))
+  livenessCapture(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFiles() files: { face?: Express.Multer.File[] },
+  ) {
+    return this.ceremony.livenessCapture(id, user.tenantId, user.actorId, (files?.face ?? []).map((f) => f.buffer));
   }
 
   /** Videofirma: frase aleatoria a leer en cámara. */

@@ -46,6 +46,7 @@ import { DocumentsService } from '../documents/documents.service';
 import { OtpService } from '../ceremony/otp.service';
 import { SigningSessionService, type SessionAuthorization } from './signing-session.service';
 import { IdCaptureService } from '../ceremony/id-capture.service';
+import { IdentityVerificationService } from '../ceremony/idv/identity-verification.service';
 import { CeremonyProofsService } from '../ceremony/ceremony-proofs.service';
 import { allowedMethodsForRequest, assertMultilateralCombination, creationWarnings } from './allowed-methods';
 import {
@@ -65,6 +66,9 @@ const INCLUDE_SIGNERS = { signers: { orderBy: { sortOrder: 'asc' as const } } };
 
 export { verificationUrl };
 const CLOSED_REQUEST: string[] = ['COMPLETADA', 'RECHAZADA', 'EXPIRADA'];
+
+/** Lo que necesitan los candados de identidad de una solicitud. */
+type IdentityLockRequest = { id: string; tenantId: string; requireIdScan: boolean; requireIneValidation: boolean; requireLiveness: boolean };
 const OPEN_REQUEST: RequestStatus[] = ['PENDIENTE', 'EN_FIRMA'];
 const OPEN_SIGNER: SignerStatus[] = ['PENDIENTE', 'EN_PROCESO'];
 /** La transacción de firma incluye I/O de storage y del adaptador (PAdES/biometría). */
@@ -165,6 +169,7 @@ export class SignatureRequestsService {
     private readonly idCapture: IdCaptureService,
     private readonly proofs: CeremonyProofsService,
     private readonly sessions: SigningSessionService,
+    private readonly idv: IdentityVerificationService,
     @Optional() private readonly quotas?: TenantQuotaService,
   ) {}
 
@@ -174,6 +179,11 @@ export class SignatureRequestsService {
 
   capabilities() {
     return this.signing.capabilities();
+  }
+
+  /** Proveedores de verificación de identidad y si están configurados (los apagados no se ofrecen al enviar). */
+  identityProviders() {
+    return this.idv.availability();
   }
 
   signaturePolicy(tenantId: string) {
@@ -370,6 +380,8 @@ export class SignatureRequestsService {
     requirePasskey?: boolean;
     otpChannel?: OtpChannel;
     requireIdScan?: boolean;
+    requireIneValidation?: boolean;
+    requireLiveness?: boolean;
   }, source?: { documentTemplateId: string }) {
     await this.quotas?.assertCanCreateSignatureRequest(body.tenantId);
     // Only a trusted in-process caller can supply `source`; arbitrary fields
@@ -417,6 +429,11 @@ export class SignatureRequestsService {
     const requirePasskey = body.requirePasskey ?? template?.requirePasskey ?? false;
     const otpChannel = body.otpChannel ?? template?.otpChannel ?? 'NONE';
     const requireIdScan = body.requireIdScan ?? template?.requireIdScan ?? false;
+    const requireIneValidation = body.requireIneValidation ?? false;
+    const requireLiveness = body.requireLiveness ?? false;
+    // Un proveedor sin credenciales no se ofrece: no se crea una solicitud imposible de firmar.
+    if (requireIneValidation) this.idv.assertProviderUsable('VERIFICAMEX');
+    if (requireLiveness) this.idv.assertProviderUsable('VERIFF');
     // El certificado de un solo uso se emite tras validar al firmante: la solicitud debe exigir OTP o passkey.
     assertOneTimeCertVerified(methods, otpChannel, requirePasskey);
     // Métodos que dependen de configuración: no se crea una solicitud imposible de completar.
@@ -492,6 +509,8 @@ export class SignatureRequestsService {
         requirePasskey,
         otpChannel,
         requireIdScan,
+        requireIneValidation,
+        requireLiveness,
         verificationCode,
         signers: {
           create: signers.map((s, index) => ({
@@ -881,21 +900,42 @@ export class SignatureRequestsService {
    * comprueba (el `begin` de MULTILATERAL no debe inutilizarlo). Devuelve las verificaciones gastadas.
    */
   private async assertVerifications(
-    db: Pick<Prisma.TransactionClient, 'signerIdCapture'>,
-    request: { id: string; tenantId: string; otpChannel: OtpChannel; requireIdScan: boolean },
+    db: Pick<Prisma.TransactionClient, 'signerIdCapture' | 'signerIdentityVerification'>,
+    request: IdentityLockRequest & { otpChannel: OtpChannel },
     actorId: string,
     otpVerificationId: string | undefined,
     mode: 'check' | 'consume',
   ): Promise<string[]> {
     const verified: string[] = [];
-    if (request.requireIdScan) {
-      await this.idCapture.assertCaptured(db, { tenantId: request.tenantId, signatureRequestId: request.id, signerId: actorId });
-    }
+    verified.push(...(await this.assertIdentityLocks(db, request, actorId)));
     if (request.otpChannel && request.otpChannel !== 'NONE') {
       const scope = { tenantId: request.tenantId, signatureRequestId: request.id, signerId: actorId, otpVerificationId, channel: request.otpChannel };
       if (mode === 'consume') await this.otp.consume(scope);
       else await this.otp.assertUsable(scope);
       verified.push(`OTP:${request.otpChannel}`);
+    }
+    return verified;
+  }
+
+  /**
+   * Candados de identidad por solicitud (ADR-009): INE capturada y verificación con proveedor externo aprobada. Los
+   * usan la firma, la firma con sesión y el `begin` de MULTILATERAL. Devuelve lo verificado para la evidencia.
+   */
+  private async assertIdentityLocks(
+    db: Pick<Prisma.TransactionClient, 'signerIdCapture' | 'signerIdentityVerification'>,
+    request: IdentityLockRequest,
+    actorId: string,
+  ): Promise<string[]> {
+    const scope = { tenantId: request.tenantId, signatureRequestId: request.id, signerId: actorId };
+    const verified: string[] = [];
+    if (request.requireIdScan) await this.idCapture.assertCaptured(db, scope);
+    if (request.requireIneValidation) {
+      await this.idv.assertApproved(db, { ...scope, provider: 'VERIFICAMEX' });
+      verified.push('INE:VERIFICAMEX');
+    }
+    if (request.requireLiveness) {
+      await this.idv.assertApproved(db, { ...scope, provider: 'VERIFF' });
+      verified.push('LIVENESS:VERIFF');
     }
     return verified;
   }
@@ -949,9 +989,7 @@ export class SignatureRequestsService {
         needPasskey: request.requirePasskey,
         otpChannel: request.otpChannel,
       });
-      if (request.requireIdScan) {
-        await this.idCapture.assertCaptured(this.prisma, { tenantId: request.tenantId, signatureRequestId: request.id, signerId: body.signerId });
-      }
+      await this.assertIdentityLocks(this.prisma, request, body.signerId);
     } else if (request.requirePasskey) {
       if (!body.passkeyAssertionId) {
         throw new ForbiddenException('Esta solicitud exige verificación con passkey antes de firmar');
@@ -1172,9 +1210,7 @@ export class SignatureRequestsService {
         });
         // Con el método PASSKEY la passkey ES la firma, no una verificación previa (igual que sin sesión).
         verifiedBy.push(...session.verifiedBy.filter((v) => !(v === 'PASSKEY' && body.method === 'PASSKEY')));
-        if (request.requireIdScan) {
-          await this.idCapture.assertCaptured(tx, { tenantId: request.tenantId, signatureRequestId: request.id, signerId: body.signerId });
-        }
+        verifiedBy.push(...(await this.assertIdentityLocks(tx, request, body.signerId)));
       } else if (request.requirePasskey && body.method !== 'PASSKEY') {
         if (!body.passkeyAssertionId) {
           throw new ForbiddenException('Esta solicitud exige verificación con passkey antes de firmar');
