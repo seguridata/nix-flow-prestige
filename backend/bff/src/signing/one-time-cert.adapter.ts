@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConflictException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { buildP12, describeCert, ensureCaChain, issueLeaf, loadCaChain } from './pki/ca';
+import { IssuedCertificatesService } from './pki/issued-certificates.service';
+import { pkiPublicUrls } from './pki/pki-public';
 import { DigitalSignerAdapter } from './digital.adapter';
 import type { SignCommand, SignResult, SignerAdapter } from './signer-adapter';
 
@@ -28,7 +30,10 @@ export class OneTimeCertSignerAdapter implements SignerAdapter {
   readonly method = 'CERTIFICADO_UNICO' as const;
   private readonly log = new Logger(OneTimeCertSignerAdapter.name);
 
-  constructor(private readonly digital: DigitalSignerAdapter) {}
+  constructor(
+    private readonly digital: DigitalSignerAdapter,
+    @Optional() private readonly issued?: IssuedCertificatesService,
+  ) {}
 
   capabilities() {
     const dir = CA_DIR();
@@ -60,7 +65,10 @@ export class OneTimeCertSignerAdapter implements SignerAdapter {
       email: command.signerId.includes('@') ? command.signerId : undefined,
       validityMs: ONE_TIME_CERT_VALIDITY_MS(),
       organizationalUnit: 'Prestige Certificado de un solo uso',
+      ...pkiPublicUrls('unico'),
     });
+    // Anotado antes de usarlo: el OCSP propio lo reconoce desde la primera consulta (la de esta misma firma).
+    await this.issued?.record(leaf.certPem, { tenantId: command.tenantId, signerId: command.signerId, purpose: 'UN_SOLO_USO' });
     const certificate = describeCert(leaf.cert);
     // El P12 vive solo en memoria y con una contraseña aleatoria que tampoco se guarda.
     const passphrase = randomBytes(24).toString('base64url');
@@ -69,7 +77,7 @@ export class OneTimeCertSignerAdapter implements SignerAdapter {
     try {
       result = await this.digital.signWith(
         command,
-        { p12, passphrase, certificatePem: leaf.certPem, certificate },
+        { p12, passphrase, certificatePem: leaf.certPem, certificate, chainPem: [ca.intermediateCertPem] },
         'prestige-ca-certificado-unico',
       );
     } finally {

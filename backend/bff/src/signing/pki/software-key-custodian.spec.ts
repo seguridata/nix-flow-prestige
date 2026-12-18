@@ -106,3 +106,58 @@ describe('SoftwareKeyCustodian', () => {
     expect(existsSync(join(dir, 'ca', 'intermediate.cert.pem'))).toBe(true);
   }, 180_000);
 });
+
+describe('SoftwareKeyCustodian con el registro del OCSP propio', () => {
+  function fakeRegistry() {
+    const recorded = new Map<string, { tenantId: string; signerId: string }>();
+    const revoked = new Set<string>();
+    const serialOf = (pem: string) => forge.pki.certificateFromPem(pem).serialNumber.replace(/^0+/, '');
+    return {
+      recorded,
+      revoke: (pem: string) => revoked.add(serialOf(pem)),
+      registry: {
+        record: async (pem: string, info: { tenantId: string; signerId: string }) => {
+          recorded.set(serialOf(pem), info);
+          return serialOf(pem);
+        },
+        isRevoked: async (pem: string) => revoked.has(serialOf(pem)),
+      },
+    };
+  }
+
+  it('anota el certificado al emitirlo, publica AIA con PKI_PUBLIC_URL y entrega la AC para la consulta OCSP', async () => {
+    installCa();
+    const prev = process.env.PKI_PUBLIC_URL;
+    process.env.PKI_PUBLIC_URL = 'https://bff.ejemplo.mx/';
+    try {
+      const fake = fakeRegistry();
+      const c = new SoftwareKeyCustodian(fake.registry as never);
+      const m = await c.getSigningMaterial('ana@x.mx', 'Ana', 'tenant-a');
+      expect([...fake.recorded.values()]).toEqual([{ tenantId: 'tenant-a', signerId: 'ana@x.mx', purpose: 'FIRMA' }]);
+      const { X509Certificate } = await import('node:crypto');
+      const info = new X509Certificate(m.certificatePem).infoAccess ?? '';
+      expect(info).toContain('OCSP - URI:https://bff.ejemplo.mx/pki/ocsp');
+      expect(info).toContain('CA Issuers - URI:https://bff.ejemplo.mx/pki/ca.der');
+      expect(m.chainPem).toHaveLength(1);
+    } finally {
+      if (prev === undefined) delete process.env.PKI_PUBLIC_URL;
+      else process.env.PKI_PUBLIC_URL = prev;
+    }
+  });
+
+  it('si el certificado se revoca, lo aparta y emite otro (no firma con uno revocado)', async () => {
+    installCa();
+    const fake = fakeRegistry();
+    const c = new SoftwareKeyCustodian(fake.registry as never);
+    const first = await c.getSigningMaterial('beto', 'Beto', 'tenant-a');
+    fake.revoke(first.certificatePem);
+    const second = await c.getSigningMaterial('beto', 'Beto', 'tenant-a');
+    expect(second.certificatePem).not.toBe(first.certificatePem);
+    expect(fake.recorded.size).toBe(2);
+    const files = (await import('node:fs')).readdirSync(join(dir, 'signers', 'tenant-a'));
+    expect(files.some((f) => f.startsWith('beto.revocado-') && f.endsWith('.p12'))).toBe(true);
+    // Otra instancia (otra réplica) lee del disco el nuevo, no el revocado.
+    const third = await new SoftwareKeyCustodian(fake.registry as never).getSigningMaterial('beto', 'Beto', 'tenant-a');
+    expect(third.certificatePem).toBe(second.certificatePem);
+  });
+});
