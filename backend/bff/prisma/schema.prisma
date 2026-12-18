@@ -1126,7 +1126,8 @@ model SignatureCeremonyProof {
 /// Certificados emitidos por la CA interna. Lo consulta el servicio OCSP propio (/pki/ocsp): lo que no está aquí
 /// responde «desconocido». `serial` en hex minúsculas sin ceros a la izquierda.
 model IssuedCertificate {
-  serial           String    @id
+  id               String    @id @default(uuid())
+  serial           String    @unique
   tenantId         String
   signerId         String
   subject          String

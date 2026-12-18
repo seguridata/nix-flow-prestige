@@ -2,6 +2,7 @@
 -- responder «vigente», «revocado» o «desconocido» con la firma de la AC emisora. Un certificado que no está aquí
 -- responde «desconocido» (RFC 6960): nunca se afirma vigente algo que no se emitió.
 CREATE TABLE IF NOT EXISTS "IssuedCertificate" (
+  "id"               TEXT NOT NULL,
   "serial"           TEXT NOT NULL,
   "tenantId"         TEXT NOT NULL,
   "signerId"         TEXT NOT NULL,
@@ -13,8 +14,9 @@ CREATE TABLE IF NOT EXISTS "IssuedCertificate" (
   "revokedAt"        TIMESTAMP(3),
   "revocationReason" INTEGER,
   "revokedBy"        TEXT,
-  CONSTRAINT "IssuedCertificate_pkey" PRIMARY KEY ("serial")
+  CONSTRAINT "IssuedCertificate_pkey" PRIMARY KEY ("id")
 );
+CREATE UNIQUE INDEX IF NOT EXISTS "IssuedCertificate_serial_key" ON "IssuedCertificate"("serial");
 CREATE INDEX IF NOT EXISTS "IssuedCertificate_tenantId_signerId_idx" ON "IssuedCertificate"("tenantId", "signerId");
 
 -- Aislamiento por tenant como el resto (el servicio OCSP público consulta en modo sistema).
