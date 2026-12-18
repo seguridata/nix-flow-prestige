@@ -24,6 +24,8 @@ const SESSION_RETRY_DELAYS_MS = [1_000, 3_000];
 async function request<T>(path: string, options: RequestOptions = {}, attempt = 0): Promise<T> {
   const { body, idempotencyKey, headers, ...rest } = options;
   const isForm = typeof FormData !== "undefined" && body instanceof FormData;
+  // Blob: bytes crudos (las partes de una subida grande).
+  const isBlob = !isForm && typeof Blob !== "undefined" && body instanceof Blob;
 
   let res: Response;
   try {
@@ -31,11 +33,11 @@ async function request<T>(path: string, options: RequestOptions = {}, attempt = 
       ...rest,
       headers: {
         // FormData: el navegador pone el content-type con el boundary correcto.
-        ...(isForm ? {} : { "content-type": "application/json" }),
+        ...(isForm ? {} : { "content-type": isBlob ? "application/octet-stream" : "application/json" }),
         ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
         ...headers,
       },
-      body: isForm ? (body as FormData) : body !== undefined ? JSON.stringify(body) : undefined,
+      body: isForm || isBlob ? (body as FormData | Blob) : body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (error) {
     const hint =
@@ -79,8 +81,9 @@ async function request<T>(path: string, options: RequestOptions = {}, attempt = 
     }
     const detail = (parsed as { errors?: unknown })?.errors;
     const detailText = Array.isArray(detail) && detail.every((d) => typeof d === "string") ? ` ${detail.join(" ")}` : "";
+    const message = (parsed as { message?: unknown })?.message;
     throw new ApiError(
-      `${(parsed as { message?: string })?.message ?? `Error ${res.status} en ${path}`}${detailText}`,
+      `${typeof message === "string" && message ? message : fallbackMessage(res.status, path)}${detailText}`,
       res.status,
       parsed,
     );
@@ -88,6 +91,15 @@ async function request<T>(path: string, options: RequestOptions = {}, attempt = 
 
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/**
+ * Mensaje cuando la respuesta no trae uno propio. El 413 suele venir del proxy web (Vercel, 4.5 MB por petición) y no
+ * del BFF, así que llega sin cuerpo JSON.
+ */
+export function fallbackMessage(status: number, path: string): string {
+  if (status === 413) return "El archivo es demasiado grande para subirlo.";
+  return `Error ${status} en ${path}`;
 }
 
 export const apiClient = {
