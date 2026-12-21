@@ -48,7 +48,7 @@ test.describe("Camino dorado: enviar un documento a firmar", () => {
 
       // --- Paso 1: Documento ---
       await expect(
-        page.getByRole("heading", { name: "¿Qué documento vas a enviar a firmar?" }),
+        page.getByRole("heading", { name: "¿Qué vas a enviar?" }),
       ).toBeVisible();
 
       await page.locator("#title").fill(documentTitle);
@@ -59,7 +59,7 @@ test.describe("Camino dorado: enviar un documento a firmar", () => {
 
       // --- Paso 2: Firmantes ---
       await expect(
-        page.getByRole("heading", { name: "¿Quién debe firmar o revisar este documento?" }),
+        page.getByRole("heading", { name: "¿Quién firma?" }),
       ).toBeVisible();
 
       await page.getByPlaceholder("María González").fill(signerName);
@@ -67,10 +67,14 @@ test.describe("Camino dorado: enviar un documento a firmar", () => {
 
       await page.getByRole("button", { name: "Continuar" }).click();
 
-      // --- Paso 3: Método y envío ---
+      // --- Paso 3: Qué firma cada quien ---
       await expect(
-        page.getByRole("heading", { name: "¿Qué métodos de firma autorizas?" }),
+        page.getByRole("heading", { name: "¿Qué firma cada quien?" }),
       ).toBeVisible();
+      await page.getByRole("button", { name: "Continuar" }).click();
+
+      // --- Paso 4: Revisar ---
+      await expect(page.getByRole("heading", { name: "¿Todo listo?" })).toBeVisible();
       await expect(page.getByText(documentTitle)).toBeVisible();
 
       await page.getByRole("button", { name: "Enviar a firmar" }).click();

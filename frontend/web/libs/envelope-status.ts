@@ -119,3 +119,13 @@ const AUDIT_LABELS: Record<string, string> = {
 export function auditLabel(action: string): string {
   return AUDIT_LABELS[action] ?? action.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 }
+
+/** Qué es el sobre para quien lo mira, en una palabra. */
+export function envelopeKind(row: Pick<EnvelopeRow, "actionable" | "mine" | "status">): { label: string; tone: "dark" | "neutral" | "good" | "bad" } {
+  if (row.actionable) return { label: "Firma", tone: "dark" };
+  if (row.status === "COMPLETADA") return { label: "Completado", tone: "good" };
+  if (row.status === "EXPIRADA") return { label: "Vencido", tone: "bad" };
+  if (row.status === "RECHAZADA") return { label: "Rechazado", tone: "bad" };
+  if (row.status === "CANCELADA") return { label: "Cancelado", tone: "neutral" };
+  return { label: row.mine ? "Enviado" : "En espera", tone: "neutral" };
+}

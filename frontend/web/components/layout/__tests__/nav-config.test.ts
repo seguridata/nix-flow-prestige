@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONFIG_SECTIONS, filterByRoles, visibleGroups } from "@/components/layout/nav-config";
+import { CONFIG_SECTIONS, filterByRoles, isGroupActive, visibleGroups } from "@/components/layout/nav-config";
 
 const hrefs = (groups: ReturnType<typeof visibleGroups>) => groups.flatMap((g) => g.items.map((i) => i.href as string));
 
@@ -9,6 +9,25 @@ describe("navegación y Configuración", () => {
     for (const moved of ["/mi-seguridad", "/operations", "/conexiones", "/configuracion/seguridad", "/configuracion/operacion", "/configuracion/conexiones"]) {
       expect(all).not.toContain(moved);
     }
+  });
+
+  it("la barra superior nombra cinco destinos y el Taller vive fuera", () => {
+    const groups = visibleGroups(["admin", "sender", "rh"]);
+    expect(groups.map((g) => g.label)).toEqual(["Inicio", "Bandeja", "Expedientes", "Personas", "Verificar"]);
+    expect(hrefs(groups)).not.toEqual(expect.arrayContaining(["/process"]));
+    expect(hrefs(groups)).not.toContain("/flujos");
+  });
+
+  it("un firmante no ve Personas ni Plantillas", () => {
+    const groups = visibleGroups(["signer"]);
+    expect(groups.map((g) => g.id)).toEqual(["inicio", "bandeja", "expedientes", "verificar"]);
+    expect(hrefs(groups)).not.toContain("/plantillas");
+  });
+
+  it("Expedientes se enciende en el detalle de un documento", () => {
+    const expedientes = visibleGroups(["sender"]).find((g) => g.id === "expedientes")!;
+    expect(isGroupActive("/documents/abc/evidence", expedientes)).toBe(true);
+    expect(isGroupActive("/inbox", expedientes)).toBe(false);
   });
 
   it("admin ve todo en Configuración, agrupado", () => {

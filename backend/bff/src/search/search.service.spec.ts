@@ -102,3 +102,51 @@ describe('SearchService: criterios', () => {
     expect(docFind.mock.calls[0][0]).toMatchObject({ take: 51, cursor: { id: 'doc-9' }, skip: 1 });
   });
 });
+
+describe('SearchService: facetas', () => {
+  function makeFacets() {
+    const count = vi.fn(async (_a: unknown) => 3);
+    const groupBy = vi.fn(async (_a: unknown) => [{ name: 'Olga Ruiz', _count: { _all: 4 } }, { name: null, _count: { _all: 9 } }]);
+    const prisma = { document: { count }, signer: { groupBy } } as unknown as PrismaService;
+    return { svc: new SearchService(prisma), count, groupBy };
+  }
+  const wheres = (count: ReturnType<typeof vi.fn>) => count.mock.calls.map((c) => json((c[0] as { where: unknown }).where));
+
+  it('sin tenant no consulta nada', async () => {
+    const { svc, count, groupBy } = makeFacets();
+    const r = await svc.facets('', admin, { q: 'factura', now: NOW });
+    expect(r.total).toBe(0);
+    expect(count).not.toHaveBeenCalled();
+    expect(groupBy).not.toHaveBeenCalled();
+  });
+
+  it('cada conteo lleva el tenant y el alcance de quien busca', async () => {
+    const { svc, count, groupBy } = makeFacets();
+    await svc.facets('acme', signerUser, { q: 'factura', now: NOW });
+    for (const w of wheres(count)) {
+      expect(w).toContain('{"tenantId":"acme"}');
+      expect(w).toContain('"ownerId":"olga"');
+    }
+    expect(json(groupBy.mock.calls[0][0])).toContain('"tenantId":"acme"');
+  });
+
+  it('la faceta de estado ignora el estado elegido (disyuntiva) y el total lo respeta', async () => {
+    const { svc, count } = makeFacets();
+    await svc.facets('acme', admin, { q: 'estado:completada', now: NOW });
+    const all = wheres(count);
+    expect(all[0]).toContain('"in":["COMPLETADA"]');
+    const estado = all.slice(1, 7);
+    expect(estado.filter((w) => w.includes('"in":["COMPLETADA"]'))).toHaveLength(1);
+    expect(estado.some((w) => w.includes('"in":["EN_FIRMA"]'))).toBe(true);
+  });
+
+  it('da 12 meses terminando en el actual, en hora de México, y descarta firmantes sin nombre', async () => {
+    const { svc } = makeFacets();
+    const r = await svc.facets('acme', admin, { q: '', now: NOW });
+    expect(r.firmado).toHaveLength(12);
+    expect(r.firmado[0].mes).toBe('2026-01');
+    expect(r.firmado[11].mes).toBe('2026-12');
+    expect(r.firmantes).toEqual([{ valor: 'Olga Ruiz', etiqueta: 'Olga Ruiz', n: 4 }]);
+    expect(r.estado.map((e) => e.valor)).toContain('sin-enviar');
+  });
+});

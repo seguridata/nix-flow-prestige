@@ -4,11 +4,17 @@ import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
+import Link from "next/link";
+import { motion, useReducedMotion } from "motion/react";
 import {
+  ArrowLeft,
+  ChevronDown,
   Download,
   FileDown,
   MoreHorizontal,
   Pencil,
+  Plus,
+  Power,
   Trash2,
   TriangleAlert,
   Upload,
@@ -16,7 +22,7 @@ import {
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
+import { TallerSubnav } from "@/components/layout/taller-subnav";
 import { ExportStatus, useExportRows } from "@/components/lookup/export-button";
 import {
   downloadTemplate,
@@ -24,6 +30,7 @@ import {
 } from "@/components/lookup/import-dialog";
 import { RowsGrid, rowsKey } from "@/components/lookup/rows-grid";
 import { TableSchemaDialog } from "@/components/lookup/table-schema-dialog";
+import { QuickTestBar } from "@/components/lookup/quick-test-bar";
 import { TestPanel } from "@/components/lookup/test-panel";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -35,8 +42,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { COLUMN_TYPE_LABEL } from "@/libs/lookup";
+import { EASE_OUT } from "@/libs/motion";
 import { cn } from "@/libs/utils";
 import { useSession } from "@/store/session-store";
 import {
@@ -72,6 +79,8 @@ export default function TablaConsultaPage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [tab, setTab] = useState<string>("filas");
+  const [winner, setWinner] = useState<string | null>(null);
+  const reduce = useReducedMotion();
 
   const refreshTable = () => {
     void qc.invalidateQueries({ queryKey: ["lookup-table", id] });
@@ -109,71 +118,68 @@ export default function TablaConsultaPage({
 
   return (
     <AppShell title={t?.name ?? "Tabla de consulta"}>
-      <div className="pb-28">
-        <PageHeader
-          back={{ href: "/tablas-consulta", label: "Todas las tablas" }}
-          title={t?.name ?? "Tabla de consulta"}
-          description={isAdmin && t?.description ? t.description : undefined}
-          meta={
-            isAdmin && t ? (
-              <>
-                Clave{" "}
-                <span className="whitespace-nowrap font-mono text-foreground">
-                  {t.key}
-                </span>{" "}
-                · revisión <span className="tabular-nums">{t.revision}</span> ·{" "}
-                <span className="tabular-nums">{t.rowCount}</span>{" "}
-                {t.rowCount === 1 ? "fila" : "filas"}
-              </>
-            ) : undefined
-          }
-          actions={
-            isAdmin && t ? (
-              <>
-                <label className="flex items-center gap-2 pr-2 text-sm">
-                  <Switch
-                    checked={t.active}
-                    disabled={toggle.isPending}
-                    onCheckedChange={(c) => toggle.mutate(c)}
-                  />
-                  {t.active ? "Activa" : "Desactivada"}
-                </label>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm">
-                      <MoreHorizontal /> Más acciones
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => setEditing(true)}>
-                      <Pencil /> Editar esquema
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => setImporting(true)}>
-                      <Upload /> Importar filas
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => downloadTemplate(t)}>
-                      <Download /> Descargar plantilla CSV
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      disabled={exporter.running || t.rowCount === 0}
-                      onSelect={() => void exporter.run()}
-                    >
-                      <FileDown /> Exportar filas a CSV
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      destructive
-                      onSelect={() => setConfirmDelete(true)}
-                    >
-                      <Trash2 /> Eliminar tabla
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <ExportStatus exporter={exporter} />
-              </>
-            ) : undefined
-          }
-        />
+      <div className="mx-auto w-full min-w-0 max-w-[1280px] pb-28">
+        <TallerSubnav />
+        <motion.header
+          initial={reduce ? false : { opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.6, ease: EASE_OUT }}
+          className="mb-7 mt-6 flex flex-wrap items-end justify-between gap-5"
+        >
+          <div className="min-w-0 max-w-3xl">
+            <Link href={"/tablas-consulta" as never} className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+              <ArrowLeft className="size-3.5" aria-hidden /> Todas las tablas
+            </Link>
+            <h1 className="break-words text-[clamp(2.1rem,4vw,3rem)] font-medium leading-[1.05] tracking-[-0.03em]">{t?.name ?? "Tabla de consulta"}</h1>
+            {isAdmin && t ? (
+              <p className="mt-3 text-[17px] leading-relaxed text-muted-foreground">
+                {t.description ? `${t.description} · ` : "Tabla de consulta · "}
+                <span className="tabular-nums">{t.rowCount}</span> {t.rowCount === 1 ? "fila" : "filas"} · clave <span className="font-mono text-[15px] text-foreground">{t.key}</span>
+                {!t.active ? " · desactivada" : ""}
+              </p>
+            ) : null}
+          </div>
+          {isAdmin && t ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" className="h-11 rounded-full px-5" onClick={() => setImporting(true)}>
+                <Upload /> Importar Excel
+              </Button>
+              <Button variant="outline" className="h-11 rounded-full px-5" disabled={exporter.running || t.rowCount === 0} onClick={() => void exporter.run()}>
+                <FileDown /> Descargar
+              </Button>
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="group/cta inline-flex h-11 items-center gap-2.5 rounded-full bg-foreground pl-5 pr-1.5 text-sm font-medium text-background outline-none transition-[background-color,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-[#2a2a2a] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.98]"
+              >
+                Editar columnas
+                <span className="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground transition-transform duration-300 group-hover/cta:rotate-90 group-hover/cta:scale-105">
+                  <Plus className="size-3.5" strokeWidth={2.25} aria-hidden />
+                </span>
+              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label="Más acciones">
+                    <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => toggle.mutate(!t.active)} disabled={toggle.isPending}>
+                    <Power /> {t.active ? "Desactivar tabla" : "Activar tabla"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => downloadTemplate(t)}>
+                    <Download /> Descargar plantilla CSV
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem destructive onSelect={() => setConfirmDelete(true)}>
+                    <Trash2 /> Eliminar tabla
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <ExportStatus exporter={exporter} />
+            </div>
+          ) : null}
+        </motion.header>
 
         {!isAdmin ? (
           <p className="max-w-md text-sm text-muted-foreground">
@@ -204,7 +210,7 @@ export default function TablaConsultaPage({
             </Button>
           </div>
         ) : (
-          <div className="max-w-6xl space-y-4">
+          <div className="space-y-5">
             {deleteError ? (
               <p
                 role="alert"
@@ -215,18 +221,20 @@ export default function TablaConsultaPage({
               </p>
             ) : null}
 
+            <QuickTestBar table={t} onWinner={setWinner} />
+
             <TabsPrimitive.Root value={tab} onValueChange={setTab}>
               <TabsPrimitive.List
                 aria-label="Secciones de la tabla"
-                className="-mx-4 flex overflow-x-auto border-b border-border px-4 [scrollbar-width:thin] sm:mx-0 sm:px-0"
+                className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-full bg-foreground/[0.05] p-1"
               >
                 {TABS.map((x) => (
                   <TabsPrimitive.Trigger
                     key={x.value}
                     value={x.value}
                     className={cn(
-                      "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-transparent px-4 py-3 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      "data-[state=active]:border-primary data-[state=active]:font-medium data-[state=active]:text-foreground",
+                      "shrink-0 whitespace-nowrap rounded-full px-4 py-2 text-sm text-muted-foreground outline-none transition-[background-color,box-shadow,color] duration-300 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                      "data-[state=active]:bg-background data-[state=active]:font-medium data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_2px_rgb(25_25_25/0.08),0_6px_16px_-10px_rgb(25_25_25/0.4)]",
                     )}
                   >
                     {x.label}
@@ -245,11 +253,18 @@ export default function TablaConsultaPage({
                 forceMount
                 className="pt-5 outline-none data-[state=inactive]:hidden"
               >
-                <RowsGrid table={t} onCountChange={refreshTable} />
-                {/* El probador vive junto a las filas: se prueba una condición y se ve de inmediato qué fila gana. */}
-                <div className="mt-10 border-t border-border pt-8">
-                  <TestPanel table={t} />
-                </div>
+                <RowsGrid table={t} onCountChange={refreshTable} highlightRowId={winner} />
+                <p className="mt-3 px-1 text-xs text-muted-foreground">Los cambios se guardan solos. Quien llena un formato nunca ve esta tabla.</p>
+                {/* La prueba completa (operadores y el porqué de cada fila) queda a la mano, plegada bajo la hoja. */}
+                <details className="group/details mt-8 rounded-[1.5rem] bg-background p-5 shadow-card [&_summary::-webkit-details-marker]:hidden">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    Prueba detallada, con operadores y el porqué de cada fila
+                    <ChevronDown className="size-4 text-muted-foreground transition-transform duration-300 group-open/details:rotate-180" aria-hidden />
+                  </summary>
+                  <div className="mt-5">
+                    <TestPanel table={t} />
+                  </div>
+                </details>
               </TabsPrimitive.Content>
               <TabsPrimitive.Content
                 value="columnas"

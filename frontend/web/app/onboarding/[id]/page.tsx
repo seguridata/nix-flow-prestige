@@ -376,7 +376,7 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
               </ul>
             </Panel>
 
-            <Panel title="Decisión de RH" emphasis note="Esta decisión la toma una persona y queda en la auditoría con su nombre.">
+            <Panel id="decision" title="Decisión de RH" emphasis note="Esta decisión la toma una persona y queda en la auditoría con su nombre.">
               {row.status === "HABILITADO" ? (
                 <div className="space-y-2 text-sm">
                   <p className="flex items-start gap-2 font-medium">
@@ -528,6 +528,7 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
 }
 
 function Panel({
+  id,
   title,
   aside,
   note,
@@ -535,6 +536,7 @@ function Panel({
   className,
   children,
 }: {
+  id?: string;
   title: string;
   aside?: React.ReactNode;
   note?: string;
@@ -544,7 +546,7 @@ function Panel({
   children: React.ReactNode;
 }) {
   return (
-    <section className={cn("rounded-lg border bg-background p-5", emphasis ? "border-2 border-foreground" : "border-border", className)}>
+    <section id={id} className={cn("scroll-mt-28 rounded-lg border bg-background p-5", emphasis ? "border-2 border-foreground" : "border-border", className)}>
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-base font-semibold">
           {emphasis ? <UserCheck className="size-4 shrink-0" aria-hidden /> : null}

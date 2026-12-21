@@ -86,3 +86,18 @@ export function remainingAfterSign(result: unknown): MethodRule {
   const steps = (result as { pendingSteps?: unknown } | null)?.pendingSteps;
   return Array.isArray(steps) ? (steps as MethodRule) : [];
 }
+
+/** ¿La regla pide este tipo de firma en alguna de sus firmas? (celda de la tabla del envío) */
+export function ruleHas(rule: MethodRule | null | undefined, method: SignatureMethod): boolean {
+  return (rule ?? []).some((step) => step.includes(method));
+}
+
+/**
+ * Marca o desmarca un tipo de firma desde la tabla del envío. Al marcarlo se agrega como una firma nueva al
+ * final; al desmarcarlo se quita de donde esté y se descartan las firmas que queden vacías.
+ */
+export function toggleRuleMethod(rule: MethodRule | null | undefined, method: SignatureMethod): MethodRule {
+  const steps = (rule ?? []).filter((s) => s.length > 0);
+  if (ruleHas(steps, method)) return steps.map((step) => step.filter((m) => m !== method)).filter((step) => step.length > 0);
+  return [...steps, [method]];
+}

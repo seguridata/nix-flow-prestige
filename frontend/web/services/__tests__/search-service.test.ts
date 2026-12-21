@@ -33,3 +33,16 @@ describe("search-service: edición del texto de búsqueda", () => {
     expect(weekValue("")).toBe("");
   });
 });
+
+describe("toggleListValue", () => {
+  it("agrega y quita valores de una lista sin tocar el resto", async () => {
+    const { toggleListValue, hasListValue } = await import("@/services/search-service");
+    const a = toggleListValue("contrato", "estado", "completada");
+    expect(a).toBe("contrato estado:completada");
+    const b = toggleListValue(a, "estado", "en-firma");
+    expect(b).toBe("contrato estado:completada,en-firma");
+    expect(hasListValue(b, "estado", "EN-FIRMA")).toBe(true);
+    expect(toggleListValue(b, "estado", "completada")).toBe("contrato estado:en-firma");
+    expect(toggleListValue("estado:completada", "estado", "completada")).toBe("");
+  });
+});

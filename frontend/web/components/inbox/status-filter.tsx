@@ -35,7 +35,7 @@ export function StatusFilter<T extends string>({
       <div
         role="group"
         aria-label={label}
-        className="inline-flex min-w-max items-center gap-1 rounded-xl border border-border/80 bg-muted/70 p-1 shadow-[inset_0_1px_2px_rgb(25_25_25/0.04)]"
+        className="inline-flex min-w-max items-center gap-0.5 rounded-full bg-foreground/[0.05] p-1"
       >
         {options.map((o) => {
           const active = o.id === value;
@@ -46,7 +46,7 @@ export function StatusFilter<T extends string>({
               aria-pressed={active}
               onClick={() => onChange(o.id)}
               className={cn(
-                "relative inline-flex min-h-10 items-center gap-2 rounded-lg px-3.5 text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                "relative inline-flex min-h-10 items-center gap-2 rounded-full px-4 text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
                 active ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -55,14 +55,14 @@ export function StatusFilter<T extends string>({
                   layoutId={plate}
                   aria-hidden
                   transition={reduce ? { duration: 0 } : { type: "spring", bounce: 0.15, duration: 0.35 }}
-                  className="absolute inset-0 rounded-lg border border-border/70 bg-background shadow-card"
+                  className="absolute inset-0 rounded-full bg-background shadow-[0_1px_2px_rgb(25_25_25/0.08),0_6px_16px_-10px_rgb(25_25_25/0.4)]"
                 />
               ) : null}
               <span className="relative">{o.label}</span>
               <span
                 className={cn(
-                  "relative min-w-5 rounded-md px-1.5 text-center text-xs tabular-nums leading-5",
-                  active ? "bg-foreground text-background" : "bg-background/70 text-muted-foreground",
+                  "relative min-w-4 text-center text-xs tabular-nums leading-5",
+                  active ? "font-semibold text-brand-green-ink" : "text-muted-foreground",
                 )}
               >
                 {o.count}

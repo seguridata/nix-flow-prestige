@@ -4,19 +4,22 @@ import Link from "next/link";
 import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { ArrowRight, Check, CircleDashed, FilePlus2, FileText, Pencil, Search } from "lucide-react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
+import { FilePlus2, FileText, Pencil, Search } from "lucide-react";
 
 import { TemplateDrafts } from "@/components/chat/template-drafts";
-import { DocumentIcon } from "@/components/drive/drive-icons";
 import { DeleteFormatButton } from "@/components/formats/delete-format-button";
 import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
+import { ExpedientesSubnav } from "@/components/layout/expedientes-subnav";
+import { FormatStage } from "@/components/formats/format-stage";
+import { PillCta, Tag } from "@/components/ui/pill-cta";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { plural } from "@/libs/drive";
-import { kindIconLabel, kindLabel } from "@/libs/format-steps";
+import { kindLabel } from "@/libs/format-steps";
+import { EASE_OUT } from "@/libs/motion";
 import { cn } from "@/libs/utils";
 import { useSession } from "@/store/session-store";
 import { fetchFormatsPage, type FormatSummary } from "@/services/formats-service";
@@ -58,130 +61,140 @@ function FormatosCatalog() {
     [loaded, category, query, flowKey],
   );
 
-  const drafts = isAdmin ? shown.filter((f) => !f.published) : [];
-  const published = isAdmin ? shown.filter((f) => f.published) : shown;
+  // Borradores primero para quien administra: son lo pendiente de terminar.
+  const ordered = useMemo(() => (isAdmin ? [...shown.filter((f) => !f.published), ...shown.filter((f) => f.published)] : shown), [shown, isAdmin]);
+  const [picked, setPicked] = useState(0);
+  const index = Math.min(picked, Math.max(0, ordered.length - 1));
+  const current = ordered[index];
+  const reduce = useReducedMotion();
+  const filterBy = (next: () => void) => {
+    next();
+    setPicked(0);
+  };
 
   return (
     <AppShell title="Formatos">
       <div className="mx-auto w-full min-w-0 max-w-6xl">
-      <PageHeader
-        title="Formatos"
-        description="Elige un formato, llena tus datos y se envía a quien corresponda."
-        actions={
-          isAdmin ? (
-            <Button asChild>
+        <ExpedientesSubnav />
+        <motion.header
+          initial={reduce ? false : { opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.6, ease: EASE_OUT }}
+          className="mb-8 mt-6 flex flex-wrap items-end justify-between gap-4"
+        >
+          <div className="max-w-2xl">
+            <h1 className="text-[clamp(2.1rem,4vw,3rem)] font-medium leading-[1.05] tracking-[-0.03em]">Formatos</h1>
+            <p className="mt-3 text-[17px] leading-relaxed text-muted-foreground">Elige la hoja que necesitas, llena tus datos y se envía a quien corresponda.</p>
+          </div>
+          {isAdmin ? (
+            <Button asChild variant="outline" className="rounded-full">
               <Link href={(flowKey ? `/formatos/nuevo?flow=${encodeURIComponent(flowKey)}` : "/formatos/nuevo") as never}>
                 <FilePlus2 /> Nuevo formato
               </Link>
             </Button>
-          ) : undefined
-        }
-      />
-      {flowKey ? (
-        <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-4" aria-label="Continuar con el flujo">
-          <div>
-            <h2 className="font-semibold">Elige el formato que usará este flujo</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Abre uno publicado para llenar los datos y enviar. Si aún no hay uno, crea su hoja digital.</p>
+          ) : null}
+        </motion.header>
+
+        {flowKey ? (
+          <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-foreground/[0.04] p-5" aria-label="Continuar con el flujo">
+            <div>
+              <h2 className="font-semibold">Elige el formato que usará este flujo</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Abre uno publicado para llenar los datos y enviar. Si aún no hay uno, crea su hoja digital.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild variant="outline" className="rounded-full">
+                <Link href={"/formatos" as never}>Todos los formatos</Link>
+              </Button>
+              {isAdmin ? (
+                <Button asChild className="rounded-full">
+                  <Link href={`/formatos/nuevo?flow=${encodeURIComponent(flowKey)}` as never}>Crear formato con este flujo</Link>
+                </Button>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
+        {isAdmin ? <TemplateDrafts hideWhenEmpty /> : null}
+
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative sm:w-72">
+            <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input className="h-11 rounded-full pl-10" aria-label="Buscar formato" placeholder="Buscar formato" value={query} onChange={(e) => filterBy(() => setQuery(e.target.value))} />
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline">
-              <Link href={"/formatos" as never}>Todos los formatos</Link>
+          {categories.length > 0 ? (
+            <div role="group" aria-label="Categorías" className="flex max-w-full gap-1 self-start overflow-x-auto rounded-full bg-foreground/[0.05] p-1 [scrollbar-width:none]">
+              {[null, ...categories].map((c) => (
+                <button
+                  key={c ?? "todas"}
+                  type="button"
+                  aria-pressed={category === c}
+                  onClick={() => filterBy(() => setCategory(c))}
+                  className="relative h-9 shrink-0 whitespace-nowrap rounded-full px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {category === c ? <motion.span layoutId="format-category" transition={{ duration: 0.4, ease: EASE_OUT }} className="absolute inset-0 rounded-full bg-background shadow-[0_1px_2px_rgb(25_25_25/0.08),0_0_0_1px_rgb(25_25_25/0.05)]" /> : null}
+                  <span className={cn("relative", category === c ? "font-medium" : "text-muted-foreground hover:text-foreground")}>{c ?? "Todos"}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {formats.isLoading ? (
+          <div className="space-y-6" aria-busy="true">
+            <Skeleton className="h-[400px] rounded-[2rem] sm:h-[470px]" />
+            <Skeleton className="h-40 rounded-[1.5rem]" />
+          </div>
+        ) : formats.isError && loaded.length === 0 ? (
+          <div role="alert" className="rounded-2xl bg-foreground/[0.04] p-5 text-sm">
+            No se pudieron cargar los formatos.{" "}
+            <Button variant="link" onClick={() => formats.refetch()}>
+              Reintentar
             </Button>
-            {isAdmin ? (
-              <Button asChild>
-                <Link href={`/formatos/nuevo?flow=${encodeURIComponent(flowKey)}` as never}>Crear formato con este flujo</Link>
+          </div>
+        ) : !current ? (
+          <EmptyState
+            icon={<FileText />}
+            title={loaded.length ? (formats.hasNextPage ? "No hay coincidencias entre los formatos cargados" : "Ningún formato coincide") : "Aún no hay formatos publicados"}
+            description={
+              loaded.length
+                ? "Prueba con otra palabra o quita la categoría elegida."
+                : isAdmin
+                  ? "Sube un PDF y marca dónde van los datos, o crea un formato digital sin PDF. Define la ruta de firmas y los adjuntos. Por ejemplo, un formato de vacaciones."
+                  : "Cuando el administrador publique un formato, lo verás aquí para llenarlo."
+            }
+            action={
+              isAdmin && !loaded.length ? (
+                <Button asChild>
+                  <Link href={"/formatos/nuevo" as never}>
+                    <FilePlus2 /> Nuevo formato
+                  </Link>
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="space-y-6">
+            <FormatStage formats={ordered} index={index} onIndex={setPicked} />
+            <AnimatePresence mode="wait" initial={false}>
+              <FormatDetail key={current.id} format={current} isAdmin={isAdmin} />
+            </AnimatePresence>
+          </div>
+        )}
+
+        {!formats.isLoading && loaded.length > 0 ? (
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+            <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+              {plural(shown.length, "formato visible", "formatos visibles")} entre {loaded.length} cargados.
+              {formats.hasNextPage ? " Hay más formatos por cargar; los filtros se aplican a los cargados." : " Has llegado al final del catálogo."}
+            </p>
+            {formats.hasNextPage ? (
+              <Button variant="outline" className="rounded-full" disabled={formats.isFetchingNextPage} onClick={() => formats.fetchNextPage()} aria-label="Cargar más formatos">
+                {formats.isFetchingNextPage ? "Cargando más…" : "Cargar más formatos"}
               </Button>
             ) : null}
-          </div>
-        </section>
-      ) : null}
-
-      {isAdmin ? <TemplateDrafts hideWhenEmpty /> : null}
-
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-        <div className="relative sm:w-72">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input className="pl-9" aria-label="Buscar formato" placeholder="Buscar formato" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-        {categories.length > 0 ? (
-          <div role="group" aria-label="Categorías" className="flex flex-wrap gap-1.5">
-            {[null, ...categories].map((c) => (
-              <button
-                key={c ?? "todas"}
-                type="button"
-                aria-pressed={category === c}
-                onClick={() => setCategory(c)}
-                className={cn(
-                  "inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  category === c ? "border-foreground bg-foreground font-medium text-background" : "border-border hover:bg-muted",
-                )}
-              >
-                {category === c ? <Check className="size-3.5" aria-hidden /> : null}
-                {c ?? "Todos"}
-              </button>
-            ))}
+            {formats.isFetchNextPageError ? <p role="alert" className="w-full text-sm">No se pudo cargar la siguiente página. Conservamos los formatos cargados; vuelve a pulsar Cargar más formatos para reintentar.</p> : null}
           </div>
         ) : null}
-      </div>
-
-      {formats.isLoading ? (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-40 rounded-lg" />
-          ))}
-        </div>
-      ) : formats.isError && loaded.length === 0 ? (
-        <div role="alert" className="rounded-lg border border-border p-5 text-sm">
-          No se pudieron cargar los formatos.{" "}
-          <Button variant="link" onClick={() => formats.refetch()}>
-            Reintentar
-          </Button>
-        </div>
-      ) : shown.length === 0 ? (
-        <EmptyState
-          icon={<FileText />}
-          title={loaded.length ? (formats.hasNextPage ? "No hay coincidencias entre los formatos cargados" : "Ningún formato coincide") : "Aún no hay formatos publicados"}
-          description={
-            loaded.length
-              ? "Prueba con otra palabra o quita la categoría elegida."
-              : isAdmin
-                ? "Sube un PDF y marca dónde van los datos, o crea un formato digital sin PDF. Define la ruta de firmas y los adjuntos. Por ejemplo, un formato de vacaciones."
-                : "Cuando el administrador publique un formato, lo verás aquí para llenarlo."
-          }
-          action={
-            isAdmin && !loaded.length ? (
-              <Button asChild>
-                <Link href={"/formatos/nuevo" as never}>
-                  <FilePlus2 /> Nuevo formato
-                </Link>
-              </Button>
-            ) : undefined
-          }
-        />
-      ) : (
-        <div className="space-y-10">
-          {isAdmin && drafts.length > 0 ? (
-            <FormatGroup title="Borradores" note="Aún no los ve nadie más. Termínalos y publícalos desde Editar." formats={drafts} isAdmin={isAdmin} />
-          ) : null}
-          {published.length > 0 ? (
-            <FormatGroup title={isAdmin ? "Publicados" : undefined} note={isAdmin ? "Disponibles para toda la organización." : undefined} formats={published} isAdmin={isAdmin} />
-          ) : null}
-        </div>
-      )}
-      {!formats.isLoading && loaded.length > 0 ? (
-        <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-          <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-            {plural(shown.length, "formato visible", "formatos visibles")} entre {loaded.length} cargados.
-            {formats.hasNextPage ? " Hay más formatos por cargar; los filtros se aplican a los cargados." : " Has llegado al final del catálogo."}
-          </p>
-          {formats.hasNextPage ? (
-            <Button variant="outline" disabled={formats.isFetchingNextPage} onClick={() => formats.fetchNextPage()} aria-label="Cargar más formatos">
-              {formats.isFetchingNextPage ? "Cargando más…" : "Cargar más formatos"}
-            </Button>
-          ) : null}
-          {formats.isFetchNextPageError ? <p role="alert" className="w-full text-sm">No se pudo cargar la siguiente página. Conservamos los formatos cargados; vuelve a pulsar Cargar más formatos para reintentar.</p> : null}
-        </div>
-      ) : null}
       </div>
     </AppShell>
   );
@@ -189,74 +202,58 @@ function FormatosCatalog() {
 
 export default function FormatosPage() { return <Suspense fallback={<div className="p-8">Cargando formatos…</div>}><FormatosContent /></Suspense>; }
 
-function FormatGroup({ title, note, formats, isAdmin }: { title?: string; note?: string; formats: FormatSummary[]; isAdmin: boolean }) {
+/** Lo que hay que saber del formato elegido antes de llenarlo, y su acción principal. */
+function FormatDetail({ format: f, isAdmin }: { format: FormatSummary; isAdmin: boolean }) {
+  const reduce = useReducedMotion();
+  const stats: [number, string, string][] = [
+    [f.fieldCount, "dato", "datos"],
+    [f.stepCount, "paso de firma", "pasos de firma"],
+    [f.attachmentCount ?? 0, "anexo", "anexos"],
+  ];
   return (
-    <section aria-label={title}>
-      {title ? (
-        <div className="mb-3">
-          <h2 className="text-lg font-semibold">
-            {title} <span className="font-normal tabular-nums text-muted-foreground">· {formats.length}</span>
-          </h2>
-          {note ? <p className="text-sm text-muted-foreground">{note}</p> : null}
-        </div>
-      ) : null}
-      <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {formats.map((f) => (
-          <FormatCard key={f.id} format={f} isAdmin={isAdmin} />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function FormatCard({ format: f, isAdmin }: { format: FormatSummary; isAdmin: boolean }) {
-  return (
-    <li
-      className={cn(
-        "flex flex-col rounded-xl border bg-background p-5 transition-colors hover:border-foreground/30",
-        f.published ? "border-foreground/20" : "border-dashed border-foreground/40",
-      )}
+    <motion.section
+      aria-label={`Formato ${f.name}`}
+      initial={reduce ? false : { opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={reduce ? undefined : { opacity: 0, y: -8 }}
+      transition={{ duration: 0.35, ease: EASE_OUT }}
+      className="grid gap-6 rounded-[1.5rem] bg-background p-6 shadow-[0_0_0_1px_rgb(25_25_25/0.06),0_18px_40px_-28px_rgb(25_25_25/0.25)] sm:p-8 lg:grid-cols-[1fr_auto] lg:items-end"
     >
-      <Link href={`/formatos/${f.id}` as never} className="group flex flex-1 flex-col gap-4 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <span className="flex items-start gap-4">
-          <DocumentIcon label={kindIconLabel(f.kind)} className="size-12 shrink-0" />
-          <span className="min-w-0 flex-1">
-            <span className="block text-base font-semibold leading-snug group-hover:underline">{f.name}</span>
-            {f.description ? <span className="mt-1 line-clamp-2 block text-sm text-foreground/70">{f.description}</span> : null}
-          </span>
-        </span>
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-foreground/70">
-          {!f.published ? (
-            <span className="inline-flex items-center gap-1 font-semibold text-foreground">
-              <CircleDashed className="size-3.5" aria-hidden /> Borrador
-            </span>
-          ) : null}
-          {f.category ? <span>{f.category}</span> : null}
-          <span>{kindLabel(f.kind)}</span>
-          <span className="tabular-nums">{plural(f.fieldCount, "dato", "datos")}</span>
-          <span className="tabular-nums">{plural(f.stepCount, "paso de firma", "pasos de firma")}</span>
-        </span>
-      </Link>
-      <div className="mt-5 flex items-center justify-between gap-3 border-t border-border pt-4">
-        <Link
-          href={`/formatos/${f.id}` as never}
-          className="inline-flex h-10 items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground outline-none transition-[filter] hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {f.published ? "Llenar" : "Abrir"} <ArrowRight className="size-4" aria-hidden />
-        </Link>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <Tag>{f.category ?? "General"}</Tag>
+          <Tag>{kindLabel(f.kind)}</Tag>
+          {!f.published ? <Tag tone="dark">Borrador</Tag> : null}
+        </div>
+        <h2 className="mt-3 text-2xl font-medium tracking-[-0.02em] sm:text-[1.75rem]">{f.name}</h2>
+        {f.description ? <p className="mt-2 max-w-[62ch] text-[15px] leading-relaxed text-muted-foreground">{f.description}</p> : null}
+        <dl className="mt-6 flex flex-wrap gap-x-10 gap-y-4">
+          {stats.map(([n, one, many]) => (
+            <div key={many}>
+              <dt className="text-[13px] text-muted-foreground">{n === 1 ? one : many}</dt>
+              <dd className="mt-0.5 text-2xl font-medium tabular-nums">{n}</dd>
+            </div>
+          ))}
+        </dl>
+        {!f.published ? <p className="mt-4 text-sm text-muted-foreground">Aún no lo ve nadie más. Termínalo y publícalo desde Editar.</p> : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 lg:justify-end">
         {isAdmin ? (
-          <div className="flex items-center gap-1">
+          <>
             <Link
               href={`/formatos/${f.id}/editar` as never}
               aria-label={`Editar ${f.name}`}
-              className="inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-foreground/80 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-11 items-center gap-1.5 rounded-full px-4 text-sm font-medium text-foreground/80 outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Pencil className="size-4" aria-hidden /> Editar
             </Link>
-            <DeleteFormatButton id={f.id} name={f.name} className="h-10 px-3" />
-          </div>
+            <DeleteFormatButton id={f.id} name={f.name} className="h-11 rounded-full px-4" />
+          </>
         ) : null}
+        <PillCta href={`/formatos/${f.id}`} label={`${f.published ? "Llenar este formato" : "Abrir borrador"}: ${f.name}`}>
+          {f.published ? "Llenar este formato" : "Abrir borrador"}
+        </PillCta>
       </div>
-    </li>
+    </motion.section>
   );
 }

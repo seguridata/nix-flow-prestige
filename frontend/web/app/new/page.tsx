@@ -6,11 +6,12 @@ import { useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import { Check, CircleDashed, FileText, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowRight, Check, CircleDashed, FileText, Plus, Trash2, Upload } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { EASE_OUT } from "@/libs/motion";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { RoutePanel, SentenceChip, SentenceRow, SortableSentenceList, type RouteStop } from "@/components/flow/sentence";
 import { SignerAutocomplete } from "@/components/new/signer-autocomplete";
 import { SignatureRecipe } from "@/components/new/signature-recipe";
+import { FirmasTable } from "@/components/new/firmas-table";
 import { describeSequence, ruleProblem, sequentialConflict, type MethodRule } from "@/libs/method-rule";
 import { cn } from "@/libs/utils";
 import { createCase } from "@/services/cases-service";
@@ -50,7 +52,23 @@ const formSchema = z.object({
 
 type FormValues = z.infer<typeof formSchema>;
 
-const STEPS = ["Documento", "Firmantes", "Firmas", "Revisar"] as const;
+const STEPS = ["Documento", "Quién firma", "Qué firma cada quien", "Revisar y enviar"] as const;
+
+/** Una pregunta grande por pantalla; el PDF se queda a la izquierda. */
+const QUESTIONS = [
+  { id: "paso-documento", title: "¿Qué vas a enviar?", sub: "Dale un título claro y adjunta el PDF." },
+  { id: "paso-firmantes", title: "¿Quién firma?", sub: "Lee el orden como una frase y toca cualquier recuadro para cambiarlo. Arrastra el número para cambiar el orden." },
+  { id: "paso-opciones", title: "¿Qué firma cada quien?", sub: "Marca en la tabla qué firmas hace cada persona. Quien firma verá una a la vez." },
+  { id: "paso-revisar", title: "¿Todo listo?", sub: "Al enviar, cada participante recibe su enlace de firma." },
+] as const;
+
+/** Color de cada persona en la hoja, en el orden en que firma. */
+const PERSON_TONES = [
+  "border-primary/60 bg-[#f1f7e4] [&_[data-dot]]:bg-primary [&_[data-dot]]:text-foreground",
+  "border-[#8b7fd6]/60 bg-[#efedfb] [&_[data-dot]]:bg-[#8b7fd6] [&_[data-dot]]:text-white",
+  "border-[#e0904a]/60 bg-[#fcefe4] [&_[data-dot]]:bg-[#e0904a] [&_[data-dot]]:text-white",
+  "border-[#4a9fd6]/60 bg-[#e6f2fb] [&_[data-dot]]:bg-[#4a9fd6] [&_[data-dot]]:text-white",
+];
 
 export default function NewSignatureRequestPage() {
   return (
@@ -65,7 +83,17 @@ function NewSignatureRequest() {
   const presetTemplate = useSearchParams().get("plantilla");
   const presetApplied = useRef(false);
   const [step, setStep] = useState(0);
+  const reduce = useReducedMotion();
   const [file, setFile] = useState<File | null>(null);
+  // Vista previa del PDF a la izquierda: un enlace local que se libera al cambiar de archivo.
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
+  const pickFile = (next: File | null) => {
+    setFile(next);
+    setFileUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return next ? URL.createObjectURL(next) : null;
+    });
+  };
   const [requirePasskey, setRequirePasskey] = useState(false);
   const [otpChannel, setOtpChannel] = useState<OtpChannel>("NONE");
   const [requireIdScan, setRequireIdScan] = useState(false);
@@ -281,6 +309,8 @@ function NewSignatureRequest() {
     },
   ];
 
+  const sheetPeople = (watchedSigners ?? []).map((signer) => signer?.name?.trim() || signer?.email?.trim() || "");
+
   const routeStops: RouteStop[] = [
     { title: "Subes el documento", sub: file ? file.name : title.trim() || undefined },
     ...(watchedSigners ?? []).map((signer, i) => ({
@@ -292,39 +322,24 @@ function NewSignatureRequest() {
 
   return (
     <AppShell title="Enviar documento">
-      <div className="mx-auto w-full max-w-5xl">
-      <PageHeader
-        back={{ href: "/inbox?ver=enviados", label: "Bandeja" }}
-        title="Enviar documento a firma"
-        description="El documento, quién firma, cómo se firma y una última revisión."
-      />
+      <div className="mx-auto w-full max-w-[1400px]">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <h1 className="text-[1.75rem] font-medium tracking-[-0.025em]">Enviar a firma</h1>
+          <StepBar step={step} onGo={setStep} />
+        </div>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10">
+        <PdfSheet file={file} url={fileUrl} people={sheetPeople} className="order-2" />
 
-      <div className="mb-10">
-        <ol aria-label="Pasos para enviar" className="flex items-center gap-3">
-          {STEPS.map((label, index) => (
-            <li key={label} className="flex flex-1 items-center gap-3 last:flex-none" aria-current={index === step ? "step" : undefined}>
-              <span
-                aria-hidden
-                className={cn(
-                  "flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
-                  index <= step ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
-                )}
-              >
-                {index + 1}
-              </span>
-              <span className={cn("text-sm font-medium", index === step ? "text-foreground" : "text-muted-foreground")}>
-                {label}
-                {index < step ? <span className="sr-only"> (completado)</span> : null}
-              </span>
-              {index < STEPS.length - 1 ? <span aria-hidden className="mx-1 h-px flex-1 bg-border" /> : null}
-            </li>
-          ))}
-        </ol>
-      </div>
+        <div className="order-1 min-w-0">
+        {file ? (
+          <p className="mt-5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#eaf5d0] px-3 py-1 text-xs font-medium text-brand-green-ink">
+            <Check className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{file.name}</span>
+          </p>
+        ) : null}
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <form
-          className="mx-auto w-full max-w-2xl min-w-0 space-y-8 lg:mx-0"
+          className="mt-5 w-full min-w-0 space-y-8"
           onSubmit={(e) => {
             // Enter en un paso intermedio avanza; solo el último paso envía.
             if (step < last) {
@@ -335,14 +350,17 @@ function NewSignatureRequest() {
             void form.handleSubmit(onSubmit)(e);
           }}
         >
+          <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={step}
+            initial={reduce ? false : { opacity: 0, x: 18 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={reduce ? undefined : { opacity: 0, x: -18 }}
+            transition={{ duration: 0.32, ease: EASE_OUT }}
+          >
           {step === 0 ? (
             <section aria-labelledby="paso-documento" className="space-y-6">
-              <div>
-                <h2 id="paso-documento" className="text-xl font-semibold">
-                  ¿Qué documento vas a enviar a firmar?
-                </h2>
-                <p className="mt-1 text-sm text-muted-foreground">Dale un título claro y adjunta el PDF.</p>
-              </div>
+              <QuestionHead n={0} />
 
               <Field label="Título del documento" htmlFor="title" error={form.formState.errors.title?.message}>
                 <Input id="title" placeholder="Contrato de arrendamiento - Sucursal Polanco" aria-invalid={!!form.formState.errors.title} {...form.register("title")} />
@@ -353,14 +371,14 @@ function NewSignatureRequest() {
                 <label
                   htmlFor="pdf-upload"
                   className={cn(
-                    "flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed px-6 py-10 text-center transition-colors focus-within:ring-2 focus-within:ring-ring",
+                    "flex cursor-pointer flex-col items-center gap-2 rounded-[1.25rem] border border-dashed px-6 py-12 text-center transition-colors focus-within:ring-2 focus-within:ring-ring",
                     file ? "border-foreground/40 bg-background" : "border-border bg-muted/40 hover:bg-muted",
                   )}
                 >
                   {file ? <FileText className="size-6" strokeWidth={1.5} aria-hidden /> : <Upload className="size-6 text-muted-foreground" strokeWidth={1.5} aria-hidden />}
                   <span className="text-sm font-medium break-all">{file ? file.name : "Arrastra el PDF aquí o haz clic para elegirlo"}</span>
                   <span className="text-xs text-muted-foreground">{file ? "Haz clic para cambiarlo" : "Solo archivos .pdf"}</span>
-                  <input id="pdf-upload" type="file" accept="application/pdf" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+                  <input id="pdf-upload" type="file" accept="application/pdf" className="sr-only" onChange={(e) => pickFile(e.target.files?.[0] ?? null)} />
                 </label>
               </div>
             </section>
@@ -368,14 +386,7 @@ function NewSignatureRequest() {
 
           {step === 1 ? (
             <section aria-labelledby="paso-firmantes" className="space-y-6">
-              <div>
-                <h2 id="paso-firmantes" className="text-xl font-semibold">
-                  ¿Quién debe firmar o revisar este documento?
-                </h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Lee el orden como una frase y toca cualquier recuadro para cambiarlo. Arrastra el número para cambiar el orden.
-                </p>
-              </div>
+              <QuestionHead n={1} />
 
               <p className="rounded-2xl border border-border bg-muted/60 p-4 text-base leading-[2.25] sm:p-5 sm:text-lg">
                 Firman{" "}
@@ -485,14 +496,7 @@ function NewSignatureRequest() {
 
           {step === 2 ? (
             <section aria-labelledby="paso-opciones" className="space-y-8">
-              <div>
-                <h2 id="paso-opciones" className="text-xl font-semibold">
-                  ¿Cómo se va a firmar?
-                </h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Arma las firmas en el orden en que se harán. El firmante verá una a la vez, nunca todas juntas.
-                </p>
-              </div>
+              <QuestionHead n={2} />
 
               {templates.length ? (
                 <Field
@@ -513,11 +517,38 @@ function NewSignatureRequest() {
               ) : null}
 
               <section aria-labelledby="lbl-firmas" className="space-y-4">
+                <div>
+                  <h3 id="lbl-firmas" className="text-base font-semibold">
+                    Firmas de cada persona
+                  </h3>
+                  <p className="text-sm text-muted-foreground">Marca los tipos de firma que hará cada quien. Firmará en el orden en que los marques.</p>
+                </div>
+                <FirmasTable
+                  methods={available}
+                  rows={fields.map((f, i) => ({
+                    id: f.id,
+                    name: watchedSigners?.[i]?.name?.trim() || watchedSigners?.[i]?.email?.trim() || `Participante ${i + 1}`,
+                    role: watchedSigners?.[i]?.role ?? "FIRMANTE",
+                    rule: ruleOf(f.id),
+                  }))}
+                  onChange={(id, rule) => {
+                    if (sameRule) {
+                      // Al tocar la tabla cada persona queda con su propia receta, partiendo de la común.
+                      setSignerRules({ ...Object.fromEntries(fields.map((f) => [f.id, sharedRule])), [id]: rule });
+                      setSameRule(false);
+                      return;
+                    }
+                    setSignerRules((prev) => ({ ...prev, [id]: rule }));
+                  }}
+                />
+                <details className="group/adv rounded-[1.25rem] bg-foreground/[0.03] px-5 py-4">
+                  <summary className="cursor-pointer list-none text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                    Ajustar el orden o dar a elegir entre dos tipos
+                  </summary>
+              <div className="space-y-4 pt-4">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>
-                    <h3 id="lbl-firmas" className="text-base font-semibold">
-                      Firmas
-                    </h3>
+                    <h3 className="text-base font-semibold">Orden y alternativas</h3>
                     <p className="text-sm text-muted-foreground">
                       {fields.length > 1 ? "¿Todos firman igual?" : "Qué hará el firmante, en orden."}
                     </p>
@@ -579,6 +610,8 @@ function NewSignatureRequest() {
                     })}
                   </ul>
                 )}
+              </div>
+                </details>
               </section>
 
               <section aria-labelledby="lbl-verificacion" className="space-y-4 border-t border-border pt-8">
@@ -591,7 +624,7 @@ function NewSignatureRequest() {
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-background p-4">
+                <div className="flex items-center justify-between gap-4 rounded-[1.25rem] bg-background p-4 shadow-card">
                   <div>
                     <p id="lbl-passkey" className="text-sm font-medium">
                       Passkey
@@ -613,7 +646,7 @@ function NewSignatureRequest() {
                 <SlaInput id="sla" hours={slaHours} onChange={setSlaHours} />
               </Field>
 
-              <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-4">
+              <div className="space-y-3 rounded-[1.25rem] bg-foreground/[0.04] p-5">
                 <Field label="Guardar esta configuración como plantilla" htmlFor="template-name" optional hint="La próxima vez podrás partir de ella.">
                   <Input id="template-name" placeholder="Nombre de la plantilla" value={templateName} onChange={(event) => setTemplateName(event.target.value)} />
                 </Field>
@@ -626,12 +659,7 @@ function NewSignatureRequest() {
 
           {step === last ? (
             <section aria-labelledby="paso-revisar" className="space-y-6">
-              <div>
-                <h2 id="paso-revisar" className="text-xl font-semibold">
-                  Revisa antes de enviar
-                </h2>
-                <p className="mt-1 text-sm text-muted-foreground">Al enviar, cada participante recibe su enlace de firma.</p>
-              </div>
+              <QuestionHead n={3} />
               <SummaryList items={summary} onEdit={setStep} editable />
               {!summary.every((i) => i.done) ? (
                 <p role="alert" className="flex items-start gap-2 text-sm">
@@ -641,36 +669,167 @@ function NewSignatureRequest() {
             </section>
           ) : null}
 
-          <div className="flex items-center justify-between gap-3 border-t border-border pt-6">
-            <Button type="button" variant="ghost" onClick={() => setStep((s) => Math.max(s - 1, 0))} disabled={step === 0}>
-              Atrás
-            </Button>
+          </motion.div>
+          </AnimatePresence>
+
+          {step === last ? <RoutePanel stops={routeStops} /> : null}
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-2">
             {step < last ? (
-              <Button type="button" onClick={goNext}>
+              <button type="button" onClick={goNext} className={CTA}>
                 Continuar
-              </Button>
+                <span aria-hidden className={CTA_DOT}>
+                  <ArrowRight className="size-4" />
+                </span>
+              </button>
             ) : (
-              <Button type="submit" size="lg" disabled={submitting || !summary.every((i) => i.done)}>
+              <button type="submit" disabled={submitting || !summary.every((i) => i.done)} className={CTA}>
                 {submitting ? "Enviando…" : "Enviar a firmar"}
-              </Button>
+                <span aria-hidden className={CTA_DOT}>
+                  <ArrowRight className="size-4" />
+                </span>
+              </button>
             )}
+            {step > 0 ? (
+              <button
+                type="button"
+                onClick={() => setStep((s) => Math.max(s - 1, 0))}
+                className="text-sm font-medium text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground"
+              >
+                Atrás
+              </button>
+            ) : null}
+            {step < last ? <span className="ml-auto hidden text-sm text-muted-foreground sm:block">Enter para seguir</span> : null}
           </div>
         </form>
-
-        {step < last ? (
-          <aside aria-label="Resumen del envío" className="hidden lg:block">
-            <div className="sticky top-20 rounded-2xl bg-secondary p-6 text-secondary-foreground">
-              <h2 className="mb-4 text-lg font-semibold">Resumen</h2>
-              <SummaryList items={summary} dark />
-            </div>
-          </aside>
-        ) : (
-          <RoutePanel stops={routeStops} className="lg:sticky lg:top-20 lg:self-start" />
-        )}
+        </div>
       </div>
       </div>
     </AppShell>
   );
+}
+
+const CTA =
+  "group/cta inline-flex h-12 items-center gap-3 rounded-full bg-foreground pl-5 pr-1.5 text-[15px] font-medium text-background transition-transform active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40";
+const CTA_DOT =
+  "flex size-9 items-center justify-center rounded-full bg-primary text-foreground transition-transform duration-300 group-hover/cta:translate-x-0.5";
+
+/** Barra carbón con los cuatro pasos: los hechos se pueden volver a abrir; el actual va en verde. */
+function StepBar({ step, onGo }: { step: number; onGo: (n: number) => void }) {
+  const reduce = useReducedMotion();
+  return (
+    <nav aria-label="Pasos para enviar" className="max-w-full overflow-x-auto">
+      <ol className="flex w-max items-center gap-1 rounded-full bg-foreground p-1.5">
+        {STEPS.map((label, i) => {
+          const state = i < step ? "done" : i === step ? "now" : "todo";
+          return (
+            <li key={label} className="relative">
+              {state === "now" ? (
+                <motion.span
+                  layoutId="envio-paso"
+                  aria-hidden
+                  className="absolute inset-0 rounded-full bg-primary"
+                  transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 380, damping: 32 }}
+                />
+              ) : null}
+              <button
+                type="button"
+                disabled={state !== "done"}
+                onClick={() => onGo(i)}
+                aria-current={state === "now" ? "step" : undefined}
+                className={cn(
+                  "relative flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary",
+                  state === "now" && "text-foreground",
+                  state === "done" && "text-background hover:text-primary",
+                  state === "todo" && "text-background/45",
+                )}
+              >
+                {state === "done" ? <Check className="size-3.5" strokeWidth={2.6} aria-hidden /> : <span className="text-xs opacity-70">{i + 1}</span>}
+                <span className={cn(state !== "now" && "hidden md:inline")}>{label}</span>
+                {state === "done" ? <span className="sr-only">(completado, volver a abrir)</span> : null}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/** La pregunta del paso, en grande. */
+function QuestionHead({ n }: { n: number }) {
+  const q = QUESTIONS[n]!;
+  return (
+    <div className="mb-7">
+      <p className="text-sm font-medium text-brand-green-ink">
+        Paso {n + 1} de {QUESTIONS.length}
+      </p>
+      <h2 id={q.id} className="mt-2 text-[clamp(2rem,4vw,3rem)] font-medium leading-[1.05] tracking-[-0.035em]">
+        {q.title}
+      </h2>
+      <p className="mt-3 max-w-[56ch] text-[15px] leading-relaxed text-muted-foreground">{q.sub}</p>
+    </div>
+  );
+}
+
+/** El PDF fijo a un lado mientras se responde; abajo, quién firma, con su color. */
+function PdfSheet({ file, url, people, className }: { file: File | null; url: string | null; people: string[]; className?: string }) {
+  // Cada persona conserva su color por su lugar en el orden, aunque otra aún no tenga nombre.
+  const named = people.map((who, i) => ({ who, i })).filter((p) => p.who);
+  return (
+    <aside aria-label="Documento" className={cn("lg:sticky lg:top-24 lg:self-start", className)}>
+      <div className="rounded-[1.75rem] bg-foreground/[0.04] p-1.5">
+        <div className="overflow-hidden rounded-[calc(1.75rem-0.375rem)] bg-background shadow-card">
+          <div className="flex items-center justify-between gap-3 px-5 py-3.5 text-sm">
+            <span className="truncate text-muted-foreground">{file ? file.name : "Tu documento"}</span>
+            <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </div>
+          {url ? (
+            <object data={url} type="application/pdf" aria-label={`Vista previa de ${file?.name ?? "el documento"}`} className="block h-[40vh] w-full bg-muted lg:h-[58vh]">
+              <p className="p-5 text-sm text-muted-foreground">Tu navegador no muestra el PDF aquí, pero ya está adjunto.</p>
+            </object>
+          ) : (
+            <div className="flex h-[24vh] flex-col items-center justify-center gap-3 bg-foreground/[0.02] px-6 text-center lg:h-[58vh]">
+              <span className="flex size-12 items-center justify-center rounded-full bg-background shadow-card">
+                <Upload className="size-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+              </span>
+              <p className="max-w-[28ch] text-sm text-muted-foreground">Aquí verás el PDF en cuanto lo adjuntes.</p>
+            </div>
+          )}
+          {named.length ? (
+            <div className="space-y-2.5 px-5 py-4">
+              <p className="text-xs text-muted-foreground">Quién firma este documento</p>
+              <ul className="flex flex-wrap gap-2">
+                <AnimatePresence initial={false}>
+                  {named.map(({ who, i }) => (
+                    <motion.li
+                      key={`${i}-${who}`}
+                      layout
+                      initial={{ opacity: 0, scale: 0.92 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.92 }}
+                      transition={{ duration: 0.25, ease: EASE_OUT }}
+                      className={cn("inline-flex h-9 items-center gap-2 rounded-xl border pl-1.5 pr-3 text-sm font-medium", PERSON_TONES[i % PERSON_TONES.length])}
+                    >
+                      <span data-dot className="flex size-6 items-center justify-center rounded-full text-[10px] font-semibold">
+                        {initialsOf(who)}
+                      </span>
+                      Firma de {who.split(/\s+/)[0]}
+                    </motion.li>
+                  ))}
+                </AnimatePresence>
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function initialsOf(text: string) {
+  const parts = text.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "")).toLocaleUpperCase("es-MX") || "?";
 }
 
 interface SummaryItem {
