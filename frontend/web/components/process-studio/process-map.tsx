@@ -31,9 +31,9 @@ export interface MapEdge {
   conditional: boolean;
 }
 
-const W = 164;
+const W = 140;
 const H = 64;
-const GAP_X = 56;
+const GAP_X = 36;
 const GAP_Y = 36;
 const PAD = 40;
 
@@ -250,12 +250,12 @@ export function ProcessMap({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const fit = room ? Math.max(0.8, Math.min(1, room / width)) : 1;
+  const fit = room ? Math.max(0.75, Math.min(1, room / width)) : 1;
   const zoom = manual ?? fit;
   const setZoom = (f: (z: number) => number) => setManual(f(zoom));
   const byId = new Map(nodes.map((n) => [n.id, n]));
   return (
-    <div className="relative flex min-h-72 flex-col justify-center overflow-hidden rounded-[1.75rem] bg-background [background-image:radial-gradient(rgb(25_25_25/0.12)_1px,transparent_1px)] [background-size:22px_22px]">
+    <div className="relative flex h-full min-h-72 flex-col justify-center overflow-hidden rounded-[1.75rem] bg-background [background-image:radial-gradient(rgb(25_25_25/0.12)_1px,transparent_1px)] [background-size:22px_22px]">
       <div ref={box} className="overflow-auto pb-12" style={{ maxHeight: 560 }}>
         <div
           className="mx-auto"

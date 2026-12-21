@@ -223,7 +223,7 @@ export default function ProcessPage() {
   );
   return (
     <AppShell title="Procesos de gastos">
-      <main className="mx-auto w-full min-w-0 max-w-6xl pt-2 selection:bg-primary/25">
+      <main className="mx-auto w-full min-w-0 max-w-[1280px] pt-2 selection:bg-primary/25">
         {!admin ? (
           <>
             <PageHeader
@@ -723,7 +723,7 @@ function StepInspector({
   return (
     <aside
       aria-label="Paso elegido"
-      className="relative overflow-hidden rounded-[1.75rem] bg-foreground p-6 text-background"
+      className="relative flex flex-col overflow-hidden rounded-[1.75rem] bg-foreground p-6 text-background"
     >
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
@@ -737,7 +737,7 @@ function StepInspector({
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-background/55">
-                  Paso {index + 1} de {flow.steps.length}
+                  Pieza elegida · paso {index + 1} de {flow.steps.length}
                 </p>
               </div>
               <label className="mt-2 block lg:max-w-xl">
@@ -749,7 +749,7 @@ function StepInspector({
                   className="w-full rounded-xl bg-transparent px-0 py-1 text-[22px] font-semibold tracking-[-0.015em] outline-none transition-colors focus-visible:bg-background/[0.06] focus-visible:px-2"
                 />
               </label>
-              <dl className="mt-5 grid gap-4 text-sm lg:grid-cols-3">
+              <dl className="mt-5 grid gap-4 text-sm lg:grid-cols-3 xl:grid-cols-1">
                 <div>
                   <dt className="text-xs text-background/55">Quién responde</dt>
                   <dd className="mt-1.5 rounded-xl bg-background/[0.07] px-3.5 py-2.5">
@@ -828,7 +828,7 @@ function StepInspector({
           )}
         </motion.div>
       </AnimatePresence>
-      <p className="mt-6 flex items-center gap-2 border-t border-background/10 pt-4 text-xs text-background/55">
+      <p className="mt-6 flex items-center gap-2 border-t border-background/10 pt-4 text-xs text-background/55 xl:mt-auto">
         <Check className="size-3.5 text-primary" aria-hidden />
         {flow.order === "PARALELO"
           ? "Todos reciben la solicitud a la vez."
@@ -1218,7 +1218,7 @@ function ProcessDetail({
                     </Button>
                   )}
                 </div>
-                <div className="mb-8 grid gap-4">
+                <div className="mb-8 grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
                   <ProcessMap
                     flow={draft}
                     selected={picked}
