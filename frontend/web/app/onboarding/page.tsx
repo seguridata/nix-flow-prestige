@@ -1,85 +1,133 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, CircleCheck, CircleX, MoreHorizontal, Pencil, Search, Trash2, UserPlus, UserRoundCheck } from "lucide-react";
-import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
+import { motion, useReducedMotion } from "motion/react";
+import { Search, UserPlus, UserRoundCheck } from "lucide-react";
 
 import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
-import { StatusBadge } from "@/components/documents/status-badge";
-import { DeleteOnboardingDialog, EditOnboardingDialog, canDeleteOnboarding } from "@/components/onboarding/edit-onboarding-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dossier } from "@/components/onboarding/dossier";
+import { DeleteOnboardingDialog, EditOnboardingDialog, ONBOARDING_KIND_TEXT } from "@/components/onboarding/edit-onboarding-dialog";
+import { NewCasePalette } from "@/components/onboarding/new-case-palette";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Tag } from "@/components/ui/pill-cta";
 import { Skeleton } from "@/components/ui/skeleton";
-import { groupOnboarding, hasConsent, isClosed, nextAction, onboardingSteps, type OnboardingCaseView } from "@/libs/onboarding-flow";
+import { EASE_OUT } from "@/libs/motion";
+import { groupOnboarding, initials, queueTag, type OnboardingCaseView } from "@/libs/onboarding-flow";
 import { cn } from "@/libs/utils";
 import { apiClient } from "@/services/api-client";
-import { buildOnboardingCreatePayload } from "@/services/payloads";
 
-const KIND_TEXT: Record<string, string> = { EMPLEADO: "Empleado", PROVEEDOR: "Proveedor", CLIENTE: "Cliente" };
+const fold = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Búsqueda local por nombre, correo, usuario, CURP o RFC, sin distinguir mayúsculas ni acentos. */
+function filterOnboarding(rows: OnboardingCaseView[], q: string): OnboardingCaseView[] {
+  const needle = fold(q.trim());
+  if (!needle) return rows;
+  return rows.filter((r) => [r.fullName, r.email, r.username, r.curp, r.rfc].some((v) => v && fold(v).includes(needle)));
+}
 
 export default function OnboardingListPage() {
-  const [open, setOpen] = useState(false);
+  const router = useRouter();
+  const reduce = useReducedMotion();
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [pickedId, setPickedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<OnboardingCaseView | null>(null);
   const [deleting, setDeleting] = useState<OnboardingCaseView | null>(null);
   const list = useQuery({
     queryKey: ["onboarding"],
     queryFn: () => apiClient.get<OnboardingCaseView[]>("/onboarding"),
   });
-  const visible = filterOnboarding(list.data ?? [], search);
-  const groups = groupOnboarding(visible);
+
+  const groups = useMemo(() => groupOnboarding(filterOnboarding(list.data ?? [], search)), [list.data, search]);
+  const sections = [
+    { id: "action", title: "Por atender primero", rows: groups.action },
+    { id: "capture", title: "En captura", rows: groups.capture },
+    { id: "closed", title: "Cerradas", rows: groups.closed },
+  ].filter((s) => s.rows.length > 0);
+  const ordered = sections.flatMap((s) => s.rows);
+  const selected = ordered.find((r) => r.id === pickedId) ?? ordered[0] ?? null;
   const empty = list.isSuccess && (list.data?.length ?? 0) === 0;
-  const rowActions: RowActions = { onEdit: setEditing, onDelete: setDeleting };
+  const pending = groups.action.length;
+
+  // En pantallas angostas no hay expediente al lado: tocar a la persona abre su alta completa.
+  const pick = (row: OnboardingCaseView) => {
+    if (typeof window.matchMedia === "function" && !window.matchMedia("(min-width: 1024px)").matches) {
+      router.push(`/onboarding/${row.id}` as Route);
+      return;
+    }
+    setPickedId(row.id);
+  };
+
+  // N abre la nueva alta (Ctrl K ya es la búsqueda general); J y K recorren la fila de quién sigue.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      if (e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        setPaletteOpen(true);
+        return;
+      }
+      if (!ordered.length || (e.key !== "j" && e.key !== "J" && e.key !== "k" && e.key !== "K")) return;
+      const i = selected ? ordered.findIndex((r) => r.id === selected.id) : -1;
+      const next = ordered[Math.max(0, Math.min(ordered.length - 1, i + (e.key.toLowerCase() === "j" ? 1 : -1)))];
+      if (!next) return;
+      e.preventDefault();
+      setPickedId(next.id);
+      document.querySelector<HTMLElement>(`[data-queue-row="${next.id}"]`)?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ordered, selected]);
+
+  const description = list.isLoading
+    ? "Cargando las altas…"
+    : pending > 0
+      ? `${pending === 1 ? "Una persona espera" : `${pending} personas esperan`} tu decisión. Van primero en la fila.`
+      : "Antes de firmar, cada persona deja su consentimiento, su INE y una prueba de vida. RH revisa y decide.";
 
   return (
     <AppShell title="Altas de identidad">
-      <div className="mx-auto max-w-4xl">
-        <PageHeader
-          title="Altas de identidad"
-          description={
-            list.isLoading
-              ? "Cargando las altas…"
-              : groups.action.length > 0
-                ? `${groups.action.length === 1 ? "1 alta espera" : `${groups.action.length} altas esperan`} tu decisión. Van primero.`
-                : "Antes de firmar, cada persona deja su consentimiento, su INE y una prueba de vida. RH revisa y decide si se habilita; esa decisión queda en la auditoría."
-          }
-          actions={
-            <Button onClick={() => setOpen(true)}>
-              <UserPlus /> Nueva alta
-            </Button>
-          }
-        />
+      <div className="mx-auto max-w-[1280px]">
+        <motion.header
+          initial={reduce ? false : { opacity: 0, y: 14, filter: "blur(6px)" }}
+          animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+          transition={{ duration: 0.8, ease: EASE_OUT }}
+          className="flex flex-wrap items-end justify-between gap-6 pb-7 pt-4 sm:pt-8"
+        >
+          <div className="min-w-0">
+            <h1 className="text-[clamp(2.1rem,4vw,3rem)] font-medium leading-[1.05] tracking-[-0.03em]">Altas de identidad</h1>
+            <p className="mt-3 max-w-[60ch] text-pretty text-[17px] leading-relaxed text-muted-foreground">{description}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="group/new inline-flex h-12 items-center gap-3 rounded-full bg-foreground pl-5 pr-2 text-sm font-medium text-background outline-none transition-[background-color,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-[#2a2a2a] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.98]"
+          >
+            <UserPlus className="size-4" aria-hidden />
+            Nueva alta
+            <kbd className="hidden size-7 place-items-center rounded-full bg-white/10 font-sans text-xs text-white/70 transition-colors group-hover/new:bg-primary group-hover/new:text-primary-foreground sm:grid">
+              N
+            </kbd>
+          </button>
+        </motion.header>
 
         {list.isLoading ? (
-          <div className="space-y-3" aria-busy aria-label="Cargando altas">
-            <div className="rounded-lg border-2 border-border p-5">
-              <Skeleton className="h-5 w-1/3" />
-              <Skeleton className="mt-3 h-4 w-1/2" />
-            </div>
-            <div className="divide-y divide-border rounded-lg border border-border">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="flex items-center gap-4 px-4 py-4">
-                  <div className="flex-1 space-y-2">
-                    <Skeleton className="h-4 w-1/3" />
-                    <Skeleton className="h-3 w-1/2" />
-                  </div>
-                  <Skeleton className="h-6 w-24 rounded-full" />
-                </div>
+          <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]" aria-busy aria-label="Cargando altas">
+            <div className="space-y-2">
+              {[0, 1, 2, 3].map((i) => (
+                <Skeleton key={i} className="h-16 w-full rounded-2xl" />
               ))}
             </div>
+            <Skeleton className="hidden h-[520px] rounded-[28px] lg:block" />
           </div>
         ) : list.isError ? (
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-5 text-sm">
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[22px] bg-foreground/[0.03] p-5 text-sm">
             <span>No se pudieron cargar las altas.</span>
             <Button size="sm" variant="outline" onClick={() => list.refetch()}>
               Reintentar
@@ -91,299 +139,136 @@ export default function OnboardingListPage() {
             title="Todavía no hay altas"
             description="Inicia una para que una persona pueda firmar con identidad verificada. Te guiaremos con el consentimiento, la INE y la prueba de vida."
             action={
-              <Button onClick={() => setOpen(true)}>
+              <Button onClick={() => setPaletteOpen(true)}>
                 <UserPlus /> Nueva alta
               </Button>
             }
           />
         ) : (
-          <>
-            {(list.data?.length ?? 0) > 5 ? (
-              <div className="relative mb-6 max-w-sm">
-                <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+            <aside aria-label="Fila de altas" className="min-w-0 lg:sticky lg:top-24">
+              <label className="relative mb-4 block">
+                <span className="sr-only">Buscar altas</span>
+                <Search aria-hidden className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <input
                   type="search"
-                  aria-label="Buscar altas"
-                  className="pl-9"
-                  placeholder="Nombre, correo, usuario, CURP o RFC"
+                  className="h-11 w-full rounded-full bg-foreground/[0.04] pl-10 pr-4 text-sm outline-none ring-1 ring-transparent transition-shadow placeholder:text-muted-foreground focus:bg-card focus:ring-foreground/15"
+                  placeholder="Nombre, correo, CURP o RFC"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
-              </div>
-            ) : null}
-            {visible.length === 0 ? (
-              <EmptyState icon={<Search />} title="Ninguna alta coincide" description="Prueba con otra parte del nombre, el correo o el usuario." />
-            ) : (
-              <div className="space-y-9">
-                <Group title="Requieren tu decisión" rows={groups.action} actions={rowActions} emphasis />
-                <Group title="En captura" rows={groups.capture} actions={rowActions} />
-                <Group title="Cerradas" rows={groups.closed} actions={rowActions} />
-              </div>
-            )}
-          </>
+              </label>
+              {sections.length === 0 ? (
+                <p className="px-2 py-6 text-sm text-muted-foreground">Ninguna alta coincide con «{search}».</p>
+              ) : (
+                <div className="space-y-6">
+                  {sections.map((s, si) => (
+                    <section key={s.id} aria-label={s.title}>
+                      <h2 className="mb-2 flex items-baseline gap-2 px-2 text-sm font-medium text-muted-foreground">
+                        {s.title}
+                        <span className="tabular-nums">{s.rows.length}</span>
+                      </h2>
+                      <ul className="space-y-1">
+                        {s.rows.map((row, i) => (
+                          <QueueRow
+                            key={row.id}
+                            row={row}
+                            active={selected?.id === row.id}
+                            onPick={pick}
+                            delay={reduce ? 0 : 0.1 + (si * 3 + i) * 0.035}
+                          />
+                        ))}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </aside>
+
+            <div className="hidden min-w-0 lg:block">
+              {selected ? (
+                <Dossier key={selected.id} row={selected} onEdit={setEditing} onDelete={setDeleting} />
+              ) : (
+                <p className="rounded-[28px] bg-foreground/[0.03] p-10 text-sm text-muted-foreground">Elige a una persona para ver su expediente.</p>
+              )}
+            </div>
+          </div>
         )}
       </div>
 
-      <NewCaseDialog open={open} onOpenChange={setOpen} />
+      <NewCasePalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        existing={list.data ?? []}
+        onPick={(row) => {
+          setSearch("");
+          pick(row);
+        }}
+      />
       {editing ? <EditOnboardingDialog key={editing.id} row={editing} open onOpenChange={(o) => !o && setEditing(null)} /> : null}
       {deleting ? <DeleteOnboardingDialog key={deleting.id} row={deleting} open onOpenChange={(o) => !o && setDeleting(null)} /> : null}
     </AppShell>
   );
 }
 
-interface RowActions {
-  onEdit: (row: OnboardingCaseView) => void;
-  onDelete: (row: OnboardingCaseView) => void;
-}
-
-const fold = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-
-/** Búsqueda local por nombre, correo, usuario, CURP o RFC, sin distinguir mayúsculas ni acentos. */
-function filterOnboarding(rows: OnboardingCaseView[], q: string): OnboardingCaseView[] {
-  const needle = fold(q.trim());
-  if (!needle) return rows;
-  return rows.filter((r) => [r.fullName, r.email, r.username, r.curp, r.rfc].some((v) => v && fold(v).includes(needle)));
-}
-
-function Group({
-  title,
-  rows,
-  actions,
-  emphasis = false,
+function QueueRow({
+  row,
+  active,
+  onPick,
+  delay,
 }: {
-  title: string;
-  rows: OnboardingCaseView[];
-  actions: RowActions;
-  emphasis?: boolean;
+  row: OnboardingCaseView;
+  active: boolean;
+  onPick: (row: OnboardingCaseView) => void;
+  delay: number;
 }) {
-  if (rows.length === 0) return null;
+  const tag = queueTag(row);
   return (
-    <section aria-label={title}>
-      <h2 className="mb-3 flex items-baseline gap-2 text-base font-semibold">
-        {title}
-        <span className="text-sm font-normal tabular-nums text-muted-foreground">{rows.length}</span>
-      </h2>
-      <ul className={emphasis ? "space-y-3" : "divide-y divide-border overflow-hidden rounded-lg border border-border bg-background"}>
-        {rows.map((row) => (
-          <CaseRow key={row.id} row={row} emphasis={emphasis} actions={actions} />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** La acción siguiente como botón: «Revisar INE», «Habilitar», «Continuar captura» o «Ver alta». */
-function rowCta(row: OnboardingCaseView): string {
-  if (isClosed(row)) return "Ver alta";
-  if (nextAction(row).needsRh) return row.ineVerified ? "Habilitar" : "Revisar INE";
-  return hasConsent(row) ? "Continuar captura" : "Registrar consentimiento";
-}
-
-function CaseRow({ row, emphasis, actions }: { row: OnboardingCaseView; emphasis: boolean; actions: RowActions }) {
-  const steps = onboardingSteps(row);
-  const done = steps.filter((s) => s.state === "done").length;
-  const next = nextAction(row);
-  const closed = isClosed(row);
-  const deletable = canDeleteOnboarding(row);
-  return (
-    <li
-      className={cn(
-        "flex items-stretch bg-background",
-        emphasis && "overflow-hidden rounded-lg border-2 border-foreground shadow-subtle",
-      )}
-    >
-      <Link
-        href={`/onboarding/${row.id}` as Route}
+    <motion.li initial={delay ? { opacity: 0, y: 8 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE_OUT, delay }}>
+      <button
+        type="button"
+        data-queue-row={row.id}
+        aria-current={active ? "true" : undefined}
+        onClick={() => onPick(row)}
         className={cn(
-          "group flex min-w-0 flex-1 flex-col gap-3 outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-4",
-          emphasis ? "p-4 sm:p-5" : "min-h-16 px-4 py-3.5",
+          "group relative flex min-h-16 w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+          active ? "lg:text-background" : "hover:bg-foreground/[0.04]",
         )}
       >
-        <div className="min-w-0 flex-1">
-          <p className="flex min-w-0 items-baseline gap-2">
-            <span className={cn("truncate", emphasis ? "text-lg font-semibold" : "text-base font-medium")}>{row.fullName}</span>
-            {row.username ? (
-              <span className="shrink-0 font-mono text-sm text-muted-foreground" title="Usuario para entrar a Prestige">
-                {row.username}
-              </span>
-            ) : null}
-          </p>
-          <p className="mt-0.5 truncate text-sm text-muted-foreground">
-            {KIND_TEXT[row.kind] ?? row.kind} · {row.email}
-          </p>
-          <p className={cn("mt-1.5 flex items-center gap-1.5 text-sm", next.needsRh ? "font-medium text-foreground" : "text-muted-foreground")}>
-            {row.status === "HABILITADO" ? <CircleCheck className="size-4 shrink-0" aria-hidden /> : null}
-            {row.status === "RECHAZADO" ? <CircleX className="size-4 shrink-0" aria-hidden /> : null}
-            {next.sentence}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-2">
-          <StatusBadge status={row.status} />
-          {closed ? null : (
-            <span className="text-sm tabular-nums text-muted-foreground">
-              Paso {Math.min(done + 1, steps.length)} de {steps.length}
-            </span>
-          )}
-        </div>
+        {active ? (
+          <motion.span
+            layoutId="onboarding-queue-active"
+            transition={{ duration: 0.35, ease: EASE_OUT }}
+            className="absolute inset-0 hidden rounded-2xl bg-foreground shadow-card lg:block"
+            aria-hidden
+          />
+        ) : null}
         <span
-          aria-hidden
           className={cn(
-            buttonVariants({ variant: emphasis ? "default" : "outline", size: emphasis ? "lg" : "default" }),
-            "w-full shrink-0 sm:w-auto sm:min-w-36",
+            "relative grid size-10 shrink-0 place-items-center rounded-full text-sm font-medium transition-colors",
+            active ? "bg-foreground/[0.07] lg:bg-white/12 lg:text-white" : "bg-foreground/[0.07]",
+          )}
+          aria-hidden
+        >
+          {initials(row.fullName)}
+        </span>
+        <span className="relative min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-medium">{row.fullName}</span>
+          <span className={cn("block truncate text-xs", active ? "text-muted-foreground lg:text-white/55" : "text-muted-foreground")}>
+            {ONBOARDING_KIND_TEXT[row.kind] ?? row.kind}
+          </span>
+        </span>
+        <Tag
+          tone={tag.tone}
+          className={cn(
+            "relative",
+            active && tag.tone === "dark" && "lg:bg-primary lg:text-primary-foreground",
+            active && tag.tone === "neutral" && "lg:bg-white/10 lg:text-white/70",
           )}
         >
-          {rowCta(row)}
-          <ChevronRight />
-        </span>
-      </Link>
-      {!closed || deletable ? (
-        <div className="flex items-center pr-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              aria-label={`Más acciones del alta de ${row.fullName}`}
-              className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted"
-            >
-              <MoreHorizontal className="size-4" aria-hidden />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {!closed ? (
-                <DropdownMenuItem className="min-h-11" onSelect={() => actions.onEdit(row)}>
-                  <Pencil /> Editar datos
-                </DropdownMenuItem>
-              ) : null}
-              {deletable ? (
-                <DropdownMenuItem destructive className="min-h-11" onSelect={() => actions.onDelete(row)}>
-                  <Trash2 /> Eliminar alta
-                </DropdownMenuItem>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      ) : null}
-    </li>
-  );
-}
-
-function NewCaseDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const [form, setForm] = useState({
-    kind: "EMPLEADO" as "EMPLEADO" | "PROVEEDOR" | "CLIENTE",
-    givenNames: "",
-    lastName: "",
-    secondLastName: "",
-    email: "",
-    curp: "",
-    rfc: "",
-  });
-  // La casilla nunca viene marcada: el titular debe estar presente y aceptar por escrito.
-  const [consent, setConsent] = useState(false);
-  const notice = useQuery({
-    queryKey: ["biometric-consent"],
-    queryFn: () => apiClient.get<{ version: string; text: string }>("/onboarding/biometric-consent"),
-    enabled: open,
-  });
-  const create = useMutation({
-    mutationFn: () =>
-      apiClient.post<OnboardingCaseView>(
-        "/onboarding",
-        buildOnboardingCreatePayload({
-          ...form,
-          fullName: [form.givenNames, form.lastName, form.secondLastName].map((part) => part.trim()).filter(Boolean).join(" "),
-        }),
-      ),
-    onSuccess: (row) => {
-      toast.success(
-        row.username
-          ? `Alta creada. Su usuario es ${row.username}. Continúa con la INE y la prueba de vida.`
-          : "Alta creada. Continúa con la INE y la prueba de vida.",
-      );
-      queryClient.invalidateQueries({ queryKey: ["onboarding"] });
-      onOpenChange(false);
-      router.push(`/onboarding/${row.id}` as Route);
-    },
-    onError: (error) => toast.error(error instanceof Error ? error.message : "No se pudo crear el alta"),
-  });
-
-  const ready =
-    form.givenNames.trim().length >= 1 &&
-    form.lastName.trim().length >= 1 &&
-    /.+@.+\..+/.test(form.email) &&
-    consent &&
-    !!notice.data;
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !create.isPending && onOpenChange(o)}>
-      <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Nueva alta de identidad</DialogTitle>
-          <DialogDescription>Datos de la persona y su consentimiento para tratar su INE y su biometría.</DialogDescription>
-        </DialogHeader>
-        <form
-          className="space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (ready && !create.isPending) create.mutate();
-          }}
-        >
-          <Field label="Tipo de persona" htmlFor="alta-tipo">
-            <Select id="alta-tipo" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as typeof form.kind })}>
-              {Object.entries(KIND_TEXT).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Nombre(s)" htmlFor="alta-nombre">
-            <Input id="alta-nombre" value={form.givenNames} onChange={(e) => setForm({ ...form, givenNames: e.target.value })} />
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Primer apellido" htmlFor="alta-apellido">
-              <Input id="alta-apellido" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
-            </Field>
-            <Field label="Segundo apellido" htmlFor="alta-apellido2" optional>
-              <Input id="alta-apellido2" value={form.secondLastName} onChange={(e) => setForm({ ...form, secondLastName: e.target.value })} />
-            </Field>
-          </div>
-          <Field label="Correo" htmlFor="alta-correo">
-            <Input id="alta-correo" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="CURP" htmlFor="alta-curp" optional>
-              <Input id="alta-curp" value={form.curp} onChange={(e) => setForm({ ...form, curp: e.target.value })} />
-            </Field>
-            <Field label="RFC" htmlFor="alta-rfc" optional>
-              <Input id="alta-rfc" value={form.rfc} onChange={(e) => setForm({ ...form, rfc: e.target.value })} />
-            </Field>
-          </div>
-
-          <fieldset className="rounded-lg border border-border bg-muted/40 p-3">
-            <legend className="px-1 text-sm font-medium">Consentimiento, versión {notice.data?.version ?? "…"}</legend>
-            <p className="max-h-36 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed">
-              {notice.data?.text ?? "Cargando el texto del consentimiento…"}
-            </p>
-            <label className="mt-3 flex cursor-pointer items-start gap-3 text-sm leading-snug">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-6 shrink-0 accent-[var(--brand-carbon)]"
-                checked={consent}
-                onChange={(e) => setConsent(e.target.checked)}
-              />
-              <span>El titular está presente y acepta por escrito el tratamiento de su biometría y de su INE.</span>
-            </label>
-          </fieldset>
-
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" disabled={create.isPending} onClick={() => onOpenChange(false)}>
-              Cancelar
-            </Button>
-            <Button type="submit" disabled={!ready || create.isPending}>
-              {create.isPending ? "Creando…" : "Iniciar alta"}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+          {tag.label}
+        </Tag>
+      </button>
+    </motion.li>
   );
 }
