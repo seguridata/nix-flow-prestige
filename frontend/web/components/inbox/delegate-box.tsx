@@ -25,13 +25,13 @@ export function DelegateBox({ signatureRequestId, onDone }: { signatureRequestId
     onError: (e: Error) => toast.error(e.message),
   });
   return (
-    <details className="group rounded-xl border border-white/15 bg-white/5">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center px-4 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+    <details className="group border-t border-foreground/[0.07] pt-4">
+      <summary className="flex min-h-9 cursor-pointer list-none items-center text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         Delegar esta firma
-        <span className="ml-auto text-white/70 group-open:hidden">Abrir</span>
+        <span className="ml-auto text-xs font-normal text-muted-foreground group-open:hidden">Abrir</span>
       </summary>
       <form
-        className="space-y-4 rounded-b-xl bg-background px-4 py-4 text-foreground"
+        className="mt-3 space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (!to.trim()) return toast.error("Indica a quién delegar.");

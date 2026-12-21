@@ -30,7 +30,8 @@ import { ChatPanel } from "@/components/chat/chat-panel";
 import { CommandPalette, useCommandPalette } from "@/components/command/command-palette";
 
 /** Curva de la casa: sale rápido y se asienta suave (ease-out exponencial). */
-export const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+import { EASE_OUT } from "@/libs/motion";
+export { EASE_OUT };
 
 type Group = NavGroup & { match?: string[] };
 
