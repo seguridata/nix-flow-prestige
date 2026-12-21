@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanRule, describeRule, remainingAfterSign, ruleProblem, sequentialConflict } from "@/libs/method-rule";
+import { cleanRule, describeRule, remainingAfterSign, ruleHas, ruleProblem, sequentialConflict, toggleRuleMethod } from "@/libs/method-rule";
 
 describe("reglas Y/O en la web (ADR-009)", () => {
   it("describe la regla en español", () => {
@@ -34,5 +34,21 @@ describe("reglas Y/O en la web (ADR-009)", () => {
     expect(remainingAfterSign({ pendingSteps: [["DIGITAL"]] })).toEqual([["DIGITAL"]]);
     expect(remainingAfterSign({ status: "FIRMADO" })).toEqual([]);
     expect(remainingAfterSign(undefined)).toEqual([]);
+  });
+});
+
+describe("tabla de firmas del envío", () => {
+  it("marca un tipo como firma nueva al final", () => {
+    expect(toggleRuleMethod([["DIGITAL"]], "AUTOGRAFA")).toEqual([["DIGITAL"], ["AUTOGRAFA"]]);
+    expect(toggleRuleMethod(null, "BIOMETRICA")).toEqual([["BIOMETRICA"]]);
+  });
+  it("desmarca un tipo aunque esté en una firma con opciones, y quita firmas vacías", () => {
+    expect(toggleRuleMethod([["ACCEPT", "AUTOGRAFA"], ["DIGITAL"]], "AUTOGRAFA")).toEqual([["ACCEPT"], ["DIGITAL"]]);
+    expect(toggleRuleMethod([["DIGITAL"], ["AUTOGRAFA"]], "DIGITAL")).toEqual([["AUTOGRAFA"]]);
+  });
+  it("sabe si la regla pide un tipo", () => {
+    expect(ruleHas([["ACCEPT", "AUTOGRAFA"]], "AUTOGRAFA")).toBe(true);
+    expect(ruleHas([["DIGITAL"]], "AUTOGRAFA")).toBe(false);
+    expect(ruleHas(undefined, "DIGITAL")).toBe(false);
   });
 });

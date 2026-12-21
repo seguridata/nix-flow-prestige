@@ -67,9 +67,9 @@ test.describe("Camino dorado: enviar un documento a firmar", () => {
 
       await page.getByRole("button", { name: "Continuar" }).click();
 
-      // --- Paso 3: Cómo firman ---
+      // --- Paso 3: Qué firma cada quien ---
       await expect(
-        page.getByRole("heading", { name: "¿Cómo firman?" }),
+        page.getByRole("heading", { name: "¿Qué firma cada quien?" }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Continuar" }).click();
 
