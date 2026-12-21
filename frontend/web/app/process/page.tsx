@@ -25,7 +25,17 @@ import {
   Workflow,
 } from "lucide-react";
 import { toast } from "sonner";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { AppShell } from "@/components/layout/app-shell";
+import { TallerSubnav } from "@/components/layout/taller-subnav";
+import {
+  ProcessMap,
+  ProcessMapThumb,
+  whoShort,
+} from "@/components/process-studio/process-map";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tag } from "@/components/ui/pill-cta";
+import { EASE_OUT } from "@/libs/motion";
 import { PageHeader } from "@/components/layout/page-header";
 import { BpmnStudio } from "@/components/process-studio/bpmn-studio";
 import { DmnStudio } from "@/components/bpm/dmn-studio";
@@ -34,7 +44,6 @@ import { WizardSteps } from "@/components/ui/wizard-steps";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Select } from "@/components/ui/select";
 import { Field } from "@/components/ui/field";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
@@ -61,7 +70,14 @@ import {
   saveFlowDefinition,
   setFlowPublished,
 } from "@/services/formats-service";
-import { emptyFlow, flowProblems, type Flow } from "@/libs/flow";
+import {
+  allVariables,
+  describeWhen,
+  emptyFlow,
+  flowProblems,
+  type Flow,
+  type FlowStep,
+} from "@/libs/flow";
 import { cn } from "@/libs/utils";
 import { useSession } from "@/store/session-store";
 
@@ -79,6 +95,13 @@ const failure = (e: unknown) =>
   toast.error(
     e instanceof Error ? e.message : "No se pudo completar la operación.",
   );
+const PILL =
+  "group/cta inline-flex h-11 w-fit items-center gap-2.5 rounded-full bg-foreground pl-5 pr-1.5 text-sm font-medium text-background outline-none transition-[background-color,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-[#2a2a2a] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.98]";
+const FILTERS = [
+  ["todos", "Todos"],
+  ["publicados", "Listos para usar"],
+  ["borradores", "Borradores"],
+] as const;
 const path = (key: string) => `/process-definitions/${encodeURIComponent(key)}`;
 
 /** Estado de un proceso y su siguiente acción, en texto: nunca depende solo del color. */
@@ -146,7 +169,8 @@ export default function ProcessPage() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("todos");
+  const [filter, setFilter] = useState<string>("todos");
+  const reduce = useReducedMotion();
   const defs = useQuery({
     queryKey: ["process-catalog"],
     queryFn: () => apiClient.get<ProcessDefinition[]>("/process-catalog"),
@@ -190,9 +214,16 @@ export default function ProcessPage() {
           ? d.publishedVersion != null
           : d.publishedVersion == null)),
   );
+  // Destaca el primer proceso listo para usar: es el que más probablemente se abre.
+  const featuredIndex = Math.max(
+    0,
+    visible.findIndex(
+      (d) => d.publishedVersion != null && d.version <= d.publishedVersion,
+    ),
+  );
   return (
     <AppShell title="Procesos de gastos">
-      <main className="mx-auto w-full min-w-0 max-w-6xl selection:bg-primary/25">
+      <main className="mx-auto w-full min-w-0 max-w-[1280px] pt-2 selection:bg-primary/25">
         {!admin ? (
           <>
             <PageHeader
@@ -231,155 +262,289 @@ export default function ProcessPage() {
           />
         ) : (
           <>
-            <PageHeader
-              title="Procesos"
-              description="Un proceso es la ruta que sigue una solicitud hasta quedar aprobada. Define los pasos, déjalo listo y úsalo en un formato."
-              actions={
-                <>
-                  <input
-                    className="hidden"
-                    type="file"
-                    accept="application/json,.json"
-                    ref={file}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) importPackage.mutate(f);
-                      e.target.value = "";
-                    }}
-                  />
-                  <Button onClick={() => setCreating(true)}>
-                    <Plus /> Crear proceso
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={importPackage.isPending}
-                    onClick={() => file.current?.click()}
-                  >
-                    <Upload /> Importar
-                  </Button>
-                </>
-              }
-            />
-            <div className="mb-5 flex flex-wrap items-center gap-3">
-              <label className="relative min-w-52 flex-1">
+            <TallerSubnav />
+            <motion.header
+              initial={reduce ? false : { opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6, ease: EASE_OUT }}
+              className="mb-8 mt-6 flex flex-wrap items-end justify-between gap-4"
+            >
+              <div className="max-w-2xl">
+                <h1 className="text-[clamp(2.1rem,4vw,3rem)] font-medium leading-[1.05] tracking-[-0.03em]">
+                  Procesos
+                </h1>
+                <p className="mt-3 text-[17px] leading-relaxed text-muted-foreground">
+                  Cada proceso es la ruta que sigue una solicitud hasta quedar
+                  aprobada. Ábrelo para ver su mapa y cambiar sus pasos.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  className="hidden"
+                  type="file"
+                  accept="application/json,.json"
+                  ref={file}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) importPackage.mutate(f);
+                    e.target.value = "";
+                  }}
+                />
+                <Button
+                  variant="outline"
+                  className="rounded-full"
+                  disabled={importPackage.isPending}
+                  onClick={() => file.current?.click()}
+                >
+                  <Upload /> Importar
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setCreating(true)}
+                  className={PILL}
+                >
+                  Crear proceso
+                  <span className="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/cta:scale-105">
+                    <Plus className="size-3.5" strokeWidth={2.25} aria-hidden />
+                  </span>
+                </button>
+              </div>
+            </motion.header>
+            <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              <div className="relative sm:w-72">
                 <Search
-                  className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground"
+                  className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
                   aria-hidden
                 />
                 <Input
                   aria-label="Buscar procesos"
-                  className="pl-10"
-                  placeholder="Buscar un proceso…"
+                  className="h-11 rounded-full pl-10"
+                  placeholder="Buscar un proceso"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
-              </label>
-              <div className="w-full sm:w-52">
-                <Select
-                  aria-label="Filtrar procesos"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                >
-                  <option value="todos">Todos</option>
-                  <option value="publicados">Listos para usar</option>
-                  <option value="borradores">Borradores</option>
-                </Select>
+              </div>
+              <div
+                role="group"
+                aria-label="Filtrar procesos"
+                className="flex max-w-full gap-1 self-start overflow-x-auto rounded-full bg-foreground/[0.05] p-1 [scrollbar-width:none]"
+              >
+                {FILTERS.map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={filter === id}
+                    onClick={() => setFilter(id)}
+                    className="relative h-9 shrink-0 whitespace-nowrap rounded-full px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {filter === id ? (
+                      <motion.span
+                        layoutId="process-filter"
+                        transition={{ duration: 0.4, ease: EASE_OUT }}
+                        className="absolute inset-0 rounded-full bg-background shadow-[0_1px_2px_rgb(25_25_25/0.08),0_0_0_1px_rgb(25_25_25/0.05)]"
+                      />
+                    ) : null}
+                    <span
+                      className={cn(
+                        "relative",
+                        filter === id
+                          ? "font-medium"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </span>
+                  </button>
+                ))}
               </div>
             </div>
             {defs.isPending ? (
-              <p role="status" className="py-12 text-sm text-muted-foreground">
-                Cargando procesos…
-              </p>
+              <div
+                className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                role="status"
+                aria-label="Cargando procesos"
+              >
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-64 rounded-[1.75rem]" />
+                ))}
+              </div>
             ) : defs.isError ? (
-              <div role="alert" className="py-10">
+              <div
+                role="alert"
+                className="rounded-2xl bg-foreground/[0.04] p-5 text-sm"
+              >
                 <p>No pudimos cargar los procesos.</p>
                 <Button
                   variant="outline"
-                  className="mt-3"
+                  className="mt-3 rounded-full"
                   onClick={() => defs.refetch()}
                 >
                   Reintentar
                 </Button>
               </div>
             ) : visible.length ? (
-              <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
-                {visible.map((d) => {
-                  const status = processStatus(d);
-                  return (
-                    <li
-                      key={d.key}
-                      className="flex flex-col gap-1 sm:flex-row sm:items-center"
-                    >
-                      <button
-                        type="button"
-                        className="group flex min-h-20 w-full min-w-0 flex-1 items-center gap-4 px-4 py-4 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
-                        onClick={() => setSelectedKey(d.key)}
+              <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <AnimatePresence initial={!reduce} mode="popLayout">
+                  {visible.map((d, i) => {
+                    const status = processStatus(d);
+                    const featured = i === featuredIndex;
+                    const ready =
+                      d.publishedVersion != null &&
+                      d.version <= d.publishedVersion;
+                    const steps = d.flow?.steps.length ?? 0;
+                    return (
+                      <motion.li
+                        key={d.key}
+                        layout={!reduce}
+                        initial={reduce ? false : { opacity: 0, y: 16 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.97 }}
+                        transition={{
+                          duration: 0.55,
+                          delay: Math.min(i, 8) * 0.05,
+                          ease: EASE_OUT,
+                        }}
+                        className={cn(
+                          "group relative flex flex-col rounded-[1.75rem] p-3 transition-[box-shadow,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1",
+                          featured
+                            ? "bg-foreground text-background shadow-[0_30px_60px_-34px_rgb(25_25_25/0.7)]"
+                            : "bg-background shadow-[0_1px_2px_rgb(25_25_25/0.06),0_0_0_1px_rgb(25_25_25/0.04)] hover:shadow-[0_24px_48px_-30px_rgb(25_25_25/0.45),0_0_0_1px_rgb(25_25_25/0.04)]",
+                        )}
                       >
-                        <div className="min-w-0 flex-1">
-                          <h2 className="break-words font-semibold">
-                            {d.name}
-                          </h2>
-                          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-                            <Badge variant={status.variant}>
-                              <status.Icon className="size-3.5" aria-hidden />
+                        <button
+                          type="button"
+                          onClick={() => setSelectedKey(d.key)}
+                          className="flex flex-1 flex-col rounded-[1.4rem] text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span
+                            className={cn(
+                              "block rounded-[1.25rem] px-4 py-2",
+                              featured
+                                ? "bg-background/[0.06] text-background"
+                                : "bg-foreground/[0.035] text-foreground",
+                            )}
+                          >
+                            <ProcessMapThumb flow={d.flow} dark={featured} />
+                          </span>
+                          <span className="mt-4 flex items-start justify-between gap-3 px-2">
+                            <span className="min-w-0 break-words text-[17px] font-semibold leading-snug tracking-[-0.01em]">
+                              {d.name}
+                            </span>
+                            <Tag
+                              tone={
+                                status.variant === "success"
+                                  ? "good"
+                                  : "neutral"
+                              }
+                              className={
+                                featured && status.variant !== "success"
+                                  ? "bg-background/10 text-background/80"
+                                  : undefined
+                              }
+                            >
                               {status.badge}
-                            </Badge>
-                            <span>{status.hint}</span>
-                          </p>
-                          <p className="mt-1.5 text-sm text-muted-foreground">
-                            {d.flow?.steps.length ?? 0}{" "}
-                            {(d.flow?.steps.length ?? 0) === 1
-                              ? "paso"
-                              : "pasos"}
-                            {d.description ? ` · ${d.description}` : ""}
-                          </p>
-                        </div>
-                      </button>
-                      <div className="flex shrink-0 items-center gap-2 px-4 pb-4 sm:px-5 sm:pb-0">
-                        {d.publishedVersion != null &&
-                        d.version <= d.publishedVersion ? (
-                          <Button asChild variant="outline" className="sm:w-48 sm:justify-between">
+                            </Tag>
+                          </span>
+                          <span
+                            className={cn(
+                              "mt-1.5 px-2 text-sm",
+                              featured
+                                ? "text-background/60"
+                                : "text-muted-foreground",
+                            )}
+                          >
+                            {steps} {steps === 1 ? "paso" : "pasos"}
+                            {d.flow?.order === "PARALELO" && steps > 1
+                              ? " a la vez"
+                              : ""}
+                            . {status.hint}
+                          </span>
+                        </button>
+                        <div className="mt-4 flex items-center justify-between gap-2 px-2 pb-1">
+                          {ready ? (
                             <Link
                               href={
                                 `/formatos?flow=${encodeURIComponent(d.key)}` as never
                               }
+                              className={cn(
+                                "inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                                featured
+                                  ? "bg-background/10 hover:bg-background/15"
+                                  : "bg-foreground/[0.05] hover:bg-foreground/[0.08]",
+                              )}
                             >
                               {status.next}
-                              <ArrowRight />
+                              <ArrowRight className="size-3.5" aria-hidden />
                             </Link>
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="outline"
-                            className="sm:w-48 sm:justify-between"
-                            onClick={() => setSelectedKey(d.key)}
-                          >
-                            {status.next}
-                            <ChevronRight />
-                          </Button>
-                        )}
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="outline"
-                              className="size-11 px-0"
-                              aria-label={`Más acciones para ${d.name}`}
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedKey(d.key)}
+                              className={cn(
+                                "inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                                featured
+                                  ? "bg-background/10 hover:bg-background/15"
+                                  : "bg-foreground/[0.05] hover:bg-foreground/[0.08]",
+                              )}
                             >
-                              <MoreHorizontal />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onSelect={() => setSelectedKey(d.key)}
-                            >
-                              <PencilLine /> Abrir y editar pasos
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </li>
-                  );
-                })}
+                              {status.next}
+                              <ChevronRight className="size-3.5" aria-hidden />
+                            </button>
+                          )}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`Más acciones para ${d.name}`}
+                                className={cn(
+                                  "grid size-10 place-items-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                                  featured
+                                    ? "hover:bg-background/10"
+                                    : "hover:bg-foreground/[0.06]",
+                                )}
+                              >
+                                <MoreHorizontal className="size-4" />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                onSelect={() => setSelectedKey(d.key)}
+                              >
+                                <PencilLine /> Abrir y editar pasos
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </motion.li>
+                    );
+                  })}
+                  {!search && filter === "todos" ? (
+                    <motion.li
+                      key="__nuevo"
+                      layout={!reduce}
+                      initial={reduce ? false : { opacity: 0, y: 16 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.55,
+                        delay: Math.min(visible.length, 8) * 0.05,
+                        ease: EASE_OUT,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setCreating(true)}
+                        className="group/new grid size-full min-h-64 place-items-center rounded-[1.75rem] text-sm text-muted-foreground shadow-[inset_0_0_0_1.5px_rgb(25_25_25/0.14)] outline-none transition-colors hover:bg-foreground/[0.03] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span className="grid justify-items-center gap-3">
+                          <span className="grid size-12 place-items-center rounded-full bg-foreground text-primary transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/new:rotate-90 group-hover/new:scale-105">
+                            <Plus className="size-5" aria-hidden />
+                          </span>
+                          Proceso en blanco
+                        </span>
+                      </button>
+                    </motion.li>
+                  ) : null}
+                </AnimatePresence>
               </ul>
             ) : (
               <EmptyState
@@ -398,6 +563,7 @@ export default function ProcessPage() {
                   rows.length ? (
                     <Button
                       variant="outline"
+                      className="rounded-full"
                       onClick={() => {
                         setSearch("");
                         setFilter("todos");
@@ -406,7 +572,10 @@ export default function ProcessPage() {
                       Quitar filtros
                     </Button>
                   ) : (
-                    <Button onClick={() => setCreating(true)}>
+                    <Button
+                      className="rounded-full"
+                      onClick={() => setCreating(true)}
+                    >
                       <Plus /> Crear proceso
                     </Button>
                   )
@@ -499,7 +668,13 @@ type StepState = "done" | "current" | "pending";
 function ProcessProgress({
   steps,
 }: {
-  steps: { id: string; label: string; state: StepState; href?: string; onNavigate?: (e: React.MouseEvent) => void }[];
+  steps: {
+    id: string;
+    label: string;
+    state: StepState;
+    href?: string;
+    onNavigate?: (e: React.MouseEvent) => void;
+  }[];
 }) {
   const icons = [ListChecks, ClipboardCheck, FileText];
   const current = Math.max(
@@ -520,6 +695,147 @@ function ProcessProgress({
         onNavigate: s.onNavigate,
       }))}
     />
+  );
+}
+
+/** Panel oscuro del paso elegido en el mapa: lo esencial a la mano y el resto en la lista de pasos. */
+function StepInspector({
+  flow,
+  stepId,
+  readOnly,
+  onChange,
+}: {
+  flow: Flow;
+  stepId: string | null;
+  readOnly: boolean;
+  onChange: (flow: Flow) => void;
+}) {
+  const reduce = useReducedMotion();
+  const index = flow.steps.findIndex((s) => s.id === stepId);
+  const step = index >= 0 ? flow.steps[index] : undefined;
+  const update = (changes: Partial<FlowStep>) =>
+    onChange({
+      ...flow,
+      steps: flow.steps.map((s) =>
+        s.id === stepId ? { ...s, ...changes } : s,
+      ),
+    });
+  return (
+    <aside
+      aria-label="Paso elegido"
+      className="relative flex flex-col overflow-hidden rounded-[1.75rem] bg-foreground p-6 text-background"
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={step?.id ?? "nada"}
+          initial={reduce ? false : { opacity: 0, x: 16 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={reduce ? undefined : { opacity: 0, x: -12 }}
+          transition={{ duration: 0.35, ease: EASE_OUT }}
+        >
+          {step ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-background/55">
+                  Pieza elegida · paso {index + 1} de {flow.steps.length}
+                </p>
+              </div>
+              <label className="mt-2 block lg:max-w-xl">
+                <span className="sr-only">Nombre del paso</span>
+                <input
+                  value={step.label}
+                  readOnly={readOnly}
+                  onChange={(e) => update({ label: e.target.value })}
+                  className="w-full rounded-xl bg-transparent px-0 py-1 text-[22px] font-semibold tracking-[-0.015em] outline-none transition-colors focus-visible:bg-background/[0.06] focus-visible:px-2"
+                />
+              </label>
+              <dl className="mt-5 grid gap-4 text-sm lg:grid-cols-3 xl:grid-cols-1">
+                <div>
+                  <dt className="text-xs text-background/55">Quién responde</dt>
+                  <dd className="mt-1.5 rounded-xl bg-background/[0.07] px-3.5 py-2.5">
+                    {whoShort(step)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-background/55">Qué hace</dt>
+                  <dd className="mt-1.5 flex gap-1 rounded-full bg-background/[0.07] p-1">
+                    {(
+                      [
+                        ["REVISOR", "Revisa y aprueba"],
+                        ["FIRMANTE", "Firma"],
+                      ] as const
+                    ).map(([role, label]) => (
+                      <button
+                        key={role}
+                        type="button"
+                        disabled={readOnly}
+                        aria-pressed={step.role === role}
+                        onClick={() => update({ role })}
+                        className="relative h-9 flex-1 rounded-full text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-default"
+                      >
+                        {step.role === role ? (
+                          <motion.span
+                            layoutId="inspector-role"
+                            transition={{ duration: 0.35, ease: EASE_OUT }}
+                            className="absolute inset-0 rounded-full bg-primary"
+                          />
+                        ) : null}
+                        <span
+                          className={cn(
+                            "relative",
+                            step.role === role
+                              ? "font-medium text-[#191919]"
+                              : "text-background/70",
+                          )}
+                        >
+                          {label}
+                        </span>
+                      </button>
+                    ))}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-background/55">Cuándo aplica</dt>
+                  <dd className="mt-1.5 rounded-xl bg-background/[0.07] px-3.5 py-2.5">
+                    {step.when?.length
+                      ? `Solo si ${describeWhen(step.when, allVariables(flow))}`
+                      : "Siempre"}
+                  </dd>
+                </div>
+              </dl>
+              <button
+                type="button"
+                onClick={() =>
+                  document.getElementById(`paso-${step.id}`)?.scrollIntoView({
+                    behavior: reduce ? "auto" : "smooth",
+                    block: "center",
+                  })
+                }
+                className="mt-5 inline-flex h-10 items-center gap-1.5 rounded-full bg-background/10 px-4 text-sm font-medium outline-none transition-colors hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {readOnly ? "Ver el paso completo" : "Editar quién y cuándo"}
+                <ChevronRight className="size-3.5" aria-hidden />
+              </button>
+            </>
+          ) : (
+            <div className="grid min-h-24 place-items-center text-center text-sm text-background/65">
+              <p>
+                {flow.steps.length
+                  ? "Elige un paso en el mapa para verlo aquí."
+                  : "Este proceso todavía no tiene pasos. Agrégalos abajo."}
+              </p>
+            </div>
+          )}
+        </motion.div>
+      </AnimatePresence>
+      <p className="mt-6 flex items-center gap-2 border-t border-background/10 pt-4 text-xs text-background/55 xl:mt-auto">
+        <Check className="size-3.5 text-primary" aria-hidden />
+        {flow.order === "PARALELO"
+          ? "Todos reciben la solicitud a la vez."
+          : "Se avisa a cada uno en orden."}{" "}
+        Plazo de {flow.slaHours} horas.
+      </p>
+    </aside>
   );
 }
 
@@ -545,6 +861,9 @@ function ProcessDetail({
   const [xmlDirty, setXmlDirty] = useState(false);
   const [diagramOpen, setDiagramOpen] = useState(false);
   const [preflight, setPreflight] = useState<Preflight | null>(null);
+  const [picked, setPicked] = useState<string | null>(
+    d.flow?.steps[0]?.id ?? null,
+  );
   const flowDirty =
     JSON.stringify(draft) !== JSON.stringify(d.flow ?? null) || name !== d.name;
   const dirty = flowDirty || xmlDirty;
@@ -564,7 +883,10 @@ function ProcessDetail({
   }, [d.id, d.flow, d.name]);
   useEffect(() => {
     if (!dirty) return;
-    const prevent = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    const prevent = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
     window.addEventListener("beforeunload", prevent);
     return () => window.removeEventListener("beforeunload", prevent);
   }, [dirty]);
@@ -576,11 +898,18 @@ function ProcessDetail({
   const save = useMutation({
     mutationFn: () =>
       saveFlowDefinition(d.key, { name: name.trim(), flow: draft! }),
-    onSuccess: () => { setXmlDirty(false); saved("Cambios guardados."); },
+    onSuccess: () => {
+      setXmlDirty(false);
+      saved("Cambios guardados.");
+    },
     onError: failure,
   });
   const validate = useMutation({
-    mutationFn: () => apiClient.post<Preflight>(`${path(d.key)}/preflight`, draft ? { flow: draft } : {}),
+    mutationFn: () =>
+      apiClient.post<Preflight>(
+        `${path(d.key)}/preflight`,
+        draft ? { flow: draft } : {},
+      ),
     onSuccess: setPreflight,
     onError: failure,
   });
@@ -592,17 +921,20 @@ function ProcessDetail({
       );
       setPreflight(result);
       if (!result.ready)
-        throw new Error("Resuelve los puntos indicados antes de dejarlo listo.");
+        throw new Error(
+          "Resuelve los puntos indicados antes de dejarlo listo.",
+        );
       return setFlowPublished(d.key, d.version, true);
     },
-    onSuccess: () =>
-      saved("Listo para usar. Ya puedes usarlo en un formato."),
+    onSuccess: () => saved("Listo para usar. Ya puedes usarlo en un formato."),
     onError: failure,
   });
   const remove = useMutation({
     mutationFn: () => apiClient.delete(path(d.key)),
     onSuccess: () => {
-      toast.success("Proceso retirado. Sus solicitudes y su historial se conservan.");
+      toast.success(
+        "Proceso retirado. Sus solicitudes y su historial se conservan.",
+      );
       onArchived();
     },
     onError: failure,
@@ -612,7 +944,10 @@ function ProcessDetail({
       if (!saveXml) throw new Error("El diagrama todavía está cargando.");
       return apiClient.put(path(d.key), { bpmnXml: await saveXml() });
     },
-    onSuccess: () => { setXmlDirty(false); saved("Diagrama guardado."); },
+    onSuccess: () => {
+      setXmlDirty(false);
+      saved("Diagrama guardado.");
+    },
     onError: failure,
   });
   const convert = useMutation({
@@ -712,10 +1047,7 @@ function ProcessDetail({
       {save.isPending ? "Guardando…" : "Guardar cambios"}
     </Button>
   ) : xmlDirty ? (
-    <Button
-      disabled={!saveXml || bpmn.isPending}
-      onClick={() => bpmn.mutate()}
-    >
+    <Button disabled={!saveXml || bpmn.isPending} onClick={() => bpmn.mutate()}>
       {bpmn.isPending ? "Guardando…" : "Guardar el diagrama"}
     </Button>
   ) : current === 1 ? (
@@ -770,7 +1102,10 @@ function ProcessDetail({
                     <Download /> Descargar una copia del proceso
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem destructive onSelect={() => setArchive(true)}>
+                  <DropdownMenuItem
+                    destructive
+                    onSelect={() => setArchive(true)}
+                  >
                     <Trash2 /> Eliminar proceso
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -883,6 +1218,22 @@ function ProcessDetail({
                     </Button>
                   )}
                 </div>
+                <div className="mb-8 grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+                  <ProcessMap
+                    flow={draft}
+                    selected={picked}
+                    onSelect={(id) => setPicked(id)}
+                  />
+                  <StepInspector
+                    flow={draft}
+                    stepId={picked}
+                    readOnly={!admin}
+                    onChange={(flow) => {
+                      setDraft(flow);
+                      setPreflight(null);
+                    }}
+                  />
+                </div>
                 <VerticalBuilder
                   value={draft}
                   onChange={(flow) => {
@@ -982,9 +1333,9 @@ function ProcessDetail({
           ))}
         {tab === "diagrama" && (
           <p className="mb-4 max-w-2xl text-sm text-muted-foreground">
-            No hace falta para armar un proceso: los pasos de la primera
-            pestaña son suficientes. El diagrama es una vista técnica para
-            quien ya sabe modelar procesos.
+            No hace falta para armar un proceso: los pasos de la primera pestaña
+            son suficientes. El diagrama es una vista técnica para quien ya sabe
+            modelar procesos.
           </p>
         )}
         {(tab === "diagrama" || diagramOpen) && (
@@ -1011,8 +1362,8 @@ function ProcessDetail({
                 </p>
                 {xmlDirty && (
                   <p role="status" className="mb-3 text-sm font-medium">
-                    Diagrama con cambios sin guardar. Se conservan al cambiar
-                    de pestaña.
+                    Diagrama con cambios sin guardar. Se conservan al cambiar de
+                    pestaña.
                   </p>
                 )}
                 {admin && (

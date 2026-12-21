@@ -315,3 +315,54 @@ export function enabledReviewMode(events: OnboardingAuditEvent[]): { mode: Revie
   if (!e || !mode || !(mode in REVIEW_MODE_TEXT)) return null;
   return { mode, notes: str(e.payload?.overrideNotes), actor: e.actorName?.trim() || e.actorId };
 }
+
+export type QueueTone = "dark" | "neutral" | "good" | "bad";
+
+/** Etiqueta corta para la fila de la cola: qué le toca a cada persona, en dos o tres palabras. */
+export function queueTag(row: OnboardingCaseView): {
+  label: string;
+  tone: QueueTone;
+} {
+  if (row.status === "HABILITADO") return { label: "Habilitada", tone: "good" };
+  if (row.status === "RECHAZADO") return { label: "Rechazada", tone: "bad" };
+  if (!hasConsent(row)) return { label: "Sin consentimiento", tone: "neutral" };
+  if (!hasIne(row)) return { label: "Falta INE", tone: "neutral" };
+  if (!row.hasSelfie) return { label: "Falta prueba de vida", tone: "neutral" };
+  return {
+    label: row.ineVerified ? "Decide RH" : "Verificar INE",
+    tone: "dark",
+  };
+}
+
+/** Iniciales para el avatar: primera letra del nombre y del primer apellido. */
+export function initials(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  const first = parts[0]?.[0] ?? "";
+  const second = (parts.length >= 3 ? parts[parts.length - 2] : parts.length === 2 ? parts[1] : "")?.[0] ?? "";
+  return (first + second).toUpperCase();
+}
+
+/**
+ * Reparte un nombre escrito de corrido en nombre(s) y apellidos, como suele escribirse en México:
+ * con tres palabras o más, las dos últimas son los apellidos. Solo prellena el formulario; se corrige ahí.
+ */
+export function splitFullName(text: string): {
+  givenNames: string;
+  lastName: string;
+  secondLastName: string;
+} {
+  const parts = text.trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return { givenNames: parts[0] ?? "", lastName: "", secondLastName: "" };
+  if (parts.length === 2)
+    return {
+      givenNames: parts[0] ?? "",
+      lastName: parts[1] ?? "",
+      secondLastName: "",
+    };
+  return {
+    givenNames: parts.slice(0, -2).join(" "),
+    lastName: parts[parts.length - 2] ?? "",
+    secondLastName: parts[parts.length - 1] ?? "",
+  };
+}

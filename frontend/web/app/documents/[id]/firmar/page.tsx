@@ -4,7 +4,8 @@ import { use, useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowLeft, CircleCheck, Clock, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, CircleCheck, Clock, ShieldCheck } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { AutographPad } from "@/components/signature/autograph-pad";
 import { MultilateralFields } from "@/components/signature/multilateral-fields";
@@ -13,7 +14,6 @@ import {
   ConsentCheck,
   MethodOption,
   SIGNING_METHOD_TEXT,
-  SigningSteps,
 } from "@/components/signature/signing-parts";
 import { planSigning } from "@/libs/signing-plan";
 import { METHOD_ICONS } from "@/libs/method-icons";
@@ -39,6 +39,10 @@ import { internalCeremonyApi } from "@/services/ceremony-service";
 import { fetchInbox } from "@/services/inbox-service";
 import { internalSigningSessionApi, isSessionGone, sessionSatisfies } from "@/services/signing-session-service";
 import { useSigningSession } from "@/hooks/use-signing-session";
+import { signerLine } from "@/libs/signer-line";
+import { Tag } from "@/components/ui/pill-cta";
+import { EASE_OUT } from "@/libs/motion";
+import { cn } from "@/libs/utils";
 
 /** Tope de documentos que cubre una verificación (el mismo del BFF). */
 const SESSION_MAX_DOCUMENTS = 50;
@@ -52,6 +56,7 @@ type Step = "revisar" | "firmar" | "listo";
 export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: documentId } = use(params);
   const { signerId, name } = useSession();
+  const reduce = useReducedMotion();
 
   const [step, setStep] = useState<Step>("revisar");
   const [consent, setConsent] = useState(false);
@@ -248,18 +253,23 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
                       ? "Marca el consentimiento para poder firmar."
                       : null;
 
+  const line = useMemo(() => (mine ? signerLine(mine.request, signerId) : []), [mine, signerId]);
+  const pendingSigns = Math.max(1, plan.steps.filter((s) => s.state !== "done").length);
+  const stepIndex = step === "revisar" ? 0 : step === "firmar" ? 1 : 2;
+
   return (
-    <main className="flex min-h-dvh flex-col bg-background">
-      <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
-          <Button asChild variant="ghost" size="sm" className="-ml-2 shrink-0">
-            <Link href="/inbox">
-              <ArrowLeft /> Bandeja
-            </Link>
-          </Button>
-          <span className="truncate text-sm text-muted-foreground">Prestige · Firma de documento</span>
-        </div>
-        <span className="hidden shrink-0 text-sm text-muted-foreground sm:block">{name}</span>
+    <main className="flex min-h-dvh flex-col bg-[#f6f6f4]">
+      <header className="flex items-center justify-between gap-3 px-4 pt-4 sm:px-6 sm:pt-5">
+        <Link
+          href="/inbox"
+          className="group/back inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-foreground/[0.05] pl-1.5 pr-4 text-sm font-medium transition-colors hover:bg-foreground/[0.09] active:scale-[0.98]"
+        >
+          <span className="flex size-7 items-center justify-center rounded-full bg-background shadow-[0_1px_2px_rgb(25_25_25/0.08)] transition-transform duration-300 group-hover/back:-translate-x-0.5">
+            <ArrowLeft className="size-3.5" aria-hidden />
+          </span>
+          Bandeja
+        </Link>
+        <span className="hidden truncate text-sm text-muted-foreground sm:block">{name}</span>
       </header>
 
       {loading ? (
@@ -300,24 +310,130 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
           }
         />
       ) : (
-        <div className="grid flex-1 grid-cols-1 lg:grid-cols-[1fr_400px]">
-          {/* Solicitud y adjuntos */}
-          <div className="min-h-[40vh] border-b border-border lg:border-b-0 lg:border-r">
-            <DocumentViewer documentId={documentId} caseId={doc.data?.caseId} filename={doc.data?.filename ?? "Documento"} className="h-full" />
-          </div>
+        <div className="mx-auto flex w-full max-w-[1500px] flex-1 flex-col px-4 pb-6 pt-4 sm:px-6">
+          <motion.div
+            initial={reduce ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, ease: EASE_OUT }}
+            className="mb-4"
+          >
+            <h1 className="break-words text-[clamp(1.6rem,3vw,2.25rem)] font-medium leading-[1.1] tracking-[-0.03em]">
+              {doc.data?.filename ?? "Documento"}
+            </h1>
+            <p className="mt-1.5 text-[15px] text-muted-foreground">
+              Enviado por {mine?.request.requestedByName ?? "Prestige"}
+            </p>
+          </motion.div>
 
-          {/* Panel de pasos */}
-          <aside className="flex flex-col gap-5 p-5 sm:p-6">
-            <div>
-              <h1 className="break-words text-xl font-semibold leading-tight tracking-tight">
-                {doc.data?.filename ?? "Documento"}
-              </h1>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Enviado por {mine?.request.requestedByName ?? "Prestige"}
+          <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-5">
+            {/* El documento al centro, como una hoja sobre la mesa */}
+            <motion.div
+              initial={reduce ? false : { opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6, ease: EASE_OUT, delay: 0.05 }}
+              className="min-h-[45vh] overflow-hidden rounded-[1.75rem] bg-foreground/[0.04] sm:min-h-[60vh] p-1.5 sm:p-2 lg:min-h-[calc(100dvh-11rem)]"
+            >
+              <div className="h-full overflow-hidden rounded-[calc(1.75rem-0.5rem)] bg-background shadow-card">
+                <DocumentViewer documentId={documentId} caseId={doc.data?.caseId} filename={doc.data?.filename ?? "Documento"} className="h-full" />
+              </div>
+            </motion.div>
+
+            {/* Lo que te falta y quién firma */}
+            <aside className="flex flex-col gap-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto">
+            <motion.section
+              aria-label="Lo que te falta"
+              initial={reduce ? false : { opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, ease: EASE_OUT, delay: 0.12 }}
+              className="rounded-[1.75rem] bg-foreground p-6 text-background shadow-lift"
+            >
+              <p className="text-sm text-background/60">{step === "listo" ? "Todo listo" : "Te falta"}</p>
+              <p className="mt-1 text-[2rem] font-medium leading-none tracking-[-0.03em]">
+                {step === "listo" ? "Firmado" : `${pendingSigns} ${pendingSigns === 1 ? "firma" : "firmas"}`}
               </p>
-            </div>
+              <ol aria-label="Pasos para firmar" className="mt-5 grid grid-cols-3 gap-1.5">
+                {(["Revisar", "Firmar", "Listo"] as const).map((label, i) => {
+                  const done = i < stepIndex || step === "listo";
+                  const active = i === stepIndex && step !== "listo";
+                  return (
+                    <li key={label} aria-current={active ? "step" : undefined} className="space-y-2">
+                      <span aria-hidden className="block h-1 overflow-hidden rounded-full bg-background/15">
+                        <motion.span
+                          className={cn("block h-full origin-left rounded-full", done ? "bg-primary" : "bg-background")}
+                          initial={reduce ? false : { scaleX: 0 }}
+                          animate={{ scaleX: done ? 1 : active ? 0.45 : 0 }}
+                          transition={{ duration: 0.7, ease: EASE_OUT, delay: 0.25 + i * 0.08 }}
+                        />
+                      </span>
+                      <span className={cn("block text-xs", active ? "text-background" : "text-background/55")}>
+                        {label}
+                        {done ? <span className="sr-only"> (completado)</span> : null}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+              {step === "revisar" ? (
+                <div className="mt-6 space-y-4">
+                  <p className="text-[15px] leading-relaxed text-background/75">
+                    Lee el documento completo. Cuando termines, sigue para elegir cómo firmar.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setStep("firmar")}
+                    className="group/cta inline-flex h-12 w-full items-center justify-between rounded-full bg-primary pl-5 pr-1.5 text-[15px] font-medium text-foreground transition-transform active:scale-[0.98]"
+                  >
+                    Ya lo revisé, continuar
+                    <span className="flex size-9 items-center justify-center rounded-full bg-foreground text-background transition-transform duration-300 group-hover/cta:translate-x-0.5">
+                      <ArrowRight className="size-4" aria-hidden />
+                    </span>
+                  </button>
+                </div>
+              ) : null}
+            </motion.section>
 
-            <SigningSteps current={step === "revisar" ? 0 : step === "firmar" ? 1 : 2} />
+            {line.length ? (
+              <motion.section
+                aria-label="Quién firma"
+                initial={reduce ? false : { opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.55, ease: EASE_OUT, delay: 0.2 }}
+                className="rounded-[1.75rem] bg-background p-5 shadow-card"
+              >
+                <h2 className="text-sm font-medium">Quién firma</h2>
+                <ul className="mt-3 space-y-2.5">
+                  {line.map((p, i) => (
+                    <motion.li
+                      key={p.key}
+                      initial={reduce ? false : { opacity: 0, x: -6 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.4, ease: EASE_OUT, delay: 0.3 + i * 0.06 }}
+                      className="flex items-center gap-3"
+                    >
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "flex size-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
+                          p.me ? "bg-primary text-foreground" : p.state === "done" ? "bg-[#eaf5d0] text-brand-green-ink" : "bg-foreground/[0.06] text-muted-foreground",
+                        )}
+                      >
+                        {p.initials}
+                      </span>
+                      <span className={cn("min-w-0 flex-1 truncate text-sm", p.me && "font-medium")}>{p.name}</span>
+                      <Tag tone={p.state === "done" ? "good" : p.state === "now" ? "dark" : p.state === "rejected" ? "bad" : "neutral"}>{p.label}</Tag>
+                    </motion.li>
+                  ))}
+                </ul>
+              </motion.section>
+            ) : null}
+
+            {step !== "revisar" ? (
+            <motion.section
+              initial={reduce ? false : { opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, ease: EASE_OUT }}
+              className="rounded-[1.75rem] bg-background p-5 shadow-card sm:p-6"
+            >
 
             {step === "listo" ? (
               <div className="space-y-4">
@@ -336,17 +452,6 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
                     <Link href="/inbox">Volver a la bandeja</Link>
                   </Button>
                 </div>
-              </div>
-            ) : null}
-
-            {step === "revisar" ? (
-              <div className="space-y-4">
-                <p className="text-sm leading-relaxed">
-                  Lee el documento completo en el visor. Cuando termines, continúa para elegir cómo firmar.
-                </p>
-                <Button size="lg" className="w-full" onClick={() => setStep("firmar")}>
-                  Ya lo revisé, continuar
-                </Button>
               </div>
             ) : null}
 
@@ -460,7 +565,13 @@ export default function CeremoniaFirmaPage({ params }: { params: Promise<{ id: s
                 </div>
               </div>
             ) : null}
+            </motion.section>
+            ) : null}
+            <p className="px-2 text-xs leading-relaxed text-muted-foreground">
+              Al firmar se guarda tu sello de tiempo y la constancia NOM-151.
+            </p>
           </aside>
+          </div>
         </div>
       )}
     </main>

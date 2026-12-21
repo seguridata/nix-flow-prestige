@@ -8,7 +8,7 @@ const { fetchPage, session } = vi.hoisted(() => ({
 }));
 vi.mock("@/services/formats-service", () => ({ fetchFormatsPage: fetchPage }));
 vi.mock("@/store/session-store", () => ({ useSession: () => session }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => "/formatos" }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={String(href)} {...props}>{children}</a> }));
 vi.mock("@/components/layout/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 vi.mock("@/components/chat/template-drafts", () => ({ TemplateDrafts: () => null }));
@@ -34,14 +34,14 @@ describe("Formatos: catálogo completo por páginas", () => {
 
   it("permite alcanzar registros más allá de200 y anuncia final sin duplicar", async () => {
     setup();
-    await screen.findByRole("link", { name: /Formato 0 / });
+    await screen.findByRole("tab", { name: "Formato 0" });
     for (let i = 0; i < 4; i++) {
       const button = screen.getByRole("button", { name: "Cargar más formatos" });
       fireEvent.click(button);
       await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(i + 2));
       await waitFor(() => expect(button).not.toBeDisabled());
     }
-    expect(await screen.findByRole("link", { name: /Último especial/ })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "Último especial" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cargar más formatos" })).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("235 formatos visibles entre 235 cargados");
   });
@@ -68,7 +68,7 @@ describe("Formatos: catálogo completo por páginas", () => {
     rerender(view());
     await screen.findByRole("status");
     expect(screen.getByRole("textbox", { name: "Buscar formato" })).toHaveValue("");
-    expect(screen.getByRole("link", { name: /Formato 0 / })).toHaveAttribute("href", "/formatos/B-0");
+    expect(screen.getByRole("link", { name: "Llenar este formato: Formato 0" })).toHaveAttribute("href", "/formatos/B-0");
     expect(fetchPage).toHaveBeenLastCalledWith(false, null);
   });
 
@@ -78,7 +78,7 @@ describe("Formatos: catálogo completo por páginas", () => {
     fetchPage.mockRejectedValueOnce(new Error("fallo de red"));
     fireEvent.click(screen.getByRole("button", { name: "Cargar más formatos" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Conservamos los formatos cargados");
-    expect(screen.getByRole("link", { name: /Formato 0 / })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Formato 0" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cargar más formatos" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("100 cargados"));
   });
