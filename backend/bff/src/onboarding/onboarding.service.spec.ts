@@ -207,6 +207,17 @@ describe('OnboardingService: usuario de acceso del alta', () => {
     expect(collab.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'ACCOUNT_DISABLED' }));
   });
 
+  it('revocar una identidad habilitada la rechaza, deshabilita la cuenta y deja el estado previo en la auditoría', async () => {
+    const kc = keycloak();
+    const { svc, prisma, collab } = make({ status: 'HABILITADO', enabledSignerId: 'sig-1', accountId: 'kc-1', username: 'mperez' }, kc);
+    await svc.reject('ob1', { actorId: 'rh', tenantId: 'acme', notes: 'Firma revocada por RH' });
+    expect((prisma.onboardingCase.update.mock.calls[0] as any)[0].data.status).toBe('RECHAZADO');
+    expect(kc.disableUser).toHaveBeenCalledWith('kc-1');
+    expect(collab.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ONBOARDING_REJECTED', payload: expect.objectContaining({ previousStatus: 'HABILITADO' }) }),
+    );
+  });
+
   it('si Keycloak no responde al rechazar, el rechazo igual se guarda', async () => {
     const disableUser = vi.fn(async () => {
       throw new Error('caído');

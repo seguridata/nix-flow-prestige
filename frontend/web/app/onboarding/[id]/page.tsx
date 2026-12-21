@@ -144,11 +144,15 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
     },
   });
 
+  const revoking = query.data?.status === "HABILITADO";
   const reject = useMutation({
     mutationFn: () =>
-      apiClient.post(`/onboarding/${id}/actions/reject`, buildOnboardingActionPayload({ notes: "Rechazado por RH" })),
+      apiClient.post(
+        `/onboarding/${id}/actions/reject`,
+        buildOnboardingActionPayload({ notes: revoking ? "Firma revocada por RH" : "Rechazado por RH" }),
+      ),
     onSuccess: () => {
-      toast.success("Alta rechazada.");
+      toast.success(revoking ? "Firma revocada. La cuenta quedó deshabilitada." : "Alta rechazada.");
       setConfirmReject(false);
       invalidate();
     },
@@ -397,6 +401,10 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
                       ) : null}
                     </>
                   ) : null}
+                  <Button variant="outline" className="mt-2 w-full text-destructive hover:text-destructive" disabled={reject.isPending} onClick={() => setConfirmReject(true)}>
+                    <Ban /> Revocar firma
+                  </Button>
+                  <p className="text-muted-foreground">Si ya no debe firmar, revócala: pierde el acceso y su alta se conserva como evidencia.</p>
                 </div>
               ) : row.status === "RECHAZADO" ? (
                 <p className="flex items-start gap-2 text-sm font-medium">
@@ -485,9 +493,13 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
       <ConfirmDialog
         open={confirmReject}
         onOpenChange={setConfirmReject}
-        title="¿Rechazar esta alta?"
-        description={`${row.fullName} no podrá firmar en Prestige con esta alta. El rechazo queda en la auditoría.`}
-        confirmLabel="Rechazar alta"
+        title={revoking ? `¿Revocar la firma de ${row.fullName}?` : "¿Rechazar esta alta?"}
+        description={
+          revoking
+            ? `${row.fullName} deja de poder entrar y firmar en Prestige. Lo que ya firmó sigue válido y su alta se conserva como evidencia. La revocación queda en la auditoría con tu nombre.`
+            : `${row.fullName} no podrá firmar en Prestige con esta alta. El rechazo queda en la auditoría.`
+        }
+        confirmLabel={revoking ? "Revocar firma" : "Rechazar alta"}
         destructive
         pending={reject.isPending}
         onConfirm={() => reject.mutate()}
