@@ -157,6 +157,11 @@ describe("onboardingAuditLine", () => {
     const l = onboardingAuditLine({ action: "INE_CAPTURED", actorId: "r", createdAt: at, payload: { ineHash: "4b1e0000000000000000000000000000000000000000000000000000000ea07c" } });
     expect(l.detail).toBe("hash 4b1e0000…a07c");
   });
+  it("rechazar una identidad ya habilitada se lee como revocación", () => {
+    const base = { action: "ONBOARDING_REJECTED", actorId: "r", createdAt: at };
+    expect(onboardingAuditLine({ ...base, payload: { previousStatus: "HABILITADO", notes: "Firma revocada por RH" } }).title).toBe("Firma revocada");
+    expect(onboardingAuditLine({ ...base, payload: { previousStatus: "EN_REVISION" } }).title).toBe("Alta rechazada");
+  });
   it("una acción desconocida se humaniza", () => {
     expect(onboardingAuditLine({ action: "ALGO_NUEVO", actorId: "r", createdAt: at }).title).toBe("Algo nuevo");
   });

@@ -298,7 +298,7 @@ export function onboardingAuditLine(e: OnboardingAuditEvent): OnboardingAuditLin
       };
     }
     case "ONBOARDING_REJECTED":
-      return { title: "Alta rechazada", detail: str(p.notes), human: true, actor };
+      return { title: p.previousStatus === "HABILITADO" ? "Firma revocada" : "Alta rechazada", detail: str(p.notes), human: true, actor };
     default:
       return {
         title: e.action.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()),

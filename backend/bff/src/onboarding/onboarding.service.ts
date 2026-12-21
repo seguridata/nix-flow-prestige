@@ -570,7 +570,8 @@ export class OnboardingService {
       actorId: body.actorId,
       actorName: body.actorName,
       action: 'ONBOARDING_REJECTED',
-      payload: { notes: body.notes },
+      // previousStatus HABILITADO = revocación: la persona pierde el acceso y su alta se conserva como evidencia.
+      payload: { notes: body.notes, previousStatus: current.status },
     });
     if (updated.accountId && this.accounts?.enabled) {
       // Un alta rechazada no debe dejar un acceso vivo. Se deshabilita (no se borra) y queda auditado;

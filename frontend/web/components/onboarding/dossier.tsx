@@ -5,7 +5,8 @@ import type { Route } from "next";
 import { useQuery } from "@tanstack/react-query";
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import { useEffect } from "react";
-import { Check, CircleDashed, FileSignature, IdCard, MoreHorizontal, Pencil, ScanFace, Trash2, UserCheck, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Ban, Check, CircleDashed, FileSignature, IdCard, MoreHorizontal, Pencil, ScanFace, Trash2, UserCheck, X } from "lucide-react";
 
 import { ONBOARDING_KIND_TEXT, canDeleteOnboarding } from "@/components/onboarding/edit-onboarding-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -54,6 +55,8 @@ export function Dossier({
   const tag = queueTag(row);
   const href = `/onboarding/${row.id}`;
   const deletable = canDeleteOnboarding(row);
+  const revocable = row.status === "HABILITADO";
+  const router = useRouter();
 
   return (
     <motion.article
@@ -97,7 +100,7 @@ export function Dossier({
           ) : (
             <PillCta href={href}>{closed ? "Ver expediente completo" : hasConsent(row) ? "Continuar captura" : "Registrar consentimiento"}</PillCta>
           )}
-          {!closed || deletable ? (
+          {!closed || deletable || revocable ? (
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label={`Más acciones del alta de ${row.fullName}`}
@@ -109,6 +112,11 @@ export function Dossier({
                 {!closed ? (
                   <DropdownMenuItem className="min-h-11" onSelect={() => onEdit(row)}>
                     <Pencil /> Editar datos
+                  </DropdownMenuItem>
+                ) : null}
+                {revocable ? (
+                  <DropdownMenuItem destructive className="min-h-11" onSelect={() => router.push(`${href}#decision` as Route)}>
+                    <Ban /> Revocar firma
                   </DropdownMenuItem>
                 ) : null}
                 {deletable ? (
