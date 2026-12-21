@@ -85,7 +85,7 @@ function useDebounced<T>(value: T, ms: number): T {
  * Filas de una tabla como cuadrícula editable: el orden decide cuál fila gana, de arriba hacia abajo.
  * Trabaja por páginas de 50 con «Cargar más»; búsqueda y filtro de estado se resuelven en el servidor y reinician la lista.
  */
-export function RowsGrid({ table, onCountChange }: { table: LookupTable; onCountChange: () => void }) {
+export function RowsGrid({ table, onCountChange, highlightRowId = null }: { table: LookupTable; onCountChange: () => void; highlightRowId?: string | null }) {
   const qc = useQueryClient();
   const uid = useId();
   const tableRef = useRef<HTMLTableElement>(null);
@@ -326,7 +326,7 @@ export function RowsGrid({ table, onCountChange }: { table: LookupTable; onCount
           ) : null}
 
           {rows.length > 0 || adding ? (
-            <div className="overflow-hidden rounded-lg border border-border">
+            <div className="overflow-hidden rounded-[1.5rem] bg-background shadow-card">
               <div className="relative">
                 <div
                   ref={scrollRef}
@@ -386,6 +386,7 @@ export function RowsGrid({ table, onCountChange }: { table: LookupTable; onCount
                           onToggle={onToggle}
                           onMove={onMove}
                           onRemove={onRemove}
+                          highlight={row.id === highlightRowId}
                         />
                       ))}
                       {adding ? (
@@ -487,13 +488,23 @@ interface GridRowProps {
   onToggle: (row: LookupRow) => void;
   onMove: (row: LookupRow, act: MoveAct) => void;
   onRemove: (row: LookupRow) => void;
+  /** La fila que ganaría con la prueba rápida: se tiñe de verde y se lleva a la vista. */
+  highlight?: boolean;
 }
 
-const GridRow = memo(function GridRow({ row, columns, name, orderText, reorderable, moving, isFirst, isLast, scrolled, onCommit, onToggle, onMove, onRemove }: GridRowProps) {
+const GridRow = memo(function GridRow({ row, columns, name, orderText, reorderable, moving, isFirst, isLast, scrolled, onCommit, onToggle, onMove, onRemove, highlight = false }: GridRowProps) {
   const hint = reorderable ? undefined : "Quita la búsqueda y el filtro para cambiar el orden";
+  const ref = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (highlight) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [highlight]);
   return (
-    <tr className={cn("group", row.active ? "bg-background" : "bg-muted text-muted-foreground")}>
-      <td className={cn(stickyOrder, "border-b border-border px-2 py-1.5 tabular-nums")}>{orderText}</td>
+    <tr
+      ref={ref}
+      data-highlight={highlight || undefined}
+      className={cn("group transition-colors duration-500", highlight ? "bg-[#f1f7e4]" : row.active ? "bg-background" : "bg-muted text-muted-foreground")}
+    >
+      <td className={cn(stickyOrder, "border-b border-border px-2 py-1.5 tabular-nums transition-shadow duration-500", highlight && "shadow-[inset_3px_0_0_var(--color-primary)]")}>{orderText}</td>
       {columns.map((c, ci) => (
         <td key={c.key} className={cn("border-b border-border px-1 py-1", ci === 0 && cn(stickyFirst, scrolled && stickyShadow))}>
           <CellEditor
