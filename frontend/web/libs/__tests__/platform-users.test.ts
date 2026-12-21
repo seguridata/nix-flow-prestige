@@ -16,9 +16,10 @@ const u = (userId: string, extra: Partial<PlatformUser> = {}): PlatformUser => (
 });
 
 describe("usuarios de la plataforma", () => {
+  const dave = u("dave", { name: "David Raygoza", roles: ["admin", "sender"], email: "dave@acme.mx" });
   const people = [
     u("olga", { name: "Olga Núñez", roles: ["rh"], active: false }),
-    u("dave", { name: "David Raygoza", roles: ["admin", "sender"], email: "dave@acme.mx" }),
+    dave,
     u("juan", { name: "Juanito Pérez", member: false, active: false }),
     u("ana", { name: "Ana Ruiz", roles: ["sender", "signer"] }),
   ];
@@ -39,14 +40,14 @@ describe("usuarios de la plataforma", () => {
   });
 
   it("iniciales del nombre o del usuario", () => {
-    expect(initialsOf(people[1])).toBe("DR");
+    expect(initialsOf(dave)).toBe("DR");
     expect(initialsOf(u("mperez"))).toBe("M");
   });
 
   it("no deja guardar sin roles ni quitarte tu propio admin", () => {
-    expect(rolesChangeProblem(people[1], [])).toMatch(/al menos un rol/);
-    expect(rolesChangeProblem({ ...people[1], isSelf: true }, ["sender"])).toMatch(/propio rol/);
-    expect(rolesChangeProblem(people[1], ["sender"])).toBeNull();
+    expect(rolesChangeProblem(dave, [])).toMatch(/al menos un rol/);
+    expect(rolesChangeProblem({ ...dave, isSelf: true }, ["sender"])).toMatch(/propio rol/);
+    expect(rolesChangeProblem(dave, ["sender"])).toBeNull();
     expect(sameRoles(["a", "b"], ["b", "a"])).toBe(true);
   });
 });
