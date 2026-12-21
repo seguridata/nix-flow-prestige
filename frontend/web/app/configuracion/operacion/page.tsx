@@ -4,8 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, CircleAlert, CircleCheck, CircleX, ExternalLink } from "lucide-react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
+import { ConfigShell } from "@/components/layout/config-shell";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiClient } from "@/services/api-client";
@@ -89,9 +88,8 @@ export default function OperationsPage() {
         : "Todo en orden. Aquí puedes revisar el detalle del sistema cuando lo necesites.";
 
   return (
-    <AppShell title="Operación">
-      <div className="mx-auto max-w-5xl">
-        <PageHeader back={{ href: "/configuracion", label: "Configuración" }} title="Operación" description={description} />
+    <ConfigShell title="Operación" description={description}>
+      <div>
 
         <section aria-labelledby="atencion">
           <h2 id="atencion" className="mb-3 text-xl font-semibold tracking-tight">
@@ -220,7 +218,7 @@ export default function OperationsPage() {
           </Collapsible>
         </div>
       </div>
-    </AppShell>
+    </ConfigShell>
   );
 }
 

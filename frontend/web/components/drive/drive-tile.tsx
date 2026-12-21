@@ -147,20 +147,20 @@ export function DriveTile({
       >
         {entry.kind === "folder" ? (
           <div data-sheet className={cn("relative aspect-[4/5] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none group-hover/tile:-translate-y-1", isOver && "-translate-y-1")}>
-            <span aria-hidden className="absolute left-0 top-0 h-[14%] w-[46%] rounded-t-[14px] bg-[#2a2a2a]" />
+            <span aria-hidden className="absolute left-0 top-0 h-[14%] w-[46%] rounded-t-[10px] bg-[#2a2a2a]" />
             <span aria-hidden className="absolute left-[40%] top-0 h-[14%] w-[16%] bg-[#2a2a2a] [clip-path:polygon(0_0,30%_0,100%_100%,0_100%)]" />
             <span aria-hidden className="absolute inset-x-[16%] top-[9%] h-[32%] -rotate-3 rounded-md bg-white transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/tile:-translate-y-2 group-hover/tile:-rotate-6" />
             <span aria-hidden className="absolute inset-x-[10%] left-[22%] top-[11%] h-[32%] rotate-[4deg] rounded-md bg-[#eef0ea] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/tile:-translate-y-1 group-hover/tile:rotate-[7deg]" />
             <span
               className={cn(
-                "absolute inset-x-0 bottom-0 top-[22%] flex flex-col justify-end rounded-[6px_18px_18px_18px] bg-[#191919] p-4 text-white transition-shadow duration-500",
+                "absolute inset-x-0 bottom-0 top-[22%] flex flex-col justify-end rounded-[5px_14px_14px_14px] bg-[#191919] p-3 text-white transition-shadow duration-500",
                 "group-hover/tile:shadow-[0_22px_40px_-24px_rgb(25_25_25/0.7)]",
                 selected && "shadow-[0_0_0_2px_rgb(132_189_0)]",
                 isOver && "shadow-[0_0_0_2px_var(--primary)]",
               )}
             >
-              <span className="text-[2rem] font-medium leading-none tabular-nums">{entry.folder.itemCount}</span>
-              <span className="mt-1 text-xs text-white/60">{entry.folder.itemCount === 1 ? "elemento" : "elementos"}</span>
+              <span className="text-2xl font-medium leading-none tabular-nums">{entry.folder.itemCount}</span>
+              <span className="mt-1 text-[11px] text-white/60">{entry.folder.itemCount === 1 ? "elemento" : "elementos"}</span>
             </span>
             <span className="absolute left-2.5 top-[calc(22%+0.625rem)] [&_*]:border-white/50">{box}</span>
             <span className="absolute right-1.5 top-[calc(22%+0.375rem)] text-white [&_button]:text-white/80 [&_button:hover]:bg-white/10 [&_button:hover]:text-white">
@@ -171,7 +171,7 @@ export function DriveTile({
         <div
           data-sheet
           className={cn(
-            "relative aspect-[4/5] overflow-hidden rounded-[1.1rem] transition-[box-shadow,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none",
+            "relative aspect-[4/5] overflow-hidden rounded-[0.9rem] transition-[box-shadow,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none",
             "bg-[#f3f4f1] shadow-[inset_0_0_0_1px_rgb(25_25_25/0.05)]",
             "group-hover/tile:-translate-y-1 group-hover/tile:shadow-[0_22px_40px_-26px_rgb(25_25_25/0.55)]",
             selected && "shadow-[0_0_0_2px_rgb(132_189_0)] group-hover/tile:shadow-[0_0_0_2px_rgb(132_189_0),0_22px_40px_-26px_rgb(25_25_25/0.55)]",
@@ -180,9 +180,9 @@ export function DriveTile({
         >
           {(
             <span aria-hidden className="absolute inset-x-[14%] bottom-0 top-[12%] rounded-t-[6px] bg-white px-[9%] pt-[10%] shadow-[0_10px_24px_-14px_rgb(25_25_25/0.35)] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/tile:-translate-y-1.5">
-              <span className="block h-[5px] w-1/2 rounded-full bg-[#191919]/80" />
+              <span className="block h-1 w-1/2 rounded-full bg-[#191919]/80" />
               {[88, 72, 80, 64, 76, 52].map((w, r) => (
-                <span key={r} className="mt-[9%] block h-[4px] rounded-full bg-[#e4e7e1]" style={{ width: `${w}%` }} />
+                <span key={r} className="mt-[9%] block h-[3px] rounded-full bg-[#e4e7e1]" style={{ width: `${w}%` }} />
               ))}
               {entry.kind === "case" && entry.item.documentCount > 1 ? (
                 <span className="absolute -right-2 top-2 -z-10 h-full w-full rotate-3 rounded-t-[6px] bg-white/70" />
@@ -200,8 +200,8 @@ export function DriveTile({
           ) : null}
         </div>
         )}
-        <span className="mt-3 line-clamp-2 px-0.5 text-[15px] font-medium leading-snug tracking-[-0.005em] break-words">{entry.name}</span>
-        <span className="mt-0.5 flex items-center gap-2 truncate px-0.5 text-[13px] text-muted-foreground">
+        <span className="mt-2 line-clamp-2 px-0.5 text-sm font-medium leading-snug tracking-[-0.005em] break-words">{entry.name}</span>
+        <span className="mt-0.5 flex items-center gap-2 truncate px-0.5 text-xs text-muted-foreground">
           <span className="truncate">{entry.kind === "folder" ? "Carpeta" : (st?.label ?? KIND_LABEL[entry.kind])}</span>
           {entry.kind === "folder" ? null : <span className="ml-auto shrink-0 tabular-nums">{createdLabel}</span>}
         </span>

@@ -128,6 +128,38 @@ describe('KeycloakAdminService', () => {
     expect(JSON.parse(String(put.init.body))).toMatchObject({ username: 'mperez', attributes: { tenant: ['seguridata'] }, enabled: false });
   });
 
+  it('createUser con roles explícitos asigna esos y no los de ONBOARDING_ACCOUNT_ROLES', async () => {
+    respond = (url, init) => {
+      if (init.method === 'POST' && url.endsWith('/users')) return new Response(null, { status: 201, headers: { location: 'https://x/users/kc-7' } });
+      if (url.includes('/roles/')) return json({ name: url.split('/').pop() });
+      return new Response(null, { status: 204 });
+    };
+    await new KeycloakAdminService().createUser(account, ['rh', 'admin']);
+    const asked = calls.filter((c) => c.url.includes('/roles/')).map((c) => c.url.split('/').pop());
+    expect(asked).toEqual(['rh', 'admin']);
+  });
+
+  it('removeRealmRoles manda DELETE con las representaciones de los roles', async () => {
+    respond = (url) => (url.includes('/roles/') ? json({ name: url.split('/').pop(), id: 'r' }) : new Response(null, { status: 204 }));
+    await new KeycloakAdminService().removeRealmRoles('kc-9', ['rh']);
+    const del = calls.find((c) => c.init.method === 'DELETE')!;
+    expect(del.url).toMatch(/\/users\/kc-9\/role-mappings\/realm$/);
+    expect(JSON.parse(String(del.init.body))).toEqual([{ name: 'rh', id: 'r' }]);
+  });
+
+  it('listTenantUsers busca por el atributo tenant', async () => {
+    respond = () => json([{ id: 'k', username: 'dave', enabled: true }]);
+    const users = await new KeycloakAdminService().listTenantUsers('acme');
+    expect(users).toHaveLength(1);
+    expect(decodeURIComponent(calls.at(-1)!.url)).toContain('q=tenant:acme');
+  });
+
+  it('enableUser reenvía la representación completa con enabled=true', async () => {
+    respond = (_url, init) => (init.method === 'PUT' ? new Response(null, { status: 204 }) : json({ id: 'kc-9', username: 'mperez', enabled: false }));
+    await new KeycloakAdminService().enableUser('kc-9');
+    expect(JSON.parse(String(calls.find((c) => c.init.method === 'PUT')!.init.body))).toMatchObject({ enabled: true });
+  });
+
   it('disableUser de una cuenta que ya no existe no es error', async () => {
     respond = () => new Response(null, { status: 404 });
     await expect(new KeycloakAdminService().disableUser('nada')).resolves.toBeUndefined();

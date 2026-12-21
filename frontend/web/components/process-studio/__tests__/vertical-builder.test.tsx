@@ -58,4 +58,19 @@ describe("vertical builder", () => {
       screen.queryByRole("button", { name: "Eliminar paso 1" }),
     ).not.toBeInTheDocument();
   });
+  it("marks the cases a step applies to and stores them as the same AND conditions", () => {
+    const tipos = ["Bienes", "Marketing", "Viaje"];
+    const branched: Flow = {
+      ...flow,
+      variables: [{ key: "tipo", label: "Tipo de gasto", type: "select", required: true, options: tipos }],
+      steps: [{ ...flow.steps[0]!, when: [{ variable: "tipo", op: "==", value: "Viaje" }] }, flow.steps[1]!],
+    };
+    const onChange = vi.fn();
+    render(<VerticalBuilder value={branched} onChange={onChange} />);
+    expect(screen.getByRole("button", { name: /Paso 1: .*Aplica para Viaje/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Marketing", pressed: false }));
+    expect(onChange.mock.calls[0]![0].steps[0].when).toEqual([{ variable: "tipo", op: "!=", value: "Bienes" }]);
+    // El único caso marcado no se puede quitar: un paso que no aplica a nadie se elimina.
+    expect(screen.getByRole("button", { name: "Viaje", pressed: true })).toBeDisabled();
+  });
 });

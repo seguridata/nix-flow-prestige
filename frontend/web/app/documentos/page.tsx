@@ -61,7 +61,9 @@ const VIEW_OPTIONS = [
   { id: "list", label: "Lista", icon: List },
 ] as const;
 
-const GRID = "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 xl:grid-cols-4";
+// Tarjetas compactas: el ancho mínimo (10.5 rem) deja 8 por fila en un escritorio
+// de ~1900 px, 6 en 1440 y baja solo hasta 2 columnas en el teléfono.
+const GRID = "grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))]";
 
 export default function DocumentosPage() {
   return (
@@ -648,9 +650,9 @@ function LoadingView({ view }: { view: DriveView }) {
     return (
       <div className={GRID} aria-busy aria-label="Cargando contenido">
         {Array.from({ length: 8 }).map((_, i) => (
-          <div key={i} className="flex min-h-48 flex-col rounded-2xl border border-border p-4">
-            <Skeleton className="mt-8 size-14 rounded-xl" />
-            <Skeleton className="mt-4 h-4 w-3/4" />
+          <div key={i} className="flex aspect-[4/5] flex-col rounded-[1rem] border border-border p-3">
+            <Skeleton className="mt-6 size-10 rounded-lg" />
+            <Skeleton className="mt-3 h-4 w-3/4" />
             <Skeleton className="mt-2 h-3 w-1/2" />
             <Skeleton className="mt-auto h-3 w-full" />
           </div>
@@ -757,7 +759,7 @@ function CaseView({ view, docs, onOpen, onAdd }: { view: DriveView; docs: CaseDo
           key={d.id}
           {...common}
           className={cn(
-            "group/tile relative flex min-h-48 cursor-default select-none flex-col rounded-2xl border border-border bg-background p-4 text-sm outline-none",
+            "group/tile relative flex min-h-40 cursor-default select-none flex-col rounded-[1rem] border border-border bg-background p-3 text-sm outline-none",
             "transition-[border-color,box-shadow,background-color,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none",
             "hover:-translate-y-px hover:border-foreground/20 hover:shadow-[0_18px_36px_-22px_rgb(0_0_0/0.35)]",
             "focus-visible:shadow-[0_0_0_2px_var(--background),0_0_0_4px_rgb(132_189_0/0.7)]",
@@ -765,10 +767,10 @@ function CaseView({ view, docs, onOpen, onAdd }: { view: DriveView; docs: CaseDo
           )}
         >
           <span className="-ml-1 -mt-1">{box}</span>
-          <DocumentIcon className="mt-1 size-14" />
-          <span className="mt-3 line-clamp-2 text-[15px] font-medium leading-snug break-words">{d.filename}</span>
-          <span className="mt-0.5 text-[13px] text-muted-foreground">{detail}</span>
-          <span className="mt-auto flex justify-end pt-3">{openButton}</span>
+          <DocumentIcon className="mt-1 size-10" />
+          <span className="mt-2.5 line-clamp-2 text-sm font-medium leading-snug break-words">{d.filename}</span>
+          <span className="mt-0.5 text-xs text-muted-foreground">{detail}</span>
+          <span className="mt-auto flex justify-end pt-2">{openButton}</span>
         </div>
       );
     }
