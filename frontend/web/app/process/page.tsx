@@ -1242,6 +1242,8 @@ function ProcessDetail({
                   }}
                   readOnly={!admin}
                   onTest={admin ? () => setTab("probar") : undefined}
+                  selected={picked}
+                  onSelect={setPicked}
                 />
               </>
             ) : (
