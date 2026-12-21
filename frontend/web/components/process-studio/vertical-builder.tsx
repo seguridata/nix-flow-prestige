@@ -335,6 +335,7 @@ export function VerticalBuilder({
                       )
                     }
                   >
+                    <span id={`paso-${step.id}`} className="scroll-mt-32" aria-hidden />
                     {conditions.length > 0 ? (
                       <>
                         Solo si{" "}
