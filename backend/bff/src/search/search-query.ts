@@ -184,7 +184,7 @@ function applyField(c: SearchCriteria, field: string, value: string, now: Date, 
 // ---------------------------------------------------------------------------------------------------------------------
 // Fechas
 
-interface Ymd { y: number; m: number; d: number }
+export interface Ymd { y: number; m: number; d: number }
 
 /** Desfase (ms) de `tz` respecto a UTC en el instante `at`. */
 function offsetMs(at: Date, tz: string): number {
@@ -204,7 +204,7 @@ export function zonedMidnight(ymd: Ymd, tz: string): Date {
 }
 
 /** Fecha local (año, mes, día) de un instante en `tz`. */
-function localYmd(at: Date, tz: string): Ymd {
+export function localYmd(at: Date, tz: string): Ymd {
   const local = new Date(at.getTime() + offsetMs(at, tz));
   return { y: local.getUTCFullYear(), m: local.getUTCMonth() + 1, d: local.getUTCDate() };
 }

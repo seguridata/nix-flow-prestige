@@ -3,7 +3,8 @@ import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { caseVisibleWhere, isRequestPrivileged, participantWhere, restrictsCases, type RequestViewer } from '../common/request-visibility';
 import { parseFolio, formatFolio } from '../signature-requests/folio';
-import { parseSearch, type Criterion, type DateRange, type SearchCriteria } from './search-query';
+import type { SignatureMethod } from '@prisma/client';
+import { DEFAULT_TIME_ZONE, localYmd, parseSearch, zonedMidnight, type Criterion, type DateRange, type SearchCriteria, type SearchStatus } from './search-query';
 
 /**
  * Búsqueda avanzada (texto libre + criterios con etiqueta + rangos de fecha) sobre documentos y personas.
@@ -67,6 +68,57 @@ export interface SearchResult {
   siguiente: string | null;
 }
 
+export interface FacetCount {
+  /** Valor tal como se escribe en la consulta (`estado:completada`, `metodo:passkey`, `firmante:"Olga Ruiz"`). */
+  valor: string;
+  etiqueta: string;
+  n: number;
+}
+
+export interface MonthCount {
+  /** `2026-03`, listo para `firmado:2026-03`. */
+  mes: string;
+  n: number;
+}
+
+/**
+ * Conteos para la búsqueda por facetas. Cada faceta se cuenta sin su propio criterio (facetado disyuntivo): con
+ * `estado:completada` puesto, la faceta de estado sigue mostrando cuántos hay en firma o rechazados, para poder cambiar.
+ */
+export interface SearchFacets {
+  total: number;
+  estado: FacetCount[];
+  metodo: FacetCount[];
+  /** Documentos con alguna firma en cada uno de los últimos 12 meses, del más viejo al actual. */
+  firmado: MonthCount[];
+  /** Quienes más aparecen como firmantes en los resultados (máximo 6). */
+  firmantes: FacetCount[];
+}
+
+const FACET_STATUSES: { valor: string; etiqueta: string; status: SearchStatus }[] = [
+  { valor: 'en-firma', etiqueta: 'En firma', status: 'EN_FIRMA' },
+  { valor: 'pendiente', etiqueta: 'Pendiente', status: 'PENDIENTE' },
+  { valor: 'completada', etiqueta: 'Firmado', status: 'COMPLETADA' },
+  { valor: 'rechazada', etiqueta: 'Rechazado o cancelado', status: 'RECHAZADA' },
+  { valor: 'expirada', etiqueta: 'Vencido', status: 'EXPIRADA' },
+  { valor: 'sin-enviar', etiqueta: 'Sin enviar', status: 'SIN_ENVIAR' },
+];
+
+const FACET_METHODS: { valor: string; etiqueta: string; method: SignatureMethod }[] = [
+  { valor: 'aceptacion', etiqueta: 'Aceptación', method: 'ACCEPT' },
+  { valor: 'passkey', etiqueta: 'Passkey', method: 'PASSKEY' },
+  { valor: 'autografa', etiqueta: 'Autógrafa', method: 'AUTOGRAFA' },
+  { valor: 'digital', etiqueta: 'Digital (PAdES)', method: 'DIGITAL' },
+  { valor: 'biometrica', etiqueta: 'Biométrica', method: 'BIOMETRICA' },
+  { valor: 'multilateral', etiqueta: 'e.firma multilateral', method: 'MULTILATERAL' },
+  { valor: 'certificado-unico', etiqueta: 'Certificado único', method: 'CERTIFICADO_UNICO' },
+  { valor: 'ssh', etiqueta: 'Llave SSH', method: 'SSH' },
+  { valor: 'videofirma', etiqueta: 'Videofirma', method: 'VIDEOFIRMA' },
+];
+
+const FACET_MONTHS = 12;
+const FACET_SIGNERS = 6;
+
 export interface SearchViewer extends RequestViewer {
   roles: string[];
 }
@@ -101,6 +153,55 @@ export class SearchService {
       this.findPeople(tenantId, viewer, c),
     ]);
     return { ...base, documentos: docs.items, siguiente: docs.next, personas };
+  }
+
+  /** Conteos por faceta con el mismo alcance que `search` (ver `SearchFacets`). */
+  async facets(tenantId: string, viewer: SearchViewer, input: { q?: string; now?: Date; timeZone?: string }): Promise<SearchFacets> {
+    const empty: SearchFacets = { total: 0, estado: [], metodo: [], firmado: [], firmantes: [] };
+    if (!tenantId) return empty;
+    const now = input.now ?? new Date();
+    const tz = input.timeZone ?? DEFAULT_TIME_ZONE;
+    const c = parseSearch(String(input.q ?? '').trim(), { now, timeZone: tz });
+    const count = (criteria: SearchCriteria) => this.prisma.document.count({ where: this.documentWhere(tenantId, viewer, criteria) });
+
+    const sinEstado: SearchCriteria = { ...c, statuses: [] };
+    const sinMetodo: SearchCriteria = { ...c, methods: [] };
+    const sinFirmado: SearchCriteria = { ...c, dates: { ...c.dates, firmado: undefined } };
+    const sinFirmante: SearchCriteria = { ...c, text: { ...c.text, firmante: undefined } };
+
+    const today = localYmd(now, tz);
+    const months = Array.from({ length: FACET_MONTHS }, (_, i) => {
+      const m0 = today.m - (FACET_MONTHS - 1 - i);
+      const from = zonedMidnight({ y: today.y, m: m0, d: 1 }, tz);
+      const to = zonedMidnight({ y: today.y, m: m0 + 1, d: 1 }, tz);
+      const ymd = localYmd(from, tz);
+      return { mes: `${ymd.y}-${String(ymd.m).padStart(2, '0')}`, range: { gte: from, lt: to } };
+    });
+
+    const scope = this.requestScope(tenantId, viewer);
+    const [total, estados, metodos, firmado, firmantes] = await Promise.all([
+      count(c),
+      Promise.all(FACET_STATUSES.map((s) => count({ ...sinEstado, statuses: [s.status] }))),
+      Promise.all(FACET_METHODS.map((m) => count({ ...sinMetodo, methods: [m.method] }))),
+      Promise.all(months.map((m) => count({ ...sinFirmado, dates: { ...sinFirmado.dates, firmado: m.range } }))),
+      this.prisma.signer.groupBy({
+        by: ['name'],
+        where: { name: { not: null }, signatureRequest: { ...scope, document: this.documentWhere(tenantId, viewer, sinFirmante) } },
+        _count: { _all: true },
+        orderBy: { _count: { name: 'desc' } },
+        take: FACET_SIGNERS,
+      }),
+    ]);
+
+    return {
+      total,
+      estado: FACET_STATUSES.map((s, i) => ({ valor: s.valor, etiqueta: s.etiqueta, n: estados[i] })),
+      metodo: FACET_METHODS.map((m, i) => ({ valor: m.valor, etiqueta: m.etiqueta, n: metodos[i] })).filter((m) => m.n > 0),
+      firmado: months.map((m, i) => ({ mes: m.mes, n: firmado[i] })),
+      firmantes: firmantes
+        .filter((f): f is typeof f & { name: string } => Boolean(f.name))
+        .map((f) => ({ valor: f.name, etiqueta: f.name, n: f._count._all })),
+    };
   }
 
   /** Solicitudes que cuentan para quien busca: todas las del tenant (roles con vista completa) o en las que participa. */
