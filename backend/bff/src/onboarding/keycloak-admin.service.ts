@@ -9,6 +9,18 @@ export interface NewAccount {
 }
 
 /** Keycloak rechazó la alta porque ya existe el usuario o el correo. */
+/** Lo que Prestige usa de una cuenta de Keycloak. */
+export interface KeycloakAccount {
+  id: string;
+  username: string;
+  email?: string;
+  firstName?: string;
+  lastName?: string;
+  enabled: boolean;
+  createdTimestamp?: number;
+  attributes?: Record<string, string[]>;
+}
+
 export class AccountConflictError extends Error {
   constructor(readonly field: 'username' | 'email') {
     super(`Keycloak: ya existe un usuario con ese ${field === 'email' ? 'correo' : 'nombre de usuario'}`);
@@ -80,8 +92,11 @@ export class KeycloakAdminService {
     return ((await res.json()) as unknown[]).length > 0;
   }
 
-  /** Crea el usuario con contraseña temporal y le asigna los roles. Devuelve el id de Keycloak. */
-  async createUser(account: NewAccount): Promise<{ id: string }> {
+  /**
+   * Crea el usuario con contraseña temporal y le asigna los roles (los de ONBOARDING_ACCOUNT_ROLES si no se
+   * indican). Devuelve el id de Keycloak.
+   */
+  async createUser(account: NewAccount, roles?: string[]): Promise<{ id: string }> {
     const cfg = this.config();
     if (!cfg) throw new ServiceUnavailableException('La creación de cuentas no está configurada');
     const res = await this.call('/users', {
@@ -105,7 +120,7 @@ export class KeycloakAdminService {
     const id = res.headers.get('location')?.split('/').pop();
     if (!id) throw new ServiceUnavailableException('Keycloak creó el usuario pero no devolvió su id');
     try {
-      await this.assignRoles(id, cfg.roles);
+      await this.addRealmRoles(id, roles ?? cfg.roles);
     } catch (error) {
       // Sin roles la cuenta no sirve y quedaría huérfana: se deshace para que el alta se pueda reintentar.
       await this.deleteUser(id).catch(() => undefined);
@@ -114,28 +129,70 @@ export class KeycloakAdminService {
     return { id };
   }
 
-  private async assignRoles(id: string, names: string[]): Promise<void> {
-    if (names.length === 0) return;
+  private async roleRepresentations(names: string[]): Promise<unknown[]> {
     const roles: unknown[] = [];
     for (const name of names) {
       const res = await this.call(`/roles/${encodeURIComponent(name)}`);
       if (!res.ok) throw new ServiceUnavailableException(`Keycloak no tiene el rol ${name} (HTTP ${res.status})`);
       roles.push(await res.json());
     }
+    return roles;
+  }
+
+  async addRealmRoles(id: string, names: string[]): Promise<void> {
+    if (names.length === 0) return;
+    const roles = await this.roleRepresentations(names);
     const res = await this.call(`/users/${id}/role-mappings/realm`, { method: 'POST', body: JSON.stringify(roles) });
     if (!res.ok) throw new ServiceUnavailableException(`Keycloak no pudo asignar roles (HTTP ${res.status})`);
   }
 
+  async removeRealmRoles(id: string, names: string[]): Promise<void> {
+    if (names.length === 0) return;
+    const roles = await this.roleRepresentations(names);
+    const res = await this.call(`/users/${id}/role-mappings/realm`, { method: 'DELETE', body: JSON.stringify(roles) });
+    if (!res.ok && res.status !== 404) throw new ServiceUnavailableException(`Keycloak no pudo quitar roles (HTTP ${res.status})`);
+  }
+
+  /** Roles del realm asignados directamente a la cuenta (sin los compuestos por defecto). */
+  async realmRoles(id: string): Promise<string[]> {
+    const res = await this.call(`/users/${id}/role-mappings/realm`);
+    if (res.status === 404) return [];
+    if (!res.ok) throw new ServiceUnavailableException(`Keycloak no pudo leer los roles (HTTP ${res.status})`);
+    return ((await res.json()) as { name: string }[]).map((r) => r.name);
+  }
+
+  /** Cuentas con el atributo `tenant` igual al slug dado (las que crea Prestige). */
+  async listTenantUsers(tenant: string): Promise<KeycloakAccount[]> {
+    const res = await this.call(`/users?q=${encodeURIComponent(`tenant:${tenant}`)}&max=1000&briefRepresentation=false`);
+    if (!res.ok) throw new ServiceUnavailableException(`Keycloak no pudo listar usuarios (HTTP ${res.status})`);
+    return (await res.json()) as KeycloakAccount[];
+  }
+
+  async findByUsername(username: string): Promise<KeycloakAccount | null> {
+    const res = await this.call(`/users?username=${encodeURIComponent(username)}&exact=true&max=1&briefRepresentation=false`);
+    if (!res.ok) throw new ServiceUnavailableException(`Keycloak no pudo consultar usuarios (HTTP ${res.status})`);
+    return ((await res.json()) as KeycloakAccount[])[0] ?? null;
+  }
+
   async disableUser(id: string): Promise<void> {
+    await this.setEnabled(id, false);
+  }
+
+  async enableUser(id: string): Promise<void> {
+    await this.setEnabled(id, true);
+  }
+
+  private async setEnabled(id: string, enabled: boolean): Promise<void> {
     // Keycloak 26 con perfil de usuario: un PUT parcial puede borrar atributos, se reenvía la representación completa.
     const current = await this.call(`/users/${id}`);
     if (current.status === 404) return;
     if (!current.ok) throw new ServiceUnavailableException(`Keycloak no pudo leer la cuenta (HTTP ${current.status})`);
     const user = (await current.json()) as Record<string, unknown>;
-    const res = await this.call(`/users/${id}`, { method: 'PUT', body: JSON.stringify({ ...user, enabled: false }) });
+    const res = await this.call(`/users/${id}`, { method: 'PUT', body: JSON.stringify({ ...user, enabled }) });
     if (!res.ok && res.status !== 404) {
-      this.log.warn(`No se pudo deshabilitar la cuenta ${id} (HTTP ${res.status})`);
-      throw new ServiceUnavailableException(`Keycloak no pudo deshabilitar la cuenta (HTTP ${res.status})`);
+      const verb = enabled ? 'activar' : 'deshabilitar';
+      this.log.warn(`No se pudo ${verb} la cuenta ${id} (HTTP ${res.status})`);
+      throw new ServiceUnavailableException(`Keycloak no pudo ${verb} la cuenta (HTTP ${res.status})`);
     }
   }
 

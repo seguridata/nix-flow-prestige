@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Table2,
   UserPlus,
+  UsersRound,
   Workflow,
   type LucideIcon,
   Building2,
@@ -151,6 +152,13 @@ export const CONFIG_SECTIONS: NavGroup[] = [
         label: "Tu empresa",
         hint: "Marca para tus firmantes y uso del plan",
         icon: Building2,
+        roles: ["admin"],
+      },
+      {
+        href: "/configuracion/usuarios" as Route,
+        label: "Usuarios",
+        hint: "Invitar personas y asignar sus roles",
+        icon: UsersRound,
         roles: ["admin"],
       },
       {
