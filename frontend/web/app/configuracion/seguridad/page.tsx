@@ -5,8 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { browserSupportsWebAuthn, WebAuthnError } from "@simplewebauthn/browser";
 import { Check, Fingerprint, KeyRound, Smartphone, Terminal, Trash2 } from "lucide-react";
-import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
+import { ConfigShell } from "@/components/layout/config-shell";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field } from "@/components/ui/field";
@@ -36,12 +35,10 @@ export default function MiSeguridadPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: ["my-security"] });
 
   return (
-    <AppShell title="Mi seguridad">
-      <PageHeader
-        back={{ href: "/configuracion", label: "Configuración" }}
-        title="Mi seguridad"
-        description="Tus passkeys, tu app autenticadora y tus llaves SSH para firmar. Los cambios piden que hayas iniciado sesión hace poco."
-      />
+    <ConfigShell
+      title="Mi seguridad"
+      description="Tus passkeys, tu app autenticadora y tus llaves SSH para firmar. Los cambios piden que hayas iniciado sesión hace poco."
+    >
       <div className="mb-6">
         <PasskeyCard />
       </div>
@@ -60,7 +57,7 @@ export default function MiSeguridadPage() {
           <SshCard keys={security.data!.sshKeys} onChange={refresh} />
         </div>
       )}
-    </AppShell>
+    </ConfigShell>
   );
 }
 

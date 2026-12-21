@@ -4,8 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, CircleAlert, CircleCheck, Copy, ExternalLink, Plug2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
-import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
+import { ConfigShell } from "@/components/layout/config-shell";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -56,13 +55,11 @@ export default function ConexionesPage() {
   };
 
   return (
-    <AppShell title="Conexiones">
-      <div className="mx-auto max-w-4xl">
-        <PageHeader
-          back={{ href: "/configuracion", label: "Configuración" }}
-          title="Prestige, desde tu asistente"
-          description="Conecta un cliente compatible con MCP para consultar procesos, tareas y solicitudes con tu cuenta corporativa. Cada consulta conserva tus permisos y los de tu organización."
-        />
+    <ConfigShell
+      title="Prestige, desde tu asistente"
+      description="Conecta un cliente compatible con MCP para consultar procesos, tareas y solicitudes con tu cuenta corporativa. Cada consulta conserva tus permisos y los de tu organización."
+    >
+      <div>
 
         {!admin ? (
           <EmptyState
@@ -183,7 +180,7 @@ export default function ConexionesPage() {
           </div>
         )}
       </div>
-    </AppShell>
+    </ConfigShell>
   );
 }
 
