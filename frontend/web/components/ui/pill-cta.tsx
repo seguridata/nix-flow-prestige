@@ -8,10 +8,11 @@ import { cn } from "@/libs/utils";
  * Acción principal de la línea Despacho: píldora carbón con la flecha en su propio círculo verde, que se adelanta al
  * pasar el cursor y se hunde un poco al presionar. Solo una por vista.
  */
-export function PillCta({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) {
+export function PillCta({ href, children, className, label }: { href: string; children: React.ReactNode; className?: string; label?: string }) {
   return (
     <Link
       href={href as Route}
+      aria-label={label}
       className={cn(
         "group/cta inline-flex h-11 w-fit items-center gap-2.5 rounded-full bg-foreground pl-5 pr-1.5 text-sm font-medium text-background outline-none transition-[background-color,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-[#2a2a2a] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.98]",
         className,

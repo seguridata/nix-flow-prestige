@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Route } from "next";
 import { useRouter, useSearchParams } from "next/navigation";
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
@@ -28,7 +29,8 @@ import { MoveDialog } from "@/components/drive/move-dialog";
 import { SelectionBar, type SelectionAction } from "@/components/drive/selection-bar";
 import { UploadDialog } from "@/components/drive/upload-dialog";
 import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
+import { ExpedientesSubnav } from "@/components/layout/expedientes-subnav";
+import { Collections, type CollectionId, inCollection } from "@/components/drive/collections";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -40,6 +42,7 @@ import { ViewToggle } from "@/components/ui/view-toggle";
 import { buildEntries, plural, type DriveEntry } from "@/libs/drive";
 import { applySelection, EMPTY_SELECTION, pruneSelection, type SelectionState } from "@/libs/selection";
 import { useViewPreference, type DriveView } from "@/libs/use-view-preference";
+import { EASE_OUT } from "@/libs/motion";
 import { cn } from "@/libs/utils";
 import { fetchCase } from "@/services/cases-service";
 import { documentContentUrl, fetchCaseDocuments } from "@/services/documents-service";
@@ -58,7 +61,7 @@ const VIEW_OPTIONS = [
   { id: "list", label: "Lista", icon: List },
 ] as const;
 
-const GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5";
+const GRID = "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 xl:grid-cols-4";
 
 export default function DocumentosPage() {
   return (
@@ -124,6 +127,8 @@ function Drive() {
 
   const [view, setView] = useViewPreference("drive");
   const [query, setQuery] = useState("");
+  const [collection, setCollection] = useState<CollectionId>("todo");
+  const reduce = useReducedMotion();
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const [dragging, setDragging] = useState<DriveEntry[] | null>(null);
   const [hoverFiles, setHoverFiles] = useState(false);
@@ -148,10 +153,12 @@ function Drive() {
     enabled: !!caseId,
   });
 
-  const entries = useMemo(
+  const allEntries = useMemo(
     () => (contents.data ? buildEntries(contents.data.folders, contents.data.cases, query) : []),
     [contents.data, query],
   );
+  // Las colecciones se arman solas con el estado de cada expediente; «Todo» conserva las carpetas.
+  const entries = useMemo(() => allEntries.filter((e) => inCollection(e, collection)), [allEntries, collection]);
   const ids = useMemo(() => entries.map(dragId), [entries]);
   const selectedEntries = useMemo(() => entries.filter((e) => selection.selected.has(dragId(e))), [entries, selection]);
   const path = contents.data?.path ?? [];
@@ -162,6 +169,7 @@ function Drive() {
     if (next.carpeta) sp.set("carpeta", next.carpeta);
     if (next.expediente) sp.set("expediente", next.expediente);
     setQuery("");
+    setCollection("todo");
     setSelection(EMPTY_SELECTION);
     router.push(`/documentos${sp.size ? `?${sp}` : ""}` as Route);
   };
@@ -369,43 +377,62 @@ function Drive() {
           setUpload({ key: Date.now(), files: Array.from(e.dataTransfer.files) });
         }}
       >
-        <PageHeader
-          title={caseId ? (openCase.data?.title ?? "Expediente") : (path[path.length - 1]?.name ?? "Mis documentos")}
-          description={
-            caseId
-              ? "Documentos de este expediente. Ábrelos para ver su estado o enviarlos a firma."
-              : "Tus carpetas, expedientes y documentos. Sube un PDF o arrástralo aquí para empezar."
-          }
-          back={
-            caseId
-              ? { href: "/documentos", label: "Mis documentos" }
-              : folderId
-                ? {
-                    href: parentOfCurrent ? `/documentos?carpeta=${parentOfCurrent}` : "/documentos",
-                    label: parentOfCurrent ? (path[path.length - 2]?.name ?? "Atrás") : "Mis documentos",
-                  }
-                : undefined
-          }
-          actions={
-            <>
-              {clipboard.length > 0 && !caseId ? (
-                <Button variant="outline" disabled={paste.isPending} onClick={() => paste.mutate(clipboard)}>
-                  <ClipboardPaste /> Pegar aquí{clipboard.length > 1 ? ` (${clipboard.length})` : ""}
-                </Button>
-              ) : null}
-              {caseId ? null : (
-                <Button variant="outline" onClick={() => setNameDialog({ mode: "create" })}>
-                  <FolderPlus /> Nueva carpeta
-                </Button>
-              )}
-              <Button onClick={() => setUpload({ key: Date.now(), files: [] })}>
-                <Upload /> Subir documento
+        <ExpedientesSubnav />
+        <motion.header
+          initial={reduce ? false : { opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.6, ease: EASE_OUT }}
+          className="mb-8 mt-6 flex flex-wrap items-end justify-between gap-4"
+        >
+          <div className="max-w-2xl min-w-0">
+            <h1 className="break-words text-[clamp(2.1rem,4vw,3rem)] font-medium leading-[1.05] tracking-[-0.03em]">
+              {caseId ? (openCase.data?.title ?? "Expediente") : (path[path.length - 1]?.name ?? "Mis documentos")}
+            </h1>
+            <p className="mt-3 text-[17px] leading-relaxed text-muted-foreground">
+              {caseId
+                ? "Documentos de este expediente. Ábrelos para ver su estado o enviarlos a firma."
+                : "Tus carpetas, expedientes y documentos, ordenados solos por cómo van. Sube un PDF o arrástralo aquí."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {clipboard.length > 0 && !caseId ? (
+              <Button variant="outline" className="h-11 rounded-full" disabled={paste.isPending} onClick={() => paste.mutate(clipboard)}>
+                <ClipboardPaste /> Pegar aquí{clipboard.length > 1 ? ` (${clipboard.length})` : ""}
               </Button>
-            </>
-          }
-          className="mb-6"
-        />
+            ) : null}
+            {caseId ? null : (
+              <Button variant="outline" className="h-11 rounded-full" onClick={() => setNameDialog({ mode: "create" })}>
+                <FolderPlus /> Nueva carpeta
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={() => setUpload({ key: Date.now(), files: [] })}
+              className="group/cta inline-flex h-11 items-center gap-2.5 rounded-full bg-foreground pl-5 pr-1.5 text-sm font-medium text-background outline-none transition-[background-color,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-[#2a2a2a] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.98]"
+            >
+              Subir PDF
+              <span className="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground transition-transform duration-300 group-hover/cta:-translate-y-0.5 group-hover/cta:scale-105">
+                <Upload className="size-3.5" strokeWidth={2.25} aria-hidden />
+              </span>
+            </button>
+          </div>
+        </motion.header>
 
+        <div className={caseId ? undefined : "grid gap-8 lg:grid-cols-[13.5rem_minmax(0,1fr)]"}>
+        {caseId ? null : (
+          <Collections
+            entries={allEntries}
+            folders={contents.data?.folders ?? []}
+            value={collection}
+            onChange={(c) => {
+              setCollection(c);
+              setSelection(EMPTY_SELECTION);
+            }}
+            onFolder={(id) => go({ carpeta: id })}
+            onNewFolder={() => setNameDialog({ mode: "create" })}
+          />
+        )}
+        <div className="min-w-0">
         <div className="mb-5 flex flex-wrap items-end gap-x-4 gap-y-3">
           <nav aria-label="Ruta" className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5 self-center">
             <DropCrumb folderId={null} current={!folderId && !caseId} onGo={() => go({})}>
@@ -436,7 +463,7 @@ function Drive() {
                 <Input
                   id="drive-search"
                   type="search"
-                  className="pl-9"
+                  className="h-11 rounded-full pl-9"
                   placeholder="Nombre del elemento"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -465,7 +492,17 @@ function Drive() {
             onAdd={() => setUpload({ key: Date.now(), files: [] })}
           />
         ) : entries.length === 0 ? (
+          collection !== "todo" && allEntries.length > 0 ? (
+            <div className="rounded-[1.5rem] bg-foreground/[0.03] px-6 py-14 text-center">
+              <p className="text-lg font-medium">Nada en esta colección por ahora</p>
+              <p className="mt-1 text-sm text-muted-foreground">Cuando algún expediente de esta carpeta llegue a este estado, aparecerá aquí.</p>
+              <Button variant="outline" className="mt-5 rounded-full" onClick={() => setCollection("todo")}>
+                Ver todo
+              </Button>
+            </div>
+          ) : (
           <Empty searching={!!query} onUpload={() => setUpload({ key: Date.now(), files: [] })} onFolder={() => setNameDialog({ mode: "create" })} />
+          )
         ) : (
           <div
             onClick={(e) => {
@@ -484,21 +521,35 @@ function Drive() {
                 if (e.target === e.currentTarget) setSelection(EMPTY_SELECTION);
               }}
             >
-              {entries.map((entry) => (
-                <DriveTile
-                  key={dragId(entry)}
-                  view={view}
-                  entry={entry}
-                  selected={selection.selected.has(dragId(entry))}
-                  selecting={selectedEntries.length > 0}
-                  canMoveUp={!!folderId}
-                  onSelect={(mods) => select(dragId(entry), mods)}
-                  actions={actions}
-                />
-              ))}
+              <AnimatePresence initial={false} mode="popLayout">
+                {entries.map((entry, i) => (
+                  <motion.div
+                    key={dragId(entry)}
+                    layout={reduce ? false : "position"}
+                    initial={reduce ? false : { opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={reduce ? undefined : { opacity: 0, scale: 0.97 }}
+                    transition={{ duration: 0.45, ease: EASE_OUT, delay: reduce ? 0 : Math.min(i, 10) * 0.03 }}
+                    className="min-w-0"
+                  >
+                    <DriveTile
+                      view={view}
+                      entry={entry}
+                      selected={selection.selected.has(dragId(entry))}
+                      selecting={selectedEntries.length > 0}
+                      canMoveUp={!!folderId}
+                      onSelect={(mods) => select(dragId(entry), mods)}
+                      actions={actions}
+                    />
+                  </motion.div>
+                ))}
+              </AnimatePresence>
             </div>
           </div>
         )}
+
+        </div>
+        </div>
 
         {hoverFiles ? (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-foreground bg-background/85">
