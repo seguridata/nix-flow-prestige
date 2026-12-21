@@ -3,19 +3,17 @@
 import Link from "next/link";
 import type { Route } from "next";
 import { useMemo } from "react";
+import { motion, type Variants } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, CircleAlert, CircleCheck, FileText, Send, UserRound, Workflow } from "lucide-react";
+import { ArrowRight, CircleAlert, CircleCheck, Send } from "lucide-react";
 
-import { DueLabel } from "@/components/inbox/due-label";
-import { EnvelopeState } from "@/components/inbox/envelope-state";
-import { SignerRail } from "@/components/inbox/signer-rail";
-import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
+import { AppShell, EASE_OUT } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { groupEnvelopes, statusSentence, type EnvelopeRow } from "@/libs/envelope-status";
-import { actionQueue, headline, type ActionItem, type OverviewAttention } from "@/libs/overview";
+import { actionQueue, dueLabel, type ActionItem, type OverviewAttention } from "@/libs/overview";
+import { agendaWhen, greeting, pendingPhrase, todayLabel } from "@/libs/overview-copy";
 import { cn } from "@/libs/utils";
 import { apiClient } from "@/services/api-client";
 import { fetchInbox, fetchSent } from "@/services/inbox-service";
@@ -38,7 +36,7 @@ interface OverviewData {
 
 const OPERATOR_ROLES = ["sender", "rh", "admin"];
 const QUEUE_LIMIT = 6;
-const IN_PROGRESS_LIMIT = 5;
+const IN_PROGRESS_LIMIT = 4;
 
 /** Lo que vence antes va primero; lo que no vence, al final. */
 const byDue = (a: EnvelopeRow, b: EnvelopeRow) => {
@@ -47,10 +45,17 @@ const byDue = (a: EnvelopeRow, b: EnvelopeRow) => {
   return ta - tb;
 };
 
+/** Entrada de la casa: sube un poco y pasa de desenfocado a nítido, en cascada. */
+const rise: Variants = {
+  hidden: { opacity: 0, y: 14, filter: "blur(6px)" },
+  show: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.8, ease: EASE_OUT } },
+};
+const stagger: Variants = { hidden: {}, show: { transition: { staggerChildren: 0.07, delayChildren: 0.05 } } };
+
 export default function OverviewPage() {
-  const { signerId, roles, tenantId } = useSession();
+  const { signerId, roles, tenantId, name } = useSession();
   const isOperator = roles.some((r) => OPERATOR_ROLES.includes(r));
-  const canSend = roles.includes("sender") || roles.includes("admin");
+  const canOnboard = roles.includes("rh") || roles.includes("admin");
 
   const inbox = useQuery({ queryKey: ["inbox", signerId, tenantId], queryFn: () => fetchInbox(signerId) });
   const sent = useQuery({ queryKey: ["sent", signerId, tenantId], queryFn: () => fetchSent(signerId) });
@@ -67,11 +72,6 @@ export default function OverviewPage() {
   const health = useQuery({
     queryKey: ["ops-health"],
     queryFn: () => apiClient.get<Health>("/operations/health"),
-    enabled: isOperator,
-  });
-  const onboarding = useQuery({
-    queryKey: ["onboarding"],
-    queryFn: () => apiClient.get<unknown[]>("/onboarding"),
     enabled: isOperator,
   });
 
@@ -96,100 +96,121 @@ export default function OverviewPage() {
   const loading = inbox.isLoading || (isOperator && board.isLoading);
   // Si algo no cargó no se puede afirmar que todo está al día.
   const failed = inbox.isError || sent.isError || (isOperator && board.isError);
-  const title = failed
-    ? "No se pudo cargar tu resumen"
-    : headline({
-        sign: groups.action.length,
-        review: attention?.reviewOnboarding.length ?? 0,
-        expiring: attention?.slaRisk.length ?? 0,
-        broken: attention?.brokenRuns.length ?? 0,
-      });
-  const description = failed
-    ? "Revisa tu conexión e inténtalo de nuevo. Mientras no cargue, no podemos decirte que todo esté al día."
-    : loading
-      ? undefined
-      : actions.length > 0
-        ? "Empieza por el primero de la lista: es el más urgente."
-        : "No tienes nada pendiente. Aquí verás lo que necesite tu firma o tu revisión.";
+  const first = actions[0];
+  const firstName = name.split(" ")[0] ?? "";
+  const phrase = pendingPhrase(actions.length);
+  const firstDue = first ? dueLabel(dueById.get(first.id as `firma-${string}`)) : null;
 
   return (
     <AppShell title="Inicio">
-      <div className="mx-auto max-w-5xl" data-tour="overview">
-        <PageHeader
-          title={loading ? <Skeleton className="h-9 w-96 max-w-full" /> : title}
-          description={description}
-          actions={
-            <>
-              {roles.includes("rh") || roles.includes("admin") ? (
-                <Button asChild variant="outline">
+      <motion.div className="mx-auto max-w-[1280px]" data-tour="overview" initial="hidden" animate="show" variants={stagger}>
+        <section className="flex flex-wrap items-center gap-x-12 gap-y-8 pb-12 pt-2 sm:pt-6">
+          <motion.div variants={rise} className="min-w-0 flex-[999_1_560px]">
+            <p className="mb-4 text-[15px] text-muted-foreground">{todayLabel(new Date())}</p>
+            {loading ? (
+              <Skeleton className="h-28 w-full max-w-xl rounded-2xl" />
+            ) : failed ? (
+              <h1 className="text-balance text-4xl font-medium leading-[1.06] tracking-[-0.03em] sm:text-5xl">No se pudo cargar tu resumen</h1>
+            ) : (
+              <h1 className="max-w-[19ch] text-balance text-[clamp(2.4rem,5vw,4rem)] font-medium leading-[1.06] tracking-[-0.032em]">
+                {greeting(new Date())}
+                {firstName ? `, ${firstName}` : ""}.{" "}
+                {phrase.lead ? <span className="font-light italic text-muted-foreground">{phrase.lead}</span> : null}
+                {phrase.lead ? " " : ""}
+                {phrase.rest}
+              </h1>
+            )}
+            <p className="mt-5 max-w-[52ch] text-pretty text-[17px] leading-relaxed text-muted-foreground">
+              {failed
+                ? "Revisa tu conexión e inténtalo de nuevo. Mientras no cargue, no podemos decirte que todo esté al día."
+                : loading
+                  ? " "
+                  : first
+                    ? `Lo más urgente: ${first.title}${firstDue && firstDue.tone !== "none" ? `, que vence ${firstDue.text.toLowerCase()}` : ""}.`
+                    : "Cuando algo necesite tu firma o tu revisión, aparecerá aquí en orden de urgencia."}
+            </p>
+            {canOnboard ? (
+              <div className="mt-6">
+                <Button asChild variant="outline" className="rounded-full px-5">
                   <Link href="/onboarding">Nueva alta</Link>
                 </Button>
-              ) : null}
-              {canSend ? (
-                <Button asChild>
-                  <Link href="/new">Enviar documento</Link>
-                </Button>
-              ) : null}
-            </>
-          }
-        />
-
-        <section aria-labelledby="accion">
-          <h2 id="accion" className="mb-3 flex items-baseline gap-2 text-xl font-semibold tracking-tight">
-            Requiere tu acción
-            {!loading && actions.length > 0 ? (
-              <span className="text-base font-normal tabular-nums text-muted-foreground">{actions.length}</span>
+              </div>
             ) : null}
-          </h2>
-          <ActionQueue
-            items={actions}
-            dueById={dueById}
-            loading={loading}
-            failed={failed}
-            onRetry={() => {
-              void inbox.refetch();
-              void sent.refetch();
-              if (isOperator) void board.refetch();
-            }}
-          />
+          </motion.div>
+
+          <motion.figure variants={rise} className="m-0 flex-[1_1_320px]">
+            <div className="rounded-3xl bg-foreground/[0.04] p-1.5 shadow-[inset_0_0_0_1px_rgb(25_25_25/0.05)]">
+              <div className="flex items-center gap-5 rounded-[1.15rem] bg-background p-4 pr-6 shadow-[0_1px_2px_rgb(25_25_25/0.04),0_14px_30px_-22px_rgb(25_25_25/0.4)]">
+                {/* eslint-disable-next-line @next/next/no-img-element -- ilustración de marca estática */}
+                <img src="/brand/evidence-seal.jpg" alt="" width={96} height={96} className="size-24 shrink-0 rounded-2xl object-cover" />
+                <figcaption className="min-w-0">
+                  <p className="text-base font-semibold tracking-tight">Todo lo firmado se puede comprobar</p>
+                  <p className="mt-1.5 text-sm leading-snug text-muted-foreground">
+                    {summary.data && summary.data.completed > 0
+                      ? `${summary.data.completed} ${summary.data.completed === 1 ? "expediente completado" : "expedientes completados"}, cada uno con PDF congelado y bitácora encadenada.`
+                      : "Cada expediente guarda el PDF congelado y una bitácora encadenada."}
+                  </p>
+                  <Link
+                    href={"/verificar" as Route}
+                    className="mt-2.5 inline-block rounded-sm text-[13px] font-medium underline decoration-primary decoration-2 underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    Abrir el verificador
+                  </Link>
+                </figcaption>
+              </div>
+            </div>
+          </motion.figure>
         </section>
 
-        <section aria-labelledby="curso" className="mt-10">
-          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 id="curso" className="text-xl font-semibold tracking-tight">
-              Mis envíos en curso
-            </h2>
-            {inProgress.length > IN_PROGRESS_LIMIT ? (
-              <Link href={"/inbox?ver=enviados" as Route} className="rounded-sm text-sm underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                Ver los {inProgress.length} en la Bandeja
+        <section className="flex flex-wrap items-start gap-x-14 gap-y-12">
+          <motion.div variants={rise} className="min-w-0 flex-[999_1_560px]" aria-labelledby="agenda">
+            <div className="mb-3.5 flex items-baseline justify-between gap-4">
+              <h2 id="agenda" className="flex items-baseline gap-2 text-[22px] font-semibold tracking-[-0.015em]">
+                Tu agenda
+                {!loading && actions.length > 0 ? (
+                  <span className="text-base font-normal tabular-nums text-muted-foreground">{actions.length}</span>
+                ) : null}
+              </h2>
+              <Link href={"/inbox?ver=accion" as Route} className="rounded-sm text-sm text-muted-foreground underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                Ver la Bandeja
               </Link>
-            ) : null}
-          </div>
-          <InProgressList rows={inProgress.slice(0, IN_PROGRESS_LIMIT)} loading={inbox.isLoading || sent.isLoading} failed={sent.isError} onRetry={() => sent.refetch()} canSend={canSend} />
+            </div>
+            <Agenda
+              items={actions}
+              dueById={dueById}
+              loading={loading}
+              failed={failed}
+              onRetry={() => {
+                void inbox.refetch();
+                void sent.refetch();
+                if (isOperator) void board.refetch();
+              }}
+            />
+          </motion.div>
+
+          <motion.aside variants={rise} aria-labelledby="curso" className="min-w-0 flex-[1_1_340px]">
+            <div className="mb-3.5 flex items-baseline justify-between gap-4">
+              <h2 id="curso" className="text-[22px] font-semibold tracking-[-0.015em]">
+                Esperando a otros
+              </h2>
+              {inProgress.length > IN_PROGRESS_LIMIT ? (
+                <Link href={"/inbox?ver=enviados" as Route} className="rounded-sm text-sm text-muted-foreground underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                  Los {inProgress.length}
+                </Link>
+              ) : null}
+            </div>
+            <Waiting rows={inProgress.slice(0, IN_PROGRESS_LIMIT)} loading={inbox.isLoading || sent.isLoading} failed={sent.isError} onRetry={() => sent.refetch()} />
+          </motion.aside>
         </section>
 
-        {isOperator ? (
-          <SystemBlock
-            health={health.data}
-            healthLoading={health.isLoading}
-            healthFailed={health.isError}
-            summary={summary.data}
-            altas={onboarding.data?.length}
-          />
-        ) : null}
-      </div>
+        {isOperator ? <SystemLine health={health.data} loading={health.isLoading} failed={health.isError} summary={summary.data} /> : null}
+      </motion.div>
     </AppShell>
   );
 }
 
-const KIND_ICON = { firmar: FileText, alta: UserRound, flujo: Workflow } as const;
-const KIND_TEXT = { firmar: "Firma", alta: "Alta de identidad", flujo: "Flujo detenido" } as const;
-
-/**
- * La cola única. El primer ítem es el más urgente y pesa más (borde grueso y botón con relleno);
- * el resto son filas de lista, no tarjetas repetidas.
- */
-function ActionQueue({
+/** La agenda: lo más urgente primero. La primera fila pesa más (tarjeta blanca y botón con relleno). */
+function Agenda({
   items,
   dueById,
   loading,
@@ -197,26 +218,26 @@ function ActionQueue({
   onRetry,
 }: {
   items: ActionItem[];
-  dueById: Map<string, string | null | undefined>;
+  dueById: Map<`firma-${string}`, string | null | undefined>;
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
 }) {
   if (loading) {
     return (
-      <div className="space-y-3" aria-busy>
-        <Skeleton className="h-28 rounded-lg" />
-        <Skeleton className="h-16 rounded-lg" />
-        <Skeleton className="h-16 rounded-lg" />
+      <div className="space-y-2" aria-busy>
+        <Skeleton className="h-24 rounded-2xl" />
+        <Skeleton className="h-20 rounded-2xl" />
+        <Skeleton className="h-20 rounded-2xl" />
       </div>
     );
   }
   if (failed && items.length === 0) {
     return (
-      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-5 text-sm">
+      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-background p-5 text-sm shadow-card">
         <CircleAlert className="size-5 shrink-0 text-destructive" aria-hidden />
         <span>No pudimos cargar lo que requiere tu acción.</span>
-        <Button size="sm" variant="outline" onClick={onRetry}>
+        <Button size="sm" variant="outline" onClick={onRetry} className="rounded-full">
           Reintentar
         </Button>
       </div>
@@ -228,23 +249,20 @@ function ActionQueue({
         icon={<CircleCheck />}
         title="Nada requiere tu acción"
         description="Cuando algo necesite tu firma o tu revisión, aparecerá aquí con un botón para resolverlo."
-        className="py-8"
+        className="rounded-2xl bg-background py-10 shadow-card"
       />
     );
   }
-  const [first, ...rest] = items.slice(0, QUEUE_LIMIT);
+  const shown = items.slice(0, QUEUE_LIMIT);
   return (
-    <div>
-      {first ? <QueueItem item={first} due={dueById.get(first.id)} lead /> : null}
-      {rest.length > 0 ? (
-        <ul className="mt-3 divide-y divide-border overflow-hidden rounded-xl border border-border/80 bg-background shadow-card">
-          {rest.map((item) => (
-            <li key={item.id}>
-              <QueueItem item={item} due={dueById.get(item.id)} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
+    <>
+      <motion.ol className="flex flex-col gap-1.5" variants={stagger} initial="hidden" animate="show">
+        {shown.map((item, i) => (
+          <motion.li key={item.id} variants={rise}>
+            <AgendaRow item={item} due={dueById.get(item.id as `firma-${string}`)} lead={i === 0} />
+          </motion.li>
+        ))}
+      </motion.ol>
       {items.length > QUEUE_LIMIT ? (
         <p className="mt-3 text-sm text-muted-foreground">
           Hay {items.length - QUEUE_LIMIT} más.{" "}
@@ -253,74 +271,70 @@ function ActionQueue({
           </Link>
         </p>
       ) : null}
-    </div>
+    </>
   );
 }
 
-function QueueItem({ item, due, lead = false }: { item: ActionItem; due?: string | null; lead?: boolean }) {
-  const Icon = KIND_ICON[item.kind];
+const KIND_TEXT = { firmar: "Firma", alta: "Alta de identidad", flujo: "Flujo detenido" } as const;
+
+function AgendaRow({ item, due, lead }: { item: ActionItem; due?: string | null; lead: boolean }) {
+  const when = agendaWhen(due);
   return (
     <div
       className={cn(
-        "flex flex-col gap-4 sm:flex-row sm:items-center",
+        "group/row grid grid-cols-1 items-center gap-x-5 gap-y-3 rounded-2xl px-5 transition-[background-color,transform,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:grid-cols-[5.75rem_minmax(0,1fr)_auto]",
         lead
-          ? "relative overflow-hidden rounded-xl border border-foreground/25 bg-background p-5 pl-6 shadow-lift"
-          : "bg-background px-4 py-3.5 transition-colors hover:bg-muted/40",
+          ? "bg-background py-5 shadow-[0_1px_2px_rgb(25_25_25/0.04),0_14px_30px_-24px_rgb(25_25_25/0.45)]"
+          : "py-4 hover:translate-x-1 hover:bg-background hover:shadow-card",
       )}
     >
-      {lead ? <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-primary" /> : null}
-      <span className={cn("grid shrink-0 place-items-center rounded-full bg-muted", lead ? "size-11" : "size-9")}>
-        <Icon className={lead ? "size-5" : "size-4"} aria-hidden />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm text-muted-foreground">{KIND_TEXT[item.kind]}</p>
-        <p className={cn("leading-snug", lead ? "text-lg font-semibold" : "text-base font-medium")}>{item.title}</p>
-        <p className="mt-0.5 text-sm text-muted-foreground">{item.detail}</p>
-        <DueLabel expiresAt={due} className="mt-1.5" />
+      <div>
+        <p className={cn("font-semibold tabular-nums tracking-[-0.02em]", lead ? "text-[22px]" : "text-[15px]")}>{when.primary}</p>
+        <p className={cn("mt-0.5 text-xs", when.tone === "overdue" || when.tone === "soon" ? "font-medium text-destructive" : "text-muted-foreground")}>
+          {when.secondary}
+        </p>
       </div>
-      <Button asChild variant={lead ? "default" : "outline"} size={lead ? "lg" : "default"} className="w-full shrink-0 sm:w-auto sm:min-w-32">
-        <Link href={item.href as never}>
+      <div className="min-w-0">
+        <p className={cn("font-semibold leading-snug tracking-[-0.01em]", lead ? "text-lg" : "text-base")}>{item.title}</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {KIND_TEXT[item.kind]}. {item.detail}
+        </p>
+      </div>
+      {lead ? (
+        <Link
+          href={item.href as never}
+          className="group/cta flex h-11 w-fit items-center gap-2.5 justify-self-start rounded-full bg-foreground pl-5 pr-1.5 text-sm font-medium text-background outline-none transition-[background-color,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-[#2a2a2a] focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] sm:justify-self-end"
+        >
           {item.cta}
-          <ChevronRight aria-hidden />
+          <span className="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/cta:translate-x-0.5 group-hover/cta:scale-105">
+            <ArrowRight className="size-3.5" strokeWidth={2.25} aria-hidden />
+          </span>
         </Link>
-      </Button>
+      ) : (
+        <Button asChild variant="outline" className="h-10 w-fit justify-self-start rounded-full px-5 sm:justify-self-end">
+          <Link href={item.href as never}>{item.cta}</Link>
+        </Button>
+      )}
     </div>
   );
 }
 
-function InProgressList({
-  rows,
-  loading,
-  failed,
-  onRetry,
-  canSend,
-}: {
-  rows: EnvelopeRow[];
-  loading: boolean;
-  failed: boolean;
-  onRetry: () => void;
-  canSend: boolean;
-}) {
+/** Lo que espera a otros: una tarjeta por envío con su avance por firmante. */
+function Waiting({ rows, loading, failed, onRetry }: { rows: EnvelopeRow[]; loading: boolean; failed: boolean; onRetry: () => void }) {
   if (loading) {
     return (
-      <div className="divide-y divide-border rounded-lg border border-border" aria-busy>
+      <div className="space-y-1.5 rounded-3xl bg-foreground/[0.04] p-1.5" aria-busy>
         {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="flex items-center gap-4 px-4 py-4">
-            <div className="flex-1 space-y-2">
-              <Skeleton className="h-4 w-2/5" />
-              <Skeleton className="h-3 w-3/5" />
-            </div>
-            <Skeleton className="hidden h-5 w-20 md:block" />
-          </div>
+          <Skeleton key={i} className="h-24 rounded-[1.15rem] bg-background" />
         ))}
       </div>
     );
   }
   if (failed) {
     return (
-      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-5 text-sm">
+      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-background p-5 text-sm shadow-card">
         <span>No pudimos cargar tus envíos.</span>
-        <Button size="sm" variant="outline" onClick={onRetry}>
+        <Button size="sm" variant="outline" onClick={onRetry} className="rounded-full">
           Reintentar
         </Button>
       </div>
@@ -330,103 +344,104 @@ function InProgressList({
     return (
       <EmptyState
         icon={<Send />}
-        title="No tienes envíos en curso"
-        description="Cuando envíes un documento a firma, aquí verás quién falta por firmar y cuándo vence."
-        action={
-          canSend ? (
-            <Button asChild variant="outline">
-              <Link href="/new">Enviar un documento</Link>
-            </Button>
-          ) : undefined
-        }
-        className="py-8"
+        title="Nada espera a otros"
+        description="Cuando envíes un documento a firma, aquí verás quién falta y cuándo vence."
+        className="rounded-2xl bg-background py-10 shadow-card"
       />
     );
   }
   return (
-    <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border/80 bg-background shadow-card">
-      {rows.map((row) => (
-        <li key={row.signatureRequestId}>
-          <Link
-            href={`/documents/${row.documentId}`}
-            className="group grid min-h-14 gap-x-6 gap-y-3 px-4 py-3.5 outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:grid-cols-[minmax(0,1fr)_16rem_auto] md:items-center"
-          >
-            <div className="min-w-0">
-              <p className="truncate text-base font-medium">{row.caseTitle || row.documentTitle}</p>
-              <p className="mt-0.5 text-sm text-muted-foreground">{statusSentence(row)}</p>
-            </div>
-            <div className="hidden min-w-0 md:block">
-              {row.signers && row.signers.length > 0 ? (
-                <SignerRail signers={row.signers} currentSignerId={row.currentSignerId} />
-              ) : null}
-            </div>
-            <div className="flex items-center justify-between gap-3 md:justify-end">
-              <EnvelopeState status={row.status} />
-              <DueLabel expiresAt={row.expiresAt} />
-              <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
-            </div>
-          </Link>
-        </li>
-      ))}
+    <ul className="flex flex-col gap-1.5 rounded-3xl bg-foreground/[0.04] p-1.5">
+      {rows.map((row) => {
+        const signers = row.signers ?? [];
+        const due = dueLabel(row.expiresAt);
+        return (
+          <li key={row.signatureRequestId}>
+            <Link
+              href={`/documents/${row.documentId}`}
+              className="block rounded-[1.15rem] bg-background px-5 py-4 shadow-[0_1px_2px_rgb(25_25_25/0.04)] outline-none transition-[transform,box-shadow] duration-[400ms] ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:shadow-[0_1px_2px_rgb(25_25_25/0.05),0_22px_40px_-22px_rgb(25_25_25/0.35)] focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <p className="truncate text-[15px] font-semibold">{row.caseTitle || row.documentTitle}</p>
+              {signers.length > 0 ? (
+                <div className="mb-2.5 mt-3 flex gap-1" aria-hidden>
+                  {signers.map((s, i) => (
+                    <span key={`${s.signerId}-${i}`} className="h-[3px] flex-1 overflow-hidden rounded-full bg-[#dfe2dc]">
+                      {s.status === "FIRMADO" ? (
+                        <motion.span
+                          className="block h-full origin-left rounded-full bg-primary"
+                          initial={{ scaleX: 0 }}
+                          animate={{ scaleX: 1 }}
+                          transition={{ duration: 1.1, ease: EASE_OUT, delay: 0.45 + i * 0.12 }}
+                        />
+                      ) : null}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="h-2" />
+              )}
+              <p className="text-[13px] text-muted-foreground">
+                {statusSentence(row)}
+                {due.tone !== "none" ? `. Vence ${due.text.toLowerCase()}` : ""}.
+              </p>
+            </Link>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-/** Operación en segundo plano: una línea; se abre sola si hay un problema. */
-function SystemBlock({
+/** El sistema en una línea: el punto late solo si todo está en orden; si algo falla, se dice en rojo. */
+function SystemLine({
   health,
-  healthLoading,
-  healthFailed,
+  loading,
+  failed,
   summary,
-  altas,
 }: {
   health: Health | undefined;
-  healthLoading: boolean;
-  healthFailed: boolean;
+  loading: boolean;
+  failed: boolean;
   summary: Summary | undefined;
-  altas: number | undefined;
 }) {
-  const ok = !!health && health.postgres && health.objectStorage && !healthFailed;
-  const problem = !healthLoading && !ok;
+  const ok = !!health && health.postgres && health.objectStorage && !failed;
   return (
-    <details className="group mt-10 rounded-xl border border-border/80 bg-background shadow-card" open={problem ? true : undefined}>
-      <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        {healthLoading ? (
-          <span className="text-muted-foreground">Revisando el sistema…</span>
+    <motion.footer
+      variants={rise}
+      className="mt-14 flex flex-wrap items-center justify-between gap-4 border-t border-foreground/10 pt-5 text-sm text-muted-foreground"
+    >
+      <p>
+        {summary ? (
+          <>
+            Llevas <strong className="font-semibold text-foreground">{summary.requests}</strong>{" "}
+            {summary.requests === 1 ? "solicitud" : "solicitudes"} y{" "}
+            <strong className="font-semibold text-foreground">{summary.completed}</strong>{" "}
+            {summary.completed === 1 ? "completada" : "completadas"}.
+          </>
+        ) : (
+          " "
+        )}
+      </p>
+      <p className="flex items-center gap-2.5">
+        {loading ? (
+          "Revisando el sistema…"
         ) : ok ? (
-          <span className="flex items-center gap-2 font-medium">
-            <CircleCheck className="size-4" aria-hidden /> Sistema en orden
-          </span>
+          <>
+            <span className="relative flex size-2" aria-hidden>
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/60 motion-reduce:hidden" />
+              <span className="relative inline-flex size-2 rounded-full bg-primary" />
+            </span>
+            Sistema en orden
+          </>
         ) : (
           <span className="flex items-center gap-2 font-medium text-destructive">
             <CircleAlert className="size-4" aria-hidden /> Hay servicios con problemas
           </span>
         )}
-        <span className="ml-auto flex items-center gap-1 text-muted-foreground">
-          Estado del sistema
-          <ChevronRight className="size-4 transition-transform group-open:rotate-90" aria-hidden />
-        </span>
-      </summary>
-      <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 border-t border-border px-4 py-4 text-sm">
-        <dl className="flex flex-wrap gap-x-8 gap-y-2">
-          <Total label="solicitudes" value={summary?.requests} href={"/inbox?ver=enviados" as Route} />
-          <Total label="completadas" value={summary?.completed} href={"/inbox?ver=terminados" as Route} />
-          <Total label="tareas abiertas" value={summary?.pendingTasks} href={"/inbox?ver=accion" as Route} />
-          <Total label="altas" value={altas} href="/onboarding" />
-        </dl>
-        <Link href="/configuracion/operacion" className="rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          Abrir Operación
+        <Link href="/configuracion/operacion" className="rounded-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          Operación
         </Link>
-      </div>
-    </details>
-  );
-}
-
-function Total({ label, value, href }: { label: string; value: number | undefined; href: string }) {
-  return (
-    <Link href={href as never} className="group flex min-h-11 items-baseline gap-1.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0">
-      <dd className="text-lg font-semibold tabular-nums">{value ?? "—"}</dd>
-      <dt className="text-muted-foreground group-hover:text-foreground">{label}</dt>
-    </Link>
+      </p>
+    </motion.footer>
   );
 }

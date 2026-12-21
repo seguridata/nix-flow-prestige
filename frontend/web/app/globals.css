@@ -24,6 +24,10 @@
 
   --background: var(--brand-white);
   --foreground: var(--brand-carbon);
+  /* Lienzo de la app (propuesta A «Despacho»): blanco roto frío con un toque del verde de marca; las tarjetas quedan en blanco encima. */
+  --canvas: #f5f6f3;
+  /* Verde de marca oscurecido para texto chico sobre claro (≥4.5:1). */
+  --brand-green-ink: #4f7300;
 
   --card: var(--brand-white);
   --card-foreground: var(--brand-carbon);
@@ -67,6 +71,8 @@
 
 @theme inline {
   --color-background: var(--background);
+  --color-canvas: var(--canvas);
+  --color-brand-green-ink: var(--brand-green-ink);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);

@@ -7,7 +7,6 @@ import {
   Inbox,
   LayoutDashboard,
   Plug2,
-  Search,
   Server,
   ShieldCheck,
   Table2,
@@ -34,32 +33,37 @@ export interface NavGroup {
 }
 
 /**
- * Navegación agrupada por lo que la persona quiere hacer, no por módulo técnico.
- * - Trabajo: lo que requiere mi acción hoy.
- * - Documentos: dónde vive el material (archivos, formatos, plantillas).
- * - Configuración: cómo se arman los procesos (solo quien los diseña).
+ * Navegación por objetos (propuesta A «Despacho», dic 2026): la barra superior solo nombra lo que la
+ * persona busca. Inicio y Bandeja son su trabajo; Expedientes, el material; Personas, las altas;
+ * Verificar, la prueba. Buscar vive en la cabecera (Ctrl K) y el diseño de procesos (Taller) y lo de la
+ * cuenta y del sistema se abren desde el menú del avatar y en `/configuracion` (ver CONFIG_SECTIONS).
  *
- * Lo de la cuenta y del sistema (Mi seguridad, Operación, Conexiones) no vive en la barra:
- * se entra desde el menú del avatar a `/configuracion`, que agrupa todo (ver CONFIG_SECTIONS).
+ * Cada grupo es un destino de la barra: con un solo elemento visible es un enlace directo; con varios,
+ * un menú. `match` dice qué rutas encienden el destino aunque no sean su enlace.
  */
-export const NAV_GROUPS: NavGroup[] = [
+export const NAV_GROUPS: (NavGroup & { match?: string[] })[] = [
   {
-    id: "trabajo",
-    label: "Mi trabajo",
+    id: "inicio",
+    label: "Inicio",
+    items: [{ href: "/overview", label: "Inicio", hint: "Qué necesita tu atención hoy", icon: LayoutDashboard }],
+  },
+  {
+    id: "bandeja",
+    label: "Bandeja",
+    match: ["/inbox", "/sent", "/tasks"],
     items: [
-      { href: "/overview", label: "Inicio", hint: "Qué necesita tu atención hoy", icon: LayoutDashboard },
       {
         href: "/inbox",
         label: "Bandeja",
         hint: "Lo que requiere tu acción, lo que espera a otros, lo que enviaste y lo terminado",
         icon: Inbox,
       },
-      { href: "/buscar" as Route, label: "Buscar", hint: "Documentos y personas por estado, firmante y fechas", icon: Search },
     ],
   },
   {
-    id: "documentos",
-    label: "Documentos",
+    id: "expedientes",
+    label: "Expedientes",
+    match: ["/documentos", "/documents", "/formatos", "/plantillas"],
     items: [
       { href: "/documentos" as Route, label: "Mis documentos", hint: "Archivos y carpetas", icon: FolderOpen },
       { href: "/formatos" as Route, label: "Formatos", hint: "Solicitudes que se llenan en línea", icon: FileText },
@@ -73,8 +77,9 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: "identidad",
+    id: "personas",
     label: "Personas",
+    match: ["/onboarding"],
     items: [
       {
         href: "/onboarding",
@@ -86,29 +91,38 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: "configuracion",
-    label: "Configuración",
+    id: "verificar",
+    label: "Verificar",
+    match: ["/verificar"],
     items: [
       {
-        href: "/process",
-        label: "Procesos",
-        hint: "Pasos y responsables de cada solicitud",
-        icon: GitBranch,
-        roles: ["sender", "admin"],
-      },
-      { href: "/flujos" as Route, label: "Flujos", hint: "Flujos publicados", icon: Workflow, roles: ["admin"] },
-      {
-        href: "/tablas-consulta" as Route,
-        label: "Tablas de consulta",
-        hint: "Datos para asignar responsables",
-        icon: Table2,
-        roles: ["admin"],
+        href: "/verificar" as Route,
+        label: "Verificar",
+        hint: "Comprueba un expediente con su código",
+        icon: ShieldCheck,
       },
     ],
   },
 ];
 
-const PROCESS_ITEMS = NAV_GROUPS.find((g) => g.id === "configuracion")!.items;
+/** El Taller: cómo se arman los procesos. Solo quien los diseña; vive en el menú del avatar. */
+export const PROCESS_ITEMS: NavItem[] = [
+  {
+    href: "/process",
+    label: "Procesos",
+    hint: "Pasos y responsables de cada solicitud",
+    icon: GitBranch,
+    roles: ["sender", "admin"],
+  },
+  { href: "/flujos" as Route, label: "Flujos", hint: "Flujos publicados", icon: Workflow, roles: ["admin"] },
+  {
+    href: "/tablas-consulta" as Route,
+    label: "Tablas de consulta",
+    hint: "Datos para asignar responsables",
+    icon: Table2,
+    roles: ["admin"],
+  },
+];
 
 /**
  * Secciones de la página Configuración (`/configuracion`), a la que se entra desde el menú del avatar.
@@ -127,7 +141,7 @@ export const CONFIG_SECTIONS: NavGroup[] = [
       },
     ],
   },
-  { id: "procesos", label: "Procesos y datos", items: PROCESS_ITEMS },
+  { id: "procesos", label: "Taller de procesos", items: PROCESS_ITEMS },
   {
     id: "sistema",
     label: "Sistema",
@@ -157,14 +171,19 @@ export const CONFIG_SECTIONS: NavGroup[] = [
   },
 ];
 
-export function filterByRoles(groups: NavGroup[], roles: string[]): NavGroup[] {
+export function filterByRoles<G extends NavGroup>(groups: G[], roles: string[]): G[] {
   return groups
     .map((g) => ({ ...g, items: g.items.filter((i) => !i.roles || i.roles.some((r) => roles.includes(r))) }))
     .filter((g) => g.items.length > 0);
 }
 
-export function visibleGroups(roles: string[]): NavGroup[] {
+export function visibleGroups(roles: string[]): (NavGroup & { match?: string[] })[] {
   return filterByRoles(NAV_GROUPS, roles);
+}
+
+/** Un destino está activo si la ruta cae en alguno de sus enlaces o de sus rutas `match`. */
+export function isGroupActive(pathname: string, group: NavGroup & { match?: string[] }): boolean {
+  return [...group.items.map((i) => i.href as string), ...(group.match ?? [])].some((h) => isActive(pathname, h));
 }
 
 export function isActive(pathname: string, href: string): boolean {
