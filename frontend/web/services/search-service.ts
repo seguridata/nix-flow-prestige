@@ -63,6 +63,26 @@ export function searchAll(q: string, opts: { cursor?: string; limit?: number; si
   return apiClient.get<SearchResult>(`/search?${params.toString()}`, { signal: opts.signal });
 }
 
+export interface FacetCount {
+  valor: string;
+  etiqueta: string;
+  n: number;
+}
+
+/** Conteos por faceta (`GET /search/facets`): cada faceta se cuenta sin su propio criterio, para poder cambiarlo. */
+export interface SearchFacets {
+  total: number;
+  estado: FacetCount[];
+  metodo: FacetCount[];
+  /** Últimos 12 meses (`2026-03`), del más viejo al actual. */
+  firmado: { mes: string; n: number }[];
+  firmantes: FacetCount[];
+}
+
+export function fetchFacets(q: string, opts: { signal?: AbortSignal } = {}): Promise<SearchFacets> {
+  return apiClient.get<SearchFacets>(`/search/facets?${new URLSearchParams({ q }).toString()}`, { signal: opts.signal });
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Edición del texto de búsqueda desde los filtros (sin reescribir lo que la persona tecleó).
 
@@ -118,6 +138,24 @@ export function setCriterion(q: string, campo: string, valor: string): string {
   const v = valor.trim();
   if (v) kept.push(`${campo}:${quote(v)}`);
   return kept.join(" ");
+}
+
+/** Agrega o quita un valor de un criterio de lista (`estado:completada,en-firma`), sin tocar lo demás. */
+export function toggleListValue(q: string, campo: string, valor: string): string {
+  const current = criterionValue(q, campo)
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  const has = current.some((v) => fold(v) === fold(valor));
+  const next = has ? current.filter((v) => fold(v) !== fold(valor)) : [...current, valor];
+  return setCriterion(q, campo, next.join(","));
+}
+
+/** ¿El criterio de lista incluye este valor? */
+export function hasListValue(q: string, campo: string, valor: string): boolean {
+  return criterionValue(q, campo)
+    .split(",")
+    .some((v) => fold(v.trim()) === fold(valor));
 }
 
 /** Valor actual de un criterio en el texto (el último, como en el BFF). */

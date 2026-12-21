@@ -213,7 +213,14 @@ function Bandeja() {
   const isLoading = inbox.isLoading || sent.isLoading;
   const firstName = name.split(" ")[0];
 
-  const select = (r: EnvelopeRow) => () => setPicked({ scope, id: r.signatureRequestId });
+  // En pantallas angostas no hay lector al lado: tocar el sobre abre su documento.
+  const select = (r: EnvelopeRow) => () => {
+    if (typeof window.matchMedia === "function" && !window.matchMedia("(min-width: 1024px)").matches) {
+      router.push(`/documents/${r.documentId}` as Route);
+      return;
+    }
+    setPicked({ scope, id: r.signatureRequestId });
+  };
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["inbox", signerId, tenantId] });
     void queryClient.invalidateQueries({ queryKey: ["sent", signerId, tenantId] });
@@ -383,7 +390,7 @@ function Bandeja() {
             </div>
 
             {selected ? (
-              <aside aria-label="Detalle del sobre seleccionado" className="lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto">
+              <aside aria-label="Detalle del sobre seleccionado" className="hidden lg:sticky lg:block lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto">
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
                     key={selected.signatureRequestId}
