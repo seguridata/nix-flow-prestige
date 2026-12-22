@@ -15,12 +15,6 @@ CVE-2026-18140
 # deserialización de Guava, que Keycloak no expone a entradas externas. Retirar al subir Keycloak a una versión con guava >= 33.7.2.
 CVE-2026-102554
 
-# sqlite-libs de la imagen base UBI 9.9 de Keycloak (FTS5, changesets de sesión, .recover del CLI): Keycloak usa PostgreSQL
-# y no carga SQLite. La corrección (3.34.1-12.el9_9) aún no está en la imagen base publicada. Retirar al subir la imagen base.
-CVE-2026-119373
-CVE-2026-119379
-CVE-2026-119586
-
 # login/passwd (shadow-utils) de Debian 12 en la imagen node:bookworm-slim: escalada local vía AccountsService y una carrera
 # de symlinks en herramientas setuid. Los contenedores no tienen AccountsService, corren como usuario sin privilegios y no
 # usan su/login/passwd. La corrección (1:4.13.1+dfsg1-0+deb12u1) solo está en bookworm-proposed-updates; el `apt-get
