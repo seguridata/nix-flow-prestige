@@ -15,9 +15,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSea
 vi.mock("next/link", () => ({ default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={String(href)} {...props}>{children}</a> }));
 vi.mock("@/components/layout/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 vi.mock("@/components/formats/live-preview", () => ({ LivePreview: () => null }));
-vi.mock("@/components/formats/send-to-steps", () => ({ SendToSteps: () => null }));
 vi.mock("@/components/formats/attachments-block", () => ({
-  AttachmentsBlock: () => null,
+  AttachmentRow: () => null,
   useAttachments: () => ({ counts: {}, uploading: false, staged: () => [] }),
 }));
 

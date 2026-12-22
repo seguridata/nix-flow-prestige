@@ -1,12 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 
-import { PdfSurface, useContainerWidth } from "@/components/formats/pdf-surface";
-import { Button } from "@/components/ui/button";
+import { PdfSurface, useContainerWidth, useViewportHeight } from "@/components/formats/pdf-surface";
+import { Pager } from "@/components/new/pdf-preview";
 import { cn } from "@/libs/utils";
 import { formatPdfUrl, type FormatDetail } from "@/services/formats-service";
+
+/** Alto que ocupan el encabezado de la app y la barra de la hoja. */
+const CHROME_PX = 200;
 
 /** El PDF final imprime las fechas como DD/MM/AAAA; la vista previa debe verse igual. */
 const shown = (type: string, v: string) => (type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split("-").reverse().join("/") : v);
@@ -21,13 +23,19 @@ export function LivePreview({
   format,
   values,
   activeKey,
+  onPick,
 }: {
   format: Pick<FormatDetail, "id" | "fields" | "pageCount">;
   values: Readonly<Record<string, string>>;
   /** Clave del dato que tiene el foco en el formulario (si hay uno). */
   activeKey: string | null;
+  /** Al tocar un lugar de la hoja se va a su dato en el formulario. */
+  onPick?: (key: string) => void;
 }) {
-  const { ref, width } = useContainerWidth(560);
+  const { ref, width: available } = useContainerWidth(580);
+  const viewport = useViewportHeight();
+  // La hoja cabe entera junto al formulario; nunca más angosta de lo que se puede leer.
+  const width = Math.floor(Math.min(available, Math.max(480, ((viewport - CHROME_PX) * 612) / 792)));
   const fontScale = width / 612;
   const [page, setPage] = useState(1);
   const pages = Math.max(1, format.pageCount);
@@ -42,25 +50,16 @@ export function LivePreview({
   }
 
   const onPage = useMemo(() => format.fields.filter((f) => f.page === page), [format.fields, page]);
-  const filled = format.fields.filter((f) => (values[f.key] ?? "") !== "").length;
-  const total = format.fields.length;
 
   return (
-    <div className="min-w-0 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <p className="inline-flex items-center gap-2 text-sm font-semibold">
-          <span aria-hidden className="size-2 rounded-full bg-emerald-600 motion-safe:animate-pulse" />
-          Así va quedando
-        </p>
-        {total > 0 ? (
-          <p className="text-xs tabular-nums text-muted-foreground" aria-live="polite">
-            {filled} de {total} {total === 1 ? "dato" : "datos"} en el documento
-          </p>
-        ) : null}
+    <div className="min-w-0">
+      <div className="mb-3 flex h-11 items-center gap-1">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Así va quedando</h2>
+        {pages > 1 ? <Pager page={page} total={pages} onGo={setPage} /> : null}
       </div>
 
       <div ref={ref} className="min-w-0">
-        <PdfSurface file={formatPdfUrl(format.id)} page={page} width={width}>
+        <PdfSurface file={formatPdfUrl(format.id)} page={page} width={width} readOnly className="rounded-none border-0 shadow-[0_0_0_1px_rgb(25_25_25/0.07),0_24px_48px_-28px_rgb(25_25_25/0.45)]">
           <div aria-hidden>
             {onPage.map((f) => {
               const value = values[f.key] ?? "";
@@ -70,8 +69,10 @@ export function LivePreview({
                 <span
                   key={f.key}
                   data-field={f.key}
+                  onClick={onPick ? () => onPick(f.key) : undefined}
                   className={cn(
-                    "pointer-events-none absolute flex items-center overflow-visible whitespace-nowrap rounded-[2px] px-[2px] leading-none text-black motion-safe:transition-[background-color,box-shadow] motion-safe:duration-150",
+                    "absolute flex items-center overflow-visible whitespace-nowrap rounded-[2px] px-[2px] leading-none text-black motion-safe:transition-[background-color,box-shadow] motion-safe:duration-300",
+                    onPick ? "cursor-pointer hover:bg-primary/20" : "pointer-events-none",
                     isActive
                       ? "z-10 bg-primary/15 ring-2 ring-primary"
                       : value
@@ -106,20 +107,7 @@ export function LivePreview({
         </PdfSurface>
       </div>
 
-      {pages > 1 ? (
-        <div className="flex items-center justify-between gap-2">
-          <Button type="button" variant="ghost" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} aria-label="Página anterior">
-            <ChevronLeft aria-hidden /> Anterior
-          </Button>
-          <p className="text-xs tabular-nums text-muted-foreground">
-            Página {page} de {pages}
-          </p>
-          <Button type="button" variant="ghost" size="sm" disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))} aria-label="Página siguiente">
-            Siguiente <ChevronRight aria-hidden />
-          </Button>
-        </div>
-      ) : null}
-      <p className="text-xs text-muted-foreground">Es una guía: el documento final con las firmas lo genera el sistema al enviar.</p>
+      <p className="mt-4 text-[13px] text-muted-foreground">Es una guía. El documento final, con sus firmas, se genera al enviar.</p>
     </div>
   );
 }

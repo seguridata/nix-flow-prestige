@@ -1,18 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { CircleAlert, CircleCheck, FileText, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FileText, Plus, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 
-import { Button } from "@/components/ui/button";
+import { addClass, control, FichaRow } from "@/components/new/ficha";
 import {
   acceptAttribute,
   acceptText,
-  attachmentStatus,
   effectiveMin,
   formatBytes,
   validateFile,
   type AttachmentSpec,
 } from "@/libs/attachments";
+import { EASE_OUT } from "@/libs/motion";
 import { cn } from "@/libs/utils";
 import { deleteStagedAttachment, uploadStagedAttachment } from "@/services/formats-service";
 
@@ -105,169 +106,136 @@ export function useAttachments(templateId: string, specs: readonly AttachmentSpe
 
 export type AttachmentsState = ReturnType<typeof useAttachments>;
 
-/** Sección «Anexos» del llenado: una zona de carga por especificación, con progreso claro y errores por anexo. */
-export function AttachmentsBlock({
-  specs,
-  state,
-  serverErrors,
-}: {
-  specs: readonly AttachmentSpec[];
-  state: AttachmentsState;
-  serverErrors: Record<string, string>;
-}) {
-  const uid = useId();
-  if (specs.length === 0) return null;
-  return (
-    <section aria-labelledby={`${uid}-h`} className="space-y-5">
-      <div>
-        <h2 id={`${uid}-h`} className="text-lg font-semibold">
-          Adjuntos
-        </h2>
-        <p className="mt-0.5 text-sm text-muted-foreground">Sube lo que pide este formato. Podrás enviar cuando se cumplan los mínimos.</p>
-      </div>
-      <div className="space-y-4">
-        {specs.map((s) => (
-          <SpecZone key={s.key} spec={s} state={state} serverError={serverErrors[s.key]} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
-/** Barra por tramos: un tramo por archivo requerido (hasta 10). Es decorativa; el texto del contador lleva el significado. */
-function ProgressSegments({ min, count }: { min: number; count: number }) {
-  const total = Math.min(min, 10);
-  const filled = min > 10 ? Math.round((Math.min(count, min) / min) * total) : Math.min(count, min);
-  return (
-    <div aria-hidden className="flex gap-1">
-      {Array.from({ length: total }).map((_, i) => (
-        <span key={i} className={cn("h-1.5 flex-1 rounded-full transition-colors", i < filled ? "bg-primary" : "bg-border")} />
-      ))}
-    </div>
-  );
-}
-
-function SpecZone({ spec, state, serverError }: { spec: AttachmentSpec; state: AttachmentsState; serverError?: string }) {
-  const uid = useId();
-  const input = useRef<HTMLInputElement>(null);
+/** Un anexo del formato como renglón de la ficha: los archivos ya subidos y, debajo, dónde agregar otro. */
+export function AttachmentRow({ spec, state, serverError }: { spec: AttachmentSpec; state: AttachmentsState; serverError?: string }) {
   const [over, setOver] = useState(false);
   const mine = state.items.filter((x) => x.specKey === spec.key);
   const count = state.counts[spec.key] ?? 0;
-  const status = attachmentStatus(spec, count);
   const min = effectiveMin(spec);
-  const notices = state.notices[spec.key] ?? [];
   const full = mine.filter((x) => x.status !== "error").length >= spec.max;
-  const hint = `${uid}-hint`;
-  const accept = acceptAttribute(spec);
+  const problems = [...(state.notices[spec.key] ?? []), ...(serverError ? [serverError] : [])];
+  const accepts = acceptText(spec);
+  const need = min === 0 ? "Opcional" : min === 1 ? "Al menos 1" : `${Math.min(count, min)} de ${min} listos`;
 
   return (
-    <div className="space-y-3 rounded-lg border border-border bg-background p-4">
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h3 className="text-sm font-medium">
-            {spec.label}
-            {spec.required ? null : <span className="ml-1.5 font-normal text-muted-foreground">(opcional)</span>}
-          </h3>
-          <p role="status" className="inline-flex items-center gap-1.5 text-sm font-medium tabular-nums">
-            {status.met ? <CircleCheck className="size-4" aria-hidden /> : <CircleAlert className="size-4" aria-hidden />}
-            <span>
-              {status.text}
-              {status.met ? (min > 0 ? " · completo" : "") : ` · faltan ${status.missing}`}
+    <div data-target={`anexo:${spec.key}`} className="border-t border-[#e3e6e0]">
+      <FichaRow
+        label={spec.label}
+        hint={
+          <>
+            {spec.help ? <span className="block">{spec.help}</span> : null}
+            <span role="status" className="tabular-nums">
+              {need}
             </span>
-          </p>
-        </div>
-        {min > 0 ? <ProgressSegments min={min} count={count} /> : null}
-        {spec.help ? <p className="text-sm text-muted-foreground">{spec.help}</p> : null}
-      </div>
-
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          if (!full) setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setOver(false);
-          const files = Array.from(e.dataTransfer.files);
-          if (files.length) state.add(spec, files);
-        }}
-        className={cn(
-          "flex flex-col items-center gap-2 rounded-md border border-dashed px-4 py-5 text-center transition-colors",
-          over ? "border-foreground bg-muted" : "border-border bg-muted/40",
-          full && "opacity-60",
-        )}
-      >
-        <input
-          ref={input}
-          id={`${uid}-file`}
-          type="file"
-          hidden
-          multiple={spec.max > 1}
-          accept={accept || undefined}
-          onChange={(e) => {
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = "";
-            if (files.length) state.add(spec, files);
-          }}
-        />
-        <Button type="button" variant="outline" size="sm" disabled={full} aria-describedby={hint} onClick={() => input.current?.click()}>
-          <Upload /> Elegir {spec.max > 1 ? "archivos" : "archivo"}
-        </Button>
-        <p id={hint} className="text-xs leading-relaxed text-muted-foreground">
-          {full ? `Llegaste al máximo de ${spec.max}.` : "O arrástralos aquí."} Se aceptan: {acceptText(spec)} · hasta {spec.maxSizeMB} MB cada uno · máximo {spec.max}.
-        </p>
-      </div>
-
-      {notices.length > 0 || serverError ? (
-        <ul role="alert" className="space-y-1 rounded-md bg-[#fbe9e7] p-2.5 text-sm text-[#8c2018]">
-          {[...notices, ...(serverError ? [serverError] : [])].map((m, i) => (
-            <li key={i} className="flex gap-1.5">
-              <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {m}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      {mine.length > 0 ? (
-        <ul className="space-y-1.5" aria-label={`Archivos de ${spec.label}`}>
-          {mine.map((it) => (
-            <li key={it.id} className="rounded-md border border-border bg-background p-2 text-sm">
-              <div className="flex items-center gap-2">
-                <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="min-w-0 flex-1 truncate" title={it.name}>
-                  {it.name}
+            {`. ${accepts.charAt(0).toUpperCase()}${accepts.slice(1)}, hasta ${spec.maxSizeMB} MB.`}
+          </>
+        }
+        error={
+          problems.length > 0
+            ? problems.map((m, i) => (
+                <span key={i} className="block">
+                  {m}
                 </span>
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatBytes(it.size)}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-8"
-                  aria-label={it.status === "uploading" ? `Cancelar la carga de ${it.name}` : `Quitar ${it.name}`}
-                  onClick={() => state.remove(it)}
-                >
-                  <X />
-                </Button>
-              </div>
-              {it.status === "uploading" ? (
-                <div className="mt-1 flex items-center gap-2">
-                  <progress className="h-1.5 flex-1 accent-[#84bd00]" max={100} value={it.progress} aria-label={`Subiendo ${it.name}`} />
-                  <span className="w-20 text-right text-xs tabular-nums text-muted-foreground">Subiendo {it.progress}%</span>
-                </div>
-              ) : it.status === "done" ? (
-                <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-                  <CircleCheck className="size-3.5" aria-hidden /> Listo
-                </p>
-              ) : (
-                <p role="alert" className="mt-0.5 flex items-start gap-1 text-xs text-[#8c2018]">
-                  <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden /> No se subió: {it.error}
-                </p>
-              )}
-            </li>
-          ))}
+              ))
+            : undefined
+        }
+      >
+        <ul className="space-y-2" aria-label={`Archivos de ${spec.label}`}>
+          <AnimatePresence initial={false} mode="popLayout">
+            {mine.map((it) => (
+              <motion.li
+                key={it.id}
+                layout="position"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.15 } }}
+                transition={{ duration: 0.4, ease: EASE_OUT }}
+              >
+                <FileRow item={it} onRemove={() => state.remove(it)} />
+              </motion.li>
+            ))}
+          </AnimatePresence>
         </ul>
-      ) : null}
+        {full ? (
+          <p className="mt-2 text-[13px] text-muted-foreground">{spec.max === 1 ? "Solo se pide 1 archivo. Quítalo para cambiarlo." : `Llegaste al máximo de ${spec.max} archivos.`}</p>
+        ) : (
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setOver(false);
+              const files = Array.from(e.dataTransfer.files);
+              if (files.length) state.add(spec, files);
+            }}
+            className={cn(
+              addClass,
+              "relative cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-green-ink",
+              mine.length > 0 && "mt-2",
+              over && "border-solid border-brand-green-ink bg-accent",
+            )}
+          >
+            <Plus className="size-4 shrink-0 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/add:rotate-90" strokeWidth={1.75} aria-hidden />
+            <span className="min-w-0 truncate">{over ? "Suéltalo aquí" : mine.length > 0 ? "Agregar otro archivo" : "Arrastra el archivo o elígelo"}</span>
+            <input
+              type="file"
+              aria-label={`Subir ${spec.label}`}
+              multiple={spec.max > 1}
+              accept={acceptAttribute(spec) || undefined}
+              className="absolute inset-0 cursor-pointer opacity-0 file:cursor-pointer"
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? []);
+                e.target.value = "";
+                if (files.length) state.add(spec, files);
+              }}
+            />
+          </label>
+        )}
+      </FichaRow>
     </div>
+  );
+}
+
+/** Un archivo con el mismo campo que los demás datos; mientras sube, una línea verde avanza por debajo. */
+function FileRow({ item, onRemove }: { item: UploadItem; onRemove: () => void }) {
+  const failed = item.status === "error";
+  const uploading = item.status === "uploading";
+  return (
+    <>
+      <div className={cn(control, "relative gap-3 overflow-hidden px-4", failed && "shadow-[inset_0_0_0_2px_var(--destructive)]")}>
+        <FileText className="size-[18px] shrink-0 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+        <span className="min-w-0 flex-1 truncate" title={item.name}>
+          {item.name}
+        </span>
+        <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">{uploading ? `Subiendo ${item.progress}%` : formatBytes(item.size)}</span>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={uploading ? `Cancelar la carga de ${item.name}` : `Quitar ${item.name}`}
+          className="-mr-2.5 grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink"
+        >
+          <X className="size-4" aria-hidden />
+        </button>
+        {uploading ? (
+          <span
+            role="progressbar"
+            aria-label={`Subiendo ${item.name}`}
+            aria-valuenow={item.progress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="absolute inset-x-0 bottom-0 h-[3px] origin-left bg-primary transition-transform duration-300"
+            style={{ transform: `scaleX(${item.progress / 100})` }}
+          />
+        ) : null}
+      </div>
+      {failed ? (
+        <p role="alert" className="mt-1.5 text-sm text-destructive">
+          No se subió: {item.error}
+        </p>
+      ) : null}
+    </>
   );
 }

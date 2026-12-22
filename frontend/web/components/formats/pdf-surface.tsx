@@ -35,6 +35,18 @@ export function useContainerWidth(max = 640) {
   return { ref, width };
 }
 
+/** Alto de la ventana, para que la hoja quepa entera sin desplazarse. */
+export function useViewportHeight() {
+  const [height, setHeight] = useState(900);
+  useEffect(() => {
+    const read = () => setHeight(window.innerHeight);
+    read();
+    window.addEventListener("resize", read);
+    return () => window.removeEventListener("resize", read);
+  }, []);
+  return height;
+}
+
 /**
  * Una página de PDF con una capa encima en coordenadas fraccionales (0–1, origen arriba a la
  * izquierda). `children` se dibuja dentro de esa capa; con `onDraw` se puede trazar un rectángulo.
@@ -45,6 +57,7 @@ export function PdfSurface({
   width,
   onPages,
   onDraw,
+  readOnly = false,
   children,
   className,
 }: {
@@ -54,6 +67,8 @@ export function PdfSurface({
   width: number;
   onPages?: (n: number) => void;
   onDraw?: (r: Rect) => void;
+  /** Solo se mira: en pantallas táctiles la página se puede desplazar con el dedo encima de la hoja. */
+  readOnly?: boolean;
   children?: React.ReactNode;
   className?: string;
 }) {
@@ -135,7 +150,7 @@ export function PdfSurface({
       {state === "slow" || state === "error" ? null : (
         <div
           ref={layer}
-          className={cn("absolute inset-0 touch-none", onDraw && "cursor-crosshair")}
+          className={cn("absolute inset-0", !readOnly && "touch-none", onDraw && "cursor-crosshair")}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
