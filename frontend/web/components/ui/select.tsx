@@ -10,7 +10,7 @@ function Select({ className, children, ...props }: React.ComponentProps<"select"
       <select
         data-slot="select"
         className={cn(
-          "h-11 w-full appearance-none rounded-md border border-input bg-background pl-3.5 pr-10 text-sm text-foreground shadow-subtle outline-none transition-colors focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive",
+          "h-12 w-full cursor-pointer appearance-none truncate pl-4 pr-10 text-base sm:text-[15px] rounded-[14px] bg-background text-foreground shadow-[inset_0_0_0_1px_#858d87] outline-none transition-[box-shadow,background-color] duration-200 hover:shadow-[inset_0_0_0_1px_var(--foreground)] focus-visible:shadow-[inset_0_0_0_2px_var(--brand-green-ink)] disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:shadow-[inset_0_0_0_2px_var(--destructive)]",
           className,
         )}
         {...props}
@@ -19,7 +19,7 @@ function Select({ className, children, ...props }: React.ComponentProps<"select"
       </select>
       <ChevronDown
         aria-hidden
-        className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+        className="pointer-events-none absolute right-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
       />
     </div>
   );

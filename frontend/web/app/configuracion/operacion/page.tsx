@@ -92,16 +92,16 @@ export default function OperationsPage() {
       <div>
 
         <section aria-labelledby="atencion">
-          <h2 id="atencion" className="mb-3 text-xl font-semibold tracking-tight">
+          <h2 id="atencion" className="mb-3 text-xl font-medium tracking-[-0.015em]">
             Requiere atención
           </h2>
           {loading ? (
             <div className="space-y-2" aria-busy>
-              <Skeleton className="h-16 rounded-lg" />
-              <Skeleton className="h-16 rounded-lg" />
+              <Skeleton className="h-16 rounded-[18px]" />
+              <Skeleton className="h-16 rounded-[18px]" />
             </div>
           ) : loadFailed ? (
-            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border-2 border-foreground p-4 text-sm">
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[18px] border-2 border-foreground p-4 text-sm">
               <CircleAlert className="size-5 shrink-0 text-destructive" aria-hidden />
               <span>No pudimos consultar el estado del sistema.</span>
               <Button
@@ -116,7 +116,7 @@ export default function OperationsPage() {
               </Button>
             </div>
           ) : problems.length === 0 ? (
-            <p className="flex items-center gap-2.5 rounded-lg border border-border bg-background p-4 text-sm">
+            <p className="flex items-center gap-2.5 rounded-[18px] bg-background shadow-[inset_0_0_0_1px_#e3e6e0] p-4 text-sm">
               <CircleCheck className="size-5 shrink-0" aria-hidden />
               <span>
                 <span className="font-medium">Sin problemas.</span> Los servicios responden y no hay flujos detenidos.
@@ -125,7 +125,7 @@ export default function OperationsPage() {
           ) : (
             <ul className="space-y-2">
               {problems.map((p) => (
-                <li key={p.id} className="flex items-start gap-3 rounded-lg border-2 border-foreground bg-background p-4">
+                <li key={p.id} className="flex items-start gap-3 rounded-[18px] border-2 border-foreground bg-background p-4">
                   <CircleX className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden />
                   <div className="min-w-0">
                     <p className="font-semibold">{p.title}</p>
@@ -138,7 +138,7 @@ export default function OperationsPage() {
         </section>
 
         <div className="mt-10 space-y-3">
-          <h2 className="text-xl font-semibold tracking-tight">Detalle del sistema</h2>
+          <h2 className="text-xl font-medium tracking-[-0.015em]">Detalle del sistema</h2>
 
           <Collapsible title="Servicios" hint={health.data ? "Postgres, MinIO y Temporal" : undefined}>
             <ul className="divide-y divide-border text-sm">
@@ -224,13 +224,13 @@ export default function OperationsPage() {
 
 function Collapsible({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
-    <details className="group rounded-lg border border-border bg-background">
-      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+    <details className="group rounded-[18px] bg-background shadow-[inset_0_0_0_1px_#e3e6e0]">
+      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 rounded-[18px] px-5 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
         <span className="font-medium">{title}</span>
         {hint ? <span className="hidden text-sm text-muted-foreground sm:inline">{hint}</span> : null}
       </summary>
-      <div className="border-t border-border px-4 py-4">{children}</div>
+      <div className="border-t border-[#e3e6e0] px-5 py-5">{children}</div>
     </details>
   );
 }

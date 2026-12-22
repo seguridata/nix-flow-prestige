@@ -69,11 +69,11 @@ export default function ConexionesPage() {
           />
         ) : info.isLoading ? (
           <div role="status" aria-label="Consultando la configuración" className="space-y-3">
-            <Skeleton className="h-16 rounded-lg" />
-            <Skeleton className="h-24 rounded-lg" />
+            <Skeleton className="h-16 rounded-[18px]" />
+            <Skeleton className="h-24 rounded-[18px]" />
           </div>
         ) : info.isError ? (
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border-2 border-foreground p-5 text-sm">
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[18px] border-2 border-foreground p-5 text-sm">
             <CircleAlert className="size-5 shrink-0 text-destructive" aria-hidden />
             <span>No pudimos consultar el servidor MCP.</span>
             <Button size="sm" variant="outline" onClick={() => info.refetch()}>
@@ -82,7 +82,7 @@ export default function ConexionesPage() {
           </div>
         ) : (
           <div className="space-y-8">
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-background p-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-[18px] bg-background shadow-[inset_0_0_0_1px_#e3e6e0] p-4">
               <span className="flex items-center gap-2 font-medium">
                 {info.data?.enabled ? (
                   <>
@@ -106,10 +106,10 @@ export default function ConexionesPage() {
             ) : (
               <>
                 <section aria-labelledby="mcp-url">
-                  <h2 id="mcp-url" className="text-lg font-semibold">
+                  <h2 id="mcp-url" className="text-xl font-medium tracking-[-0.015em]">
                     URL del servidor MCP
                   </h2>
-                  <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-muted p-4">
+                  <div className="mt-3 flex flex-wrap items-center gap-3 rounded-[18px] bg-muted p-4">
                     <code className="min-w-0 flex-1 break-all font-mono text-sm">{info.data.resource}</code>
                     <Button onClick={() => copy(info.data!.resource!)}>
                       <Copy /> Copiar URL
@@ -118,7 +118,7 @@ export default function ConexionesPage() {
                 </section>
 
                 <section aria-labelledby="mcp-steps">
-                  <h2 id="mcp-steps" className="text-lg font-semibold">
+                  <h2 id="mcp-steps" className="text-xl font-medium tracking-[-0.015em]">
                     Cómo conectar un asistente
                   </h2>
                   <ol className="mt-3 space-y-4">
@@ -186,13 +186,13 @@ export default function ConexionesPage() {
 
 function Collapsible({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
-    <details className="group rounded-lg border border-border bg-background">
-      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+    <details className="group rounded-[18px] bg-background shadow-[inset_0_0_0_1px_#e3e6e0]">
+      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 rounded-[18px] px-5 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
         <span className="font-medium">{title}</span>
         {hint ? <span className="hidden text-sm text-muted-foreground sm:inline">{hint}</span> : null}
       </summary>
-      <div className="border-t border-border px-4 py-4">{children}</div>
+      <div className="border-t border-[#e3e6e0] px-5 py-5">{children}</div>
     </details>
   );
 }

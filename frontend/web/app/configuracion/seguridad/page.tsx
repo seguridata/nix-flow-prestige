@@ -43,16 +43,16 @@ export default function MiSeguridadPage() {
         <PasskeyCard />
       </div>
       {security.isLoading ? (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <Skeleton className="h-64 rounded-lg" />
-          <Skeleton className="h-64 rounded-lg" />
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[repeat(2,minmax(0,1fr))]">
+          <Skeleton className="h-64 rounded-[22px]" />
+          <Skeleton className="h-64 rounded-[22px]" />
         </div>
       ) : security.isError ? (
         <p role="alert" className="text-sm text-destructive">
           No se pudo cargar tu configuración: {(security.error as Error).message}
         </p>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[repeat(2,minmax(0,1fr))]">
           <TotpCard enrolled={security.data!.totp.enrolled} onChange={refresh} />
           <SshCard keys={security.data!.sshKeys} onChange={refresh} />
         </div>
@@ -108,11 +108,11 @@ function TotpCard({ enrolled, onChange }: { enrolled: boolean; onChange: () => v
   });
 
   return (
-    <section aria-labelledby="totp-title" className="space-y-4 rounded-lg border border-border p-5">
+    <section aria-labelledby="totp-title" className="space-y-4 rounded-[22px] p-5 shadow-[inset_0_0_0_1px_#e3e6e0] sm:p-7">
       <div className="flex items-start gap-3">
         <Smartphone className="mt-0.5 size-5 shrink-0" aria-hidden />
         <div>
-          <h2 id="totp-title" className="text-lg font-semibold">
+          <h2 id="totp-title" className="text-xl font-medium tracking-[-0.015em]">
             App autenticadora
           </h2>
           <p className="text-sm text-muted-foreground">
@@ -127,7 +127,7 @@ function TotpCard({ enrolled, onChange }: { enrolled: boolean; onChange: () => v
             <Check className="size-4 text-[var(--brand-green-deep)]" strokeWidth={2.5} aria-hidden /> Activa
           </p>
           <Field label="Para desactivarla escribe un código vigente" htmlFor="totp-remove">
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <CodeInput id="totp-remove" value={code} onChange={setCode} />
               <Button variant="outline" size="lg" className="h-12" disabled={code.length !== 6 || remove.isPending} onClick={() => remove.mutate()}>
                 {remove.isPending ? "Desactivando…" : "Desactivar"}
@@ -141,7 +141,7 @@ function TotpCard({ enrolled, onChange }: { enrolled: boolean; onChange: () => v
             <li>
               Escanea este código con tu app:
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={setup.qrDataUrl} alt="Código QR para la app autenticadora" width={200} height={200} className="mt-2 rounded-md border border-border" />
+              <img src={setup.qrDataUrl} alt="Código QR para la app autenticadora" width={200} height={200} className="mt-2 rounded-[14px] border border-[#e3e6e0]" />
               <span className="mt-2 block text-muted-foreground">
                 ¿No puedes escanear? Captura esta clave:{" "}
                 <code className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">{setup.secret}</code>
@@ -149,7 +149,7 @@ function TotpCard({ enrolled, onChange }: { enrolled: boolean; onChange: () => v
             </li>
             <li>Escribe el código de 6 dígitos que muestra la app:</li>
           </ol>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <CodeInput id="totp-confirm" value={code} onChange={setCode} />
             <Button size="lg" className="h-12" disabled={code.length !== 6 || confirm.isPending} onClick={() => confirm.mutate()}>
               {confirm.isPending ? "Confirmando…" : "Activar"}
@@ -188,11 +188,11 @@ function SshCard({ keys, onChange }: { keys: { id: string; label: string; algori
   });
 
   return (
-    <section aria-labelledby="ssh-title" className="space-y-4 rounded-lg border border-border p-5">
+    <section aria-labelledby="ssh-title" className="space-y-4 rounded-[22px] p-5 shadow-[inset_0_0_0_1px_#e3e6e0] sm:p-7">
       <div className="flex items-start gap-3">
         <Terminal className="mt-0.5 size-5 shrink-0" aria-hidden />
         <div>
-          <h2 id="ssh-title" className="text-lg font-semibold">
+          <h2 id="ssh-title" className="text-xl font-medium tracking-[-0.015em]">
             Llaves SSH
           </h2>
           <p className="text-sm text-muted-foreground">
@@ -202,7 +202,7 @@ function SshCard({ keys, onChange }: { keys: { id: string; label: string; algori
       </div>
 
       {keys.length ? (
-        <ul className="divide-y divide-border rounded-md border border-border">
+        <ul className="divide-y divide-[#e3e6e0] rounded-[14px] shadow-[inset_0_0_0_1px_#e3e6e0]">
           {keys.map((k) => (
             <li key={k.id} className="flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">
@@ -282,11 +282,11 @@ function PasskeyCard() {
   const name = (p: Passkey) => p.label || "Passkey sin nombre";
 
   return (
-    <section aria-labelledby="passkey-title" className="space-y-4 rounded-lg border border-border p-5">
+    <section aria-labelledby="passkey-title" className="space-y-4 rounded-[22px] p-5 shadow-[inset_0_0_0_1px_#e3e6e0] sm:p-7">
       <div className="flex items-start gap-3">
         <Fingerprint className="mt-0.5 size-5 shrink-0" aria-hidden />
         <div>
-          <h2 id="passkey-title" className="text-lg font-semibold">
+          <h2 id="passkey-title" className="text-xl font-medium tracking-[-0.015em]">
             Passkeys
           </h2>
           <p className="text-sm text-muted-foreground">
@@ -303,7 +303,7 @@ function PasskeyCard() {
           No se pudieron cargar tus passkeys: {(passkeys.error as Error).message}
         </p>
       ) : passkeys.data!.length ? (
-        <ul className="divide-y divide-border rounded-md border border-border">
+        <ul className="divide-y divide-[#e3e6e0] rounded-[14px] shadow-[inset_0_0_0_1px_#e3e6e0]">
           {passkeys.data!.map((p) => (
             <li key={p.id} className="flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">

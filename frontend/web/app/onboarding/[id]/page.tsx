@@ -14,7 +14,7 @@ import { IneSlot, StationButton, StationCta, Stations } from "@/components/onboa
 import { DeleteOnboardingDialog, EditOnboardingDialog, canDeleteOnboarding } from "@/components/onboarding/edit-onboarding-dialog";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
@@ -547,7 +547,7 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
               onChange={(e) => setOverrideNotes(e.target.value)}
             />
           </Field>
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="outline" onClick={() => setOverrideMessage(null)} disabled={enable.isPending}>
               Cancelar
             </Button>
@@ -557,7 +557,7 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
             >
               Habilitar con anulación
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </AppShell>

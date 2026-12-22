@@ -24,7 +24,7 @@ export default function EmpresaPage() {
       <div>
         <div className="flex flex-col gap-8">
           {branding.isLoading ? (
-            <Skeleton className="h-96 rounded-lg" />
+            <Skeleton className="h-96 rounded-[18px]" />
           ) : branding.isError ? (
             <p role="alert" className="text-sm text-destructive">
               No se pudo cargar la marca: {(branding.error as Error).message}
