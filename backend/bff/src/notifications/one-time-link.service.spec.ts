@@ -100,9 +100,11 @@ describe('OneTimeLinkService', () => {
     const good = await svc.issue({ signerId: 'ana', ttlHours: 1 });
     await svc.consume(good.token);
     await expect(svc.resolve(good.token)).rejects.toBeInstanceOf(GoneException);
+    await expect(svc.resolve(good.token)).rejects.toMatchObject({ response: { error: 'LINK_USED' } });
 
     const expired = await svc.issue({ signerId: 'ana', ttlHours: -1 });
     await expect(svc.resolve(expired.token)).rejects.toBeInstanceOf(GoneException);
+    await expect(svc.resolve(expired.token)).rejects.toMatchObject({ response: { error: 'LINK_EXPIRED' } });
   });
 });
 

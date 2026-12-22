@@ -75,6 +75,7 @@ function setup() {
     participatesInCase: vi.fn(async () => true),
   };
   const requests: any = {
+    assertSignersCanComplete: vi.fn(async () => undefined),
     create: vi.fn(async (b: any) => ({ id: 'sr1', signers: b.signers.map((s: any, i: number) => ({ ...s, signerId: `canon:${s.signerId}`, sortOrder: i })) })),
   };
   const fieldsService: any = { createMany: vi.fn(async (_d: string, f: any[]) => f) };

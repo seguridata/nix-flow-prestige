@@ -108,6 +108,7 @@ async function setup(over: { published?: boolean; tenantId?: string; objectKey?:
   const storage = { getObject: vi.fn(async () => pdf), putObject: vi.fn(), deleteObject: vi.fn() };
   const documents = { create: vi.fn(async (p: any) => ({ id: 'doc1', bytes: p.bytes })) };
   const requests = {
+    assertSignersCanComplete: vi.fn(async () => undefined),
     assertDocumentTemplateProcess: vi.fn(async () => ({ key: over.flowKey, version: over.flowVersion, sourceTenantId: over.tenantId ?? 'T' })),
     create: vi.fn(async (b: any) => ({
       id: 'sr1',
@@ -128,6 +129,17 @@ describe('instantiate', () => {
     expect(requests.assertDocumentTemplateProcess).toHaveBeenCalledWith('tpl1', 'T');
     expect(requests.create.mock.calls[0]![1]).toEqual({ documentTemplateId: 'tpl1' });
     expect(requests.create.mock.calls[0]![0]).not.toHaveProperty('processKey');
+  });
+
+  it('un firmante externo que no podría completar la firma falla antes de crear expediente, PDF o solicitud', async () => {
+    const { svc, requests, documents, prisma } = await setup();
+    requests.assertSignersCanComplete.mockRejectedValue(new BadRequestException('no pertenece a tu organización'));
+    await expect(
+      svc.instantiate('tpl1', { values: { nombre: 'María Pérez', dias: 3 }, askedSigners: { jefe: { signerId: 'laura@externa.mx', email: 'laura@externa.mx' } } }, empleado),
+    ).rejects.toThrow('no pertenece a tu organización');
+    expect(prisma.case.create).not.toHaveBeenCalled();
+    expect(documents.create).not.toHaveBeenCalled();
+    expect(requests.create).not.toHaveBeenCalled();
   });
 
   it('una asociación no publicada falla antes de crear expediente, PDF o solicitud', async () => {

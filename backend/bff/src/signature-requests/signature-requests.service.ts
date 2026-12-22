@@ -864,6 +864,22 @@ export class SignatureRequestsService {
     return { sentTo: signer.email };
   }
 
+  /** Lo mismo que valida `create`, para quien debe saberlo antes de crear el expediente y el documento (formatos). */
+  async assertSignersCanComplete(input: {
+    tenantId: string;
+    signers: { signerId: string; name?: string; email?: string }[];
+    methods: SignatureMethod[];
+    requirePasskey: boolean;
+    otpChannel: string;
+  }): Promise<void> {
+    const signers = await this.resolveSigners(input.tenantId, input.signers);
+    await this.assertExternalsCanSign(input.tenantId, signers, {
+      passkey: input.requirePasskey,
+      totp: input.otpChannel === 'TOTP',
+      rules: signers.map(() => effectiveRule(null, input.methods)),
+    });
+  }
+
   /**
    * Un firmante externo (sin membresía activa) no tiene dónde registrar una passkey ni una app autenticadora: exigirlas
    * crearía una solicitud que nunca podría firmar. Se rechaza al enviar y se dice a quién le afecta.
