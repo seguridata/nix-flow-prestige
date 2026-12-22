@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -118,18 +118,18 @@ export function EditOnboardingDialog({
             </Field>
           </div>
           {resetsIne ? (
-            <p role="status" className="rounded-lg border border-border bg-muted/50 p-3 text-sm">
+            <p role="status" className="rounded-[14px] border border-border bg-muted/50 p-3 text-sm">
               La INE ya estaba verificada. Si cambias el nombre o la CURP, RH tendrá que verificarla otra vez antes de habilitar.
             </p>
           ) : null}
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button type="button" variant="outline" disabled={save.isPending} onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
             <Button type="submit" disabled={!valid || !changed || save.isPending}>
               {save.isPending ? "Guardando…" : "Guardar cambios"}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

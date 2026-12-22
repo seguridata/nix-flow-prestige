@@ -5,9 +5,9 @@ import { useMutation } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
-import { selectClass } from "@/components/lookup/query-builder";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import {
   COLUMN_TYPE_LABEL,
@@ -97,7 +97,7 @@ export function TableSchemaDialog({
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{table ? "Esquema de la tabla" : "Nueva tabla de consulta"}</DialogTitle>
           <DialogDescription>
@@ -107,14 +107,13 @@ export function TableSchemaDialog({
 
         <form onSubmit={submit} noValidate className="space-y-5">
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label htmlFor={`${uid}-name`} className="text-sm font-medium">
+            <div className="space-y-2">
+              <label htmlFor={`${uid}-name`} className="text-sm font-semibold">
                 Nombre
               </label>
               <Input
                 id={`${uid}-name`}
-                className="h-10"
-                maxLength={120}
+                                maxLength={120}
                 placeholder="Ej. Responsables de gasto"
                 value={name}
                 aria-required="true"
@@ -124,13 +123,13 @@ export function TableSchemaDialog({
                 }}
               />
             </div>
-            <div className="space-y-1.5">
-              <label htmlFor={`${uid}-key`} className="text-sm font-medium">
+            <div className="space-y-2">
+              <label htmlFor={`${uid}-key`} className="text-sm font-semibold">
                 Clave {table ? <span className="font-normal text-muted-foreground">(no se puede cambiar)</span> : null}
               </label>
               <Input
                 id={`${uid}-key`}
-                className="h-10 font-mono"
+                className="font-mono"
                 value={key}
                 readOnly={!!table}
                 aria-describedby={`${uid}-key-help`}
@@ -144,23 +143,23 @@ export function TableSchemaDialog({
               </p>
             </div>
           </div>
-          <div className="space-y-1.5">
-            <label htmlFor={`${uid}-desc`} className="text-sm font-medium">
+          <div className="space-y-2">
+            <label htmlFor={`${uid}-desc`} className="text-sm font-semibold">
               Descripción <span className="font-normal text-muted-foreground">(opcional)</span>
             </label>
-            <Input id={`${uid}-desc`} className="h-10" maxLength={300} value={description} onChange={(e) => setDescription(e.target.value)} />
+            <Input id={`${uid}-desc`} maxLength={300} value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
 
           <fieldset className="space-y-2.5">
-            <legend className="text-sm font-medium">
+            <legend className="text-sm font-semibold">
               Columnas <span className="font-normal text-muted-foreground">({columns.length} de {MAX_COLUMNS})</span>
             </legend>
             <ul className="space-y-2">
               {columns.map((c, i) => (
-                <li key={i} className="rounded-lg border border-border p-3">
+                <li key={i} className="rounded-[14px] border border-border p-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
-                      className="h-10 min-w-40 flex-1"
+                      className="min-w-40 flex-1"
                       aria-label={`Nombre de la columna ${i + 1}`}
                       placeholder="Ej. Monto máximo"
                       value={c.label}
@@ -173,8 +172,8 @@ export function TableSchemaDialog({
                         });
                       }}
                     />
-                    <select
-                      className={selectClass}
+                    <div className="w-36">
+                    <Select
                       aria-label={`Tipo de la columna ${i + 1}`}
                       value={c.type}
                       onChange={(e) => setCol(i, { type: e.target.value as LookupColumnType })}
@@ -184,9 +183,10 @@ export function TableSchemaDialog({
                           {COLUMN_TYPE_LABEL[t]}
                         </option>
                       ))}
-                    </select>
+                    </Select>
+                    </div>
                     <Input
-                      className="h-10 w-36 font-mono text-xs"
+                      className="w-36 font-mono sm:text-sm"
                       aria-label={`Clave de la columna ${i + 1}`}
                       value={c.key}
                       readOnly={c.existing}
@@ -211,7 +211,7 @@ export function TableSchemaDialog({
                   </div>
                   {c.type === "select" ? (
                     <Input
-                      className="mt-2 h-10"
+                      className="mt-2"
                       aria-label={`Opciones de la columna ${i + 1}, separadas por coma`}
                       placeholder="Opciones separadas por coma: Tecnología, Finanzas, Ventas"
                       value={c.optionsText}
@@ -234,14 +234,14 @@ export function TableSchemaDialog({
           </fieldset>
 
           {removed.length > 0 ? (
-            <p role="status" className="flex items-start gap-2 rounded-md bg-[#fdf1e0] p-3 text-sm text-[#a15c00]">
+            <p role="status" className="flex items-start gap-2 rounded-[14px] bg-[#fdf1e0] p-3 text-sm text-[#a15c00]">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
               Quitaste {removed.map((c) => `«${c.label}»`).join(", ")}: se perderán sus datos y los flujos que la usen dejarán de ser válidos.
             </p>
           ) : null}
 
           {errors.length > 0 ? (
-            <ul role="alert" className="space-y-1 rounded-md border border-destructive/40 bg-[#fbe9e7] p-3 text-sm text-[#8c2018]">
+            <ul role="alert" className="space-y-1 rounded-[14px] border border-destructive/40 bg-[#fbe9e7] p-3 text-sm text-[#8c2018]">
               {errors.map((m, i) => (
                 <li key={i} className="flex gap-2">
                   <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {m}
@@ -250,14 +250,14 @@ export function TableSchemaDialog({
             </ul>
           ) : null}
 
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
               Cancelar
             </Button>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending ? "Guardando…" : table ? "Guardar esquema" : "Crear tabla"}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

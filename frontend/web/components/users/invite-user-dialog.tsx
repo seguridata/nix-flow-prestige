@@ -7,7 +7,7 @@ import { toast } from "sonner";
 
 import { RolePicker } from "@/components/users/role-picker";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { DEFAULT_INVITE_ROLES, type PlatformRole, type PlatformUser, type PlatformUsersResponse } from "@/libs/platform-users";
@@ -79,9 +79,9 @@ export function InviteUserDialog({ open, onOpenChange }: { open: boolean; onOpen
                 <Copy /> Copiar
               </Button>
             </div>
-            <div className="flex justify-end">
+            <DialogFooter>
               <Button onClick={() => close(false)}>Listo</Button>
-            </div>
+            </DialogFooter>
           </div>
         ) : (
           <>
@@ -130,14 +130,14 @@ export function InviteUserDialog({ open, onOpenChange }: { open: boolean; onOpen
                   </p>
                 ) : null}
               </div>
-              <div className="flex justify-end gap-2">
+              <DialogFooter>
                 <Button type="button" variant="outline" disabled={invite.isPending} onClick={() => close(false)}>
                   Cancelar
                 </Button>
                 <Button type="submit" disabled={invite.isPending}>
                   {invite.isPending ? "Creando cuenta…" : "Crear cuenta"}
                 </Button>
-              </div>
+              </DialogFooter>
             </form>
           </>
         )}

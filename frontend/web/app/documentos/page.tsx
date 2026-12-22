@@ -33,7 +33,7 @@ import { ExpedientesSubnav } from "@/components/layout/expedientes-subnav";
 import { Collections, type CollectionId, inCollection } from "@/components/drive/collections";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -883,14 +883,14 @@ function NameDialog({
           <Field label="Nombre" htmlFor="drive-name">
             <Input id="drive-name" autoFocus value={name} maxLength={120} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
           </Field>
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button type="button" variant="outline" disabled={pending} onClick={onCancel}>
               Cancelar
             </Button>
             <Button type="submit" disabled={!valid || pending}>
               {pending ? "Guardando…" : "Guardar"}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

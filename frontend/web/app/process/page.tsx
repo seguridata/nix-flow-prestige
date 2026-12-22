@@ -39,11 +39,17 @@ import { EASE_OUT } from "@/libs/motion";
 import { PageHeader } from "@/components/layout/page-header";
 import { BpmnStudio } from "@/components/process-studio/bpmn-studio";
 import { DmnStudio } from "@/components/bpm/dmn-studio";
-import { Badge } from "@/components/ui/badge";
 import { WizardSteps } from "@/components/ui/wizard-steps";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import {
+  CTA,
+  CTA_DOT,
+  cardClass,
+  control,
+  ControlInput,
+  FichaRow,
+} from "@/components/new/ficha";
 import { Field } from "@/components/ui/field";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
@@ -611,56 +617,117 @@ function NewProcess({
     },
     onError: failure,
   });
+  const ready = name.trim().length >= 3;
   return (
-    <section className="max-w-xl">
+    <section>
       <BackButton onClick={onCancel}>Volver a procesos</BackButton>
-      <PageHeader
-        title="Crear proceso"
-        description="Empieza con un nombre claro. Después agregarás los pasos de aprobación."
-        className="mb-6"
-      />
-      <form
-        className="space-y-5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          create.mutate();
-        }}
-      >
-        <Field label="Nombre" htmlFor="proceso-nombre">
-          <Input
-            id="proceso-nombre"
-            autoFocus
-            required
-            minLength={3}
-            maxLength={120}
-            placeholder="Ej. Solicitud de gastos de viaje"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
-        <Field label="¿Para qué se usa?" htmlFor="proceso-uso" optional>
-          <Textarea
-            id="proceso-uso"
-            maxLength={500}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </Field>
-        <div className="flex flex-wrap gap-3">
-          <Button
-            type="submit"
-            disabled={create.isPending || name.trim().length < 3}
+      <h1 className={TITLE}>Crear proceso</h1>
+      <p className="mt-3 max-w-[62ch] text-pretty text-base leading-relaxed text-muted-foreground">
+        Empieza con un nombre claro. Después agregarás los pasos de aprobación.
+      </p>
+      <div className="mt-8 grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <form
+          className={cardClass}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready) create.mutate();
+          }}
+        >
+          <FichaRow label="Nombre" htmlFor="proceso-nombre">
+            <ControlInput
+              id="proceso-nombre"
+              autoFocus
+              required
+              minLength={3}
+              maxLength={120}
+              placeholder="Ej. Solicitud de gastos de viaje"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </FichaRow>
+          <FichaRow
+            label="¿Para qué se usa?"
+            hint="Opcional"
+            htmlFor="proceso-uso"
           >
-            {create.isPending ? "Creando…" : "Crear y definir los pasos"}
-          </Button>
-          <Button type="button" variant="ghost" onClick={onCancel}>
-            Cancelar
-          </Button>
-        </div>
-      </form>
+            <textarea
+              id="proceso-uso"
+              rows={4}
+              maxLength={500}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className={cn(
+                control,
+                "h-auto min-h-[128px] resize-y px-4 py-3.5 leading-snug",
+              )}
+            />
+          </FichaRow>
+          <div className="mt-4 flex flex-col-reverse gap-3 border-t border-[#e3e6e0] pt-7 sm:flex-row sm:items-center sm:justify-end">
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-[52px] px-6 text-[15px]"
+              onClick={onCancel}
+            >
+              Cancelar
+            </Button>
+            <button
+              type="submit"
+              disabled={create.isPending || !ready}
+              className={cn(CTA, "max-sm:w-full max-sm:justify-between")}
+            >
+              {create.isPending ? "Creando…" : "Crear y definir los pasos"}
+              <span className={CTA_DOT}>
+                <ArrowRight className="size-4" strokeWidth={2.25} aria-hidden />
+              </span>
+            </button>
+          </div>
+        </form>
+        <aside
+          aria-labelledby="proceso-sigue"
+          className="self-start rounded-[28px] bg-foreground p-7 text-background sm:p-8"
+        >
+          <h2
+            id="proceso-sigue"
+            className="text-xl font-medium tracking-[-0.015em]"
+          >
+            Qué sigue
+          </h2>
+          <ol className="mt-6 space-y-5">
+            {NEXT_STEPS.map(([title, text], n) => (
+              <li key={title} className="flex gap-4">
+                <span
+                  aria-hidden
+                  className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-sm font-semibold text-foreground"
+                >
+                  {n + 1}
+                </span>
+                <span>
+                  <span className="block text-[15px] font-semibold">
+                    {title}
+                  </span>
+                  <span className="mt-1 block text-sm leading-relaxed text-background/70">
+                    {text}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </aside>
+      </div>
     </section>
   );
 }
+
+/** Título de página de la línea Despacho, igual que en Procesos, Flujos y Tablas. */
+const TITLE =
+  "text-balance break-words text-[clamp(2.1rem,4vw,3rem)] font-medium leading-[1.05] tracking-[-0.03em]";
+
+const NEXT_STEPS = [
+  ["Define los pasos", "Quién revisa, quién firma y en qué casos."],
+  ["Revisa y deja listo", "Comprobamos que no falte nada."],
+  ["Úsalo en un formato", "Cada solicitud sigue este camino."],
+] as const;
 
 type StepState = "done" | "current" | "pending";
 
@@ -1017,7 +1084,9 @@ function ProcessDetail({
     dirty
       ? "Guarda tus cambios y después déjalo listo para usar."
       : "Revisamos que todo esté completo y queda disponible para tus formatos.",
-    "Ya está listo. Elige en qué formato se va a usar.",
+    dirty
+      ? "Guarda tus cambios y vuelve a dejarlo listo. Mientras tanto se sigue usando la versión anterior."
+      : "Ya está listo. Elige en qué formato se va a usar.",
   ][current];
   const saveBlocked =
     save.isPending ||
@@ -1036,22 +1105,22 @@ function ProcessDetail({
     save.mutate();
   };
   /** Un solo botón con relleno: la acción que toca ahora. */
-  const primary = !admin ? null : current === 2 ? (
-    <Button asChild>
+  const primary = !admin ? null : current === 2 && !dirty ? (
+    <Button variant="brand" asChild>
       <Link href={formatsHref as never} onClick={confirmLeaveToFormats}>
         Usarlo en un formato <ArrowRight />
       </Link>
     </Button>
   ) : flowDirty ? (
-    <Button disabled={saveBlocked} onClick={saveFlow}>
+    <Button variant="brand" disabled={saveBlocked} onClick={saveFlow}>
       {save.isPending ? "Guardando…" : "Guardar cambios"}
     </Button>
   ) : xmlDirty ? (
-    <Button disabled={!saveXml || bpmn.isPending} onClick={() => bpmn.mutate()}>
+    <Button variant="brand" disabled={!saveXml || bpmn.isPending} onClick={() => bpmn.mutate()}>
       {bpmn.isPending ? "Guardando…" : "Guardar el diagrama"}
     </Button>
   ) : current === 1 ? (
-    <Button disabled={publish.isPending} onClick={() => publish.mutate()}>
+    <Button variant="brand" disabled={publish.isPending} onClick={() => publish.mutate()}>
       {publish.isPending ? "Revisando…" : "Dejar listo para usar"}
     </Button>
   ) : null;
@@ -1059,61 +1128,58 @@ function ProcessDetail({
   return (
     <>
       <BackButton onClick={back}>Todos los procesos</BackButton>
-      <PageHeader
-        className="mb-6"
-        title={<span className="break-words">{d.name}</span>}
-        description={
-          d.description || "Aquí defines el camino que sigue cada solicitud."
-        }
-        meta={
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <Badge variant={dirty ? "warning" : "neutral"}>
+      <header className="mb-8 flex flex-wrap items-end justify-between gap-x-6 gap-y-5">
+        <div className="min-w-0 max-w-[62ch]">
+          <h1 className={TITLE}>{d.name}</h1>
+          <p className="mt-3 text-pretty text-base leading-relaxed text-muted-foreground">
+            {d.description || "Aquí defines el camino que sigue cada solicitud."}
+          </p>
+          <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
+            <Tag tone={dirty ? "dark" : "good"} className="gap-1.5">
               {dirty ? (
                 <AlertTriangle className="size-3.5" aria-hidden />
               ) : (
                 <Check className="size-3.5" aria-hidden />
               )}
               {dirty ? "Cambios sin guardar" : "Todo guardado"}
-            </Badge>
+            </Tag>
             <span>
               {d.publishedVersion
                 ? `Se está usando la versión ${d.publishedVersion}`
                 : "Todavía no se usa"}
             </span>
-          </span>
-        }
-        actions={
-          <>
-            <Button variant="outline" onClick={() => setHistory(true)}>
-              <History /> Historial de cambios
-            </Button>
-            {admin && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline">
-                    <MoreHorizontal /> Más
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    disabled={exportPackage.isPending}
-                    onSelect={() => exportPackage.mutate()}
-                  >
-                    <Download /> Descargar una copia del proceso
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    destructive
-                    onSelect={() => setArchive(true)}
-                  >
-                    <Trash2 /> Eliminar proceso
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </>
-        }
-      />
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={() => setHistory(true)}>
+            <History /> Historial de cambios
+          </Button>
+          {admin && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline">
+                  <MoreHorizontal /> Más
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  disabled={exportPackage.isPending}
+                  onSelect={() => exportPackage.mutate()}
+                >
+                  <Download /> Descargar una copia del proceso
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  destructive
+                  onSelect={() => setArchive(true)}
+                >
+                  <Trash2 /> Eliminar proceso
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      </header>
       <ProcessProgress
         steps={[
           { id: "disenar", label: "Define los pasos", state: stateOf(0) },
@@ -1128,11 +1194,11 @@ function ProcessDetail({
         ]}
       />
       <div
-        className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-secondary px-4 py-3.5 text-secondary-foreground"
+        className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-[24px] bg-foreground py-4 pl-6 pr-4 text-background"
         data-tour="process-next"
       >
-        <p className="min-w-0 flex-1 basis-64 text-sm text-white/80">
-          <span className="font-semibold text-white">Qué sigue: </span>
+        <p className="min-w-0 flex-1 basis-64 text-[15px] leading-snug text-background/75">
+          <span className="font-semibold text-background">Qué sigue: </span>
           {nextHelp}
         </p>
         {primary}
@@ -1140,7 +1206,7 @@ function ProcessDetail({
       <div
         role="tablist"
         aria-label="Vistas del proceso"
-        className="mt-6 flex gap-1 overflow-x-auto rounded-lg bg-muted p-1 [scrollbar-width:thin]"
+        className="mt-7 flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-foreground/[0.05] p-1 [scrollbar-width:none]"
       >
         {tabs.map(([id, label]) => (
           <button
@@ -1170,13 +1236,21 @@ function ProcessDetail({
               document.getElementById(`tab-${next}`)?.focus();
             }}
             className={cn(
-              "min-h-11 shrink-0 whitespace-nowrap rounded-md px-4 py-2 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "relative h-11 shrink-0 whitespace-nowrap rounded-full px-5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               tab === id
-                ? "bg-background font-semibold text-foreground shadow-subtle"
-                : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                ? "font-semibold text-foreground"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {label}
+            {tab === id ? (
+              <motion.span
+                aria-hidden
+                layoutId="process-tab"
+                transition={{ duration: 0.4, ease: EASE_OUT }}
+                className="absolute inset-0 rounded-full bg-background shadow-[0_1px_2px_rgb(25_25_25/0.08),0_0_0_1px_rgb(25_25_25/0.05)]"
+              />
+            ) : null}
+            <span className="relative">{label}</span>
           </button>
         ))}
       </div>
@@ -1267,7 +1341,7 @@ function ProcessDetail({
             )}
             {preflight && (
               <div
-                className="mt-8 rounded-lg border border-border bg-background p-4 sm:p-5"
+                className="mt-8 rounded-[24px] bg-background p-5 shadow-card sm:p-7"
                 role="status"
               >
                 <h2 className="font-semibold">
@@ -1343,7 +1417,7 @@ function ProcessDetail({
         {(tab === "diagrama" || diagramOpen) && (
           <div hidden={tab !== "diagrama"}>
             <details
-              className="rounded-lg border border-border bg-background"
+              className="rounded-[20px] bg-background shadow-card"
               open={diagramOpen}
               onToggle={(e) => setDiagramOpen(e.currentTarget.open)}
             >

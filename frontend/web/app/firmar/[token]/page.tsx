@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Check, Clock, FileText, Link2Off, Lock, PenLine, WifiOff, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { AutographPad } from "@/components/signature/autograph-pad";
@@ -418,14 +418,14 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
               onChange={(e) => setReason(e.target.value)}
             />
           </Field>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="outline" size="lg" disabled={reject.isPending} onClick={() => setRejectOpen(false)}>
+          <DialogFooter>
+            <Button variant="outline" disabled={reject.isPending} onClick={() => setRejectOpen(false)}>
               Mejor no, volver
             </Button>
-            <Button variant="destructive" size="lg" disabled={reject.isPending} onClick={() => reject.mutate()}>
+            <Button variant="destructive" disabled={reject.isPending} onClick={() => reject.mutate()}>
               {reject.isPending ? "Rechazando…" : "Rechazar documento"}
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
