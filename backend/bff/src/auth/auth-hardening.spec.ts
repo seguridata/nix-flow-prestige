@@ -79,6 +79,12 @@ describe('JwtAuthGuard — tenant y audiencia', () => {
     await expect(new JwtAuthGuard(ok.reflector).canActivate(ok.context)).resolves.toBe(true);
   });
 
+  it('assertAudience rechaza siempre los tokens de lectura del MCP, haya o no KEYCLOAK_AUDIENCE', () => {
+    expect(() => assertAudience({ azp: 'prestige-mcp-client' })).toThrow(UnauthorizedException);
+    expect(() => assertAudience({ azp: 'otro-cliente', scope: 'profile prestige:read' })).toThrow(UnauthorizedException);
+    expect(() => assertAudience({ azp: 'prestige-web', scope: 'openid profile' })).not.toThrow();
+  });
+
   it('assertAudience acepta aud como arreglo y no actúa sin env', () => {
     process.env.KEYCLOAK_AUDIENCE = 'x';
     expect(() => assertAudience({ aud: ['a', 'x'] })).not.toThrow();

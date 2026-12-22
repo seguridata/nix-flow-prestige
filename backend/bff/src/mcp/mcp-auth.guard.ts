@@ -2,8 +2,10 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable, Unauthor
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
 import type { AuthenticatedUser } from '../auth/jwt-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
-import { runAsSystem } from '../prisma/tenant-guard';
+import { resolveTenantMembership } from '../auth/tenant-membership';
 import { mcpConfig } from './mcp.config';
+
+const MCP_ROLES = ['admin', 'sender', 'signer', 'platform_admin'];
 
 export function validateMcpClaims(payload: JWTPayload, audience: string): { actorId: string; tenantId: string; roles: string[] } {
   const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
@@ -13,7 +15,7 @@ export function validateMcpClaims(payload: JWTPayload, audience: string): { acto
   if (typeof payload.tenant !== 'string' || !payload.tenant.trim()) throw new ForbiddenException('Token sin tenant');
   const realm = payload.realm_access as { roles?: unknown } | undefined;
   const roles = Array.isArray(realm?.roles) ? realm.roles.filter((r): r is string => typeof r === 'string') : [];
-  if (!roles.some(r => ['admin', 'sender', 'signer', 'platform_admin'].includes(r))) throw new ForbiddenException('Rol de Prestige requerido');
+  if (!roles.some(r => MCP_ROLES.includes(r))) throw new ForbiddenException('Rol de Prestige requerido');
   return { actorId: typeof payload.preferred_username === 'string' ? payload.preferred_username : payload.sub, tenantId: payload.tenant.trim(), roles };
 }
 
@@ -37,7 +39,11 @@ export class McpAuthGuard implements CanActivate {
     let payload: JWTPayload;
     try {
       ({ payload } = await jwtVerify(match[1], this.jwks, { issuer: this.config.issuer, audience: this.config.audience, algorithms: ['RS256', 'PS256', 'ES256'] }));
-    } catch { throw new UnauthorizedException('Token OAuth inválido o expirado'); }
+    } catch {
+      // RFC 6750: distingue «token vencido, renuévalo» de «falta iniciar sesión».
+      res.setHeader('WWW-Authenticate', `${challenge}, error="invalid_token"`);
+      throw new UnauthorizedException('Token OAuth inválido o expirado');
+    }
     let identity: ReturnType<typeof validateMcpClaims>;
     try { identity = validateMcpClaims(payload, this.config.audience); }
     catch (error) {
@@ -45,12 +51,10 @@ export class McpAuthGuard implements CanActivate {
       throw error;
     }
     const requested = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : identity.tenantId;
-    const memberships = await runAsSystem('resolver membresía OAuth MCP del usuario autenticado', () => this.prisma.tenantMembership.findMany({
-      where: { userId: { in: [identity.actorId, payload.sub!] }, active: true }, include: { tenant: true },
-    }));
-    const membership = memberships.find(m => m.tenant.active && (m.tenant.slug === requested || m.tenant.id === requested));
-    if (!membership || !membership.roles.some(r => identity.roles.includes(r) && ['admin', 'sender', 'signer', 'platform_admin'].includes(r))) throw new ForbiddenException('Sin membresía activa en ese tenant');
-    req.user = { sub: payload.sub!, actorId: identity.actorId, tenantId: membership.tenant.slug, tenantUuid: membership.tenant.id, roles: membership.roles.filter(r => identity.roles.includes(r)), raw: payload } satisfies AuthenticatedUser;
+    // La misma regla que la web: solo cuentan los roles del token que además concede la membresía en ese tenant.
+    const membership = await resolveTenantMembership(this.prisma, [identity.actorId, payload.sub!], requested, identity.roles);
+    if (!membership || !membership.roles.some(r => MCP_ROLES.includes(r))) throw new ForbiddenException('Sin membresía activa en ese tenant');
+    req.user = { sub: payload.sub!, actorId: identity.actorId, tenantId: membership.slug, tenantUuid: membership.id, roles: membership.roles, raw: payload } satisfies AuthenticatedUser;
     res.removeHeader('WWW-Authenticate');
     return true;
   }

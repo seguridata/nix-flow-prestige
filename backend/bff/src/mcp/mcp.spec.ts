@@ -13,7 +13,7 @@ import { mcpConfig } from './mcp.config';
 import { PrismaService } from '../prisma/prisma.service';
 
 const prisma = {
-  tenantMembership: { findMany: vi.fn(async () => [{ roles: ['sender'], tenant: { active: true, slug: 'seguridata', id: 'tenant-uuid' } }]) },
+  tenantMembership: { findMany: vi.fn(async () => [{ roles: ['sender'], tenantId: 'tenant-uuid', tenant: { active: true, slug: 'seguridata', id: 'tenant-uuid' } }]) },
   signatureRequest: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
   processDefinition: { findMany: vi.fn(async () => []) },
   humanTask: { findMany: vi.fn(async () => []) },
@@ -73,6 +73,7 @@ describe('MCP OAuth resource and real HTTP protocol', () => {
   it('validates signature, exact audience, scope, tenant and origin', async () => {
     const correct = await token();
     expect((await rpc(`${correct.slice(0, -8)}AAAAAAAA`)).status).toBe(401);
+    expect((await rpc('no-es-un-token')).headers.get('www-authenticate')).toContain('error="invalid_token"');
     // azp never substitutes for the resource audience.
     const wrongAud = await new SignJWT({ sub: 's', tenant: 'seguridata', scope: 'prestige:read', azp: 'http://localhost:3000/mcp', realm_access: { roles: ['sender'] } }).setProtectedHeader({ alg: 'RS256', kid: 'test-key' }).setIssuer(issuer).setAudience('web').setExpirationTime('5m').sign(key);
     expect((await rpc(wrongAud)).status).toBe(401);

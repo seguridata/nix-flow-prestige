@@ -2,7 +2,7 @@
 
 # Prestige MCP con OAuth
 
-Prestige expone un servidor MCP **Streamable HTTP** en `/mcp`, usando el SDK oficial `@modelcontextprotocol/sdk` 1.32.1. Es de solo lectura. Keycloak mantiene el login, consentimiento, sesiones y renovación de tokens; Prestige verifica firma JWKS, issuer, caducidad, audiencia del recurso, scope `prestige:read`, rol y membresía activa. Los tokens web normales no dan acceso a MCP. No se aceptan credenciales en query strings, ni se reenvían tokens a servicios externos.
+Prestige expone un servidor MCP **Streamable HTTP** en `/mcp`, usando el SDK oficial `@modelcontextprotocol/sdk` 1.32.1. Es de solo lectura. Keycloak mantiene el login, consentimiento, sesiones y renovación de tokens; Prestige verifica firma JWKS, issuer, caducidad, audiencia del recurso, scope `prestige:read`, rol y membresía activa. Los tokens web normales no dan acceso a MCP, y los del MCP se rechazan en el resto de la API (`assertAudience`): el permiso de lectura no sirve para enviar, firmar ni administrar. No se aceptan credenciales en query strings, ni se reenvían tokens a servicios externos.
 
 ## Configuración
 
@@ -13,7 +13,7 @@ MCP_RESOURCE_URL=http://localhost:3000/mcp
 MCP_ENABLED=true
 MCP_AUDIENCE=http://localhost:3000/mcp
 KEYCLOAK_ISSUER=http://localhost:8081/realms/prestige
-# Opcional: orígenes web MCP adicionales, exactos y separados por comas.
+# Opcional: orígenes de clientes MCP que llaman desde un navegador (MCP Inspector). Claude no lo necesita.
 MCP_ALLOWED_ORIGINS=http://localhost:6274
 ```
 
@@ -21,29 +21,45 @@ En producción son obligatorias URLs HTTPS. Sin `MCP_RESOURCE_URL` explícita el
 
 ## Provisionamiento Keycloak
 
-Ejecutar desde la raíz, con `KEYCLOAK_ADMIN_PASSWORD` transitoria en entorno (nunca en archivos):
+El mismo programa, `deploy/keycloak/provision-mcp.mjs`, sirve para local y servidor. Sin `--apply` solo muestra el plan. Es repetible y también repara un cliente creado con una versión anterior.
+
+Local, desde la raíz, con `KEYCLOAK_ADMIN_PASSWORD` transitoria en el entorno (nunca en archivos):
 
 ```sh
-node deploy/keycloak/provision-mcp.mjs                 # inspección, sin cambios
-node deploy/keycloak/provision-mcp.mjs --sandbox --apply
+node deploy/keycloak/provision-mcp.mjs --sandbox --apply --check-user=roberto
 ```
 
-El script solo aplica al realm `prestige` en loopback. Es repetible y crea/actualiza:
+Servidor, junto a `prestige.env` (el script corre dentro del contenedor del BFF y llega a Keycloak por la red interna; no publica la consola, no reinicia nada y no escribe secretos):
 
-- Cliente público `prestige-mcp-client`, authorization code, PKCE S256 obligatorio y consentimiento. Desactiva password grant, implicit flow, device flow y service accounts para este cliente.
-- Scope opcional `prestige:read` y audience mapper con la URL del recurso. El claim de tenant viene del atributo de usuario existente, nunca del cliente.
-- Roles autorizados explícitos (admin, sender, signer, platform_admin). La membresía de base de datos también se exige en cada petición; quitarla revoca el acceso a datos aunque el token no haya expirado.
-- Callbacks exactos `http://127.0.0.1:9321/callback` y `http://localhost:9321/callback`. Para un cliente MCP diferente definir `MCP_REDIRECT_URIS` con sus callbacks exactos y volver a ejecutar. No se admiten comodines. En producción configurar lo mismo en Keycloak con un administrador de ese entorno.
+```sh
+./provision-mcp.sh                                  # plan
+./provision-mcp.sh --apply --check-user=<usuario>   # aplica y revisa a esa persona
+```
 
-El script usa `admin-cli` únicamente para administración transitoria de Keycloak local; el cliente MCP nunca admite password grant. No se habilita registro dinámico público ni se instala un servidor OAuth propio. Clientes con configuración manual deben suministrar el client ID prerregistrado. Otros clientes requieren registrar sus callbacks/clientes en Keycloak antes de usarlos.
+Crea o actualiza:
+
+- Cliente público `prestige-mcp-client`: authorization code, PKCE S256 obligatorio y consentimiento. Sin password grant, implicit, device ni service account. Token de 15 minutos.
+- Scopes por defecto `basic` (aporta `sub`, sin el cual el BFF rechaza el token), `roles` y `profile`; opcionales `prestige:read` y `offline_access`. Claude pide `offline_access` porque Keycloak lo anuncia: si el cliente no lo admite, el inicio de sesión falla con `invalid_scope`.
+- Audience mapper con la URL del recurso en `prestige:read`. El claim de tenant viene del atributo del usuario, nunca del cliente.
+- Roles autorizados explícitos (admin, sender, signer, platform_admin). La membresía de base de datos se exige en cada petición; quitarla corta el acceso aunque el token no haya expirado.
+- Callbacks exactos de Claude (`https://claude.ai/api/mcp/auth_callback` y el mismo en `claude.com`) y loopback `http://localhost/callback` y `http://127.0.0.1/callback`, que Keycloak acepta en cualquier puerto, como necesita Claude Code. Otro cliente MCP: definir `MCP_REDIRECT_URIS` con la lista completa. No se admiten comodines.
+
+`--check-user` pide a Keycloak un token de ejemplo y dice qué le falta a la cuenta: atributo `tenant`, rol de Prestige o rol `offline_access` (lo da el rol por defecto del realm; una cuenta importada puede no tenerlo). Sale con código 2 si falta algo. No revisa la membresía en la base de Prestige.
+
+No se habilita el registro dinámico (DCR). Los documentos de metadata de cliente (CIMD) siguen siendo experimentales en Keycloak 26.8 y requieren otra imagen; por eso el ID de cliente se escribe a mano al agregar el conector.
+
+Para retirar el acceso de todos: deshabilitar `prestige-mcp-client` en Keycloak o poner `MCP_ENABLED=false`.
 
 ## Conexión
 
-URL: `http://localhost:3000/mcp`, transporte Streamable HTTP, OAuth client ID `prestige-mcp-client`, scope `openid prestige:read`. El cliente descubre Keycloak desde el desafío 401 `WWW-Authenticate` y los metadatos RFC9728. Solicita `resource` igual a la URL MCP en autorización y canje de código, con PKCE S256. El usuario inicia sesión y consiente en Keycloak. Ningún token se introduce en el frontend de Prestige.
+- **Claude web, escritorio y móvil**: Conectores → Agregar → Agregar conector personalizado. URL `https://<api>/mcp`, OAuth con tu propio cliente (*Your own OAuth client*), ID `prestige-mcp-client`, sin secreto. En Team y Enterprise lo agrega un Owner una vez y cada persona se conecta con su cuenta. Los datos no se pueden editar después: hay que quitar el conector y volver a agregarlo.
+- **Claude Code**: `claude mcp add --transport http --client-id prestige-mcp-client prestige https://<api>/mcp` y después `claude mcp login prestige`.
 
-### Límite de la prueba local
+Claude llama desde sus servidores: `/mcp` y el Keycloak del realm deben ser alcanzables desde internet. El cliente descubre Keycloak desde el desafío 401 y los metadatos RFC9728. Ningún token pasa por el frontend de Prestige.
 
-La metadata HTTP del recurso devuelve 200 y el endpoint MCP devuelve 401 sin bearer token. La suite de integración prueba las rutas autorizadas con tokens/JWKS controlados. El recorrido interactivo Authorization Code + PKCE con Keycloak debe verificarse por separado. En el sandbox WSL de Dave, los puertos Docker se publican en el loopback de WSL y Windows no alcanza Keycloak. Se probaron un `portproxy` elevado y una regla Hyper-V limitada al puerto temporal 18081; el tráfico siguió agotando el tiempo de espera. Ambas reglas se retiraron y Keycloak volvió a su puerto 8081. No se relajó la política general del firewall. El 17 de octubre también se intentó levantar una instancia aislada del BFF dentro de WSL para evitar ese puente; no llegó a abrir su puerto y se detuvo. La identidad y membresía temporales usadas en ese intento se eliminaron. Por ello, el consentimiento y las llamadas OAuth desde el navegador siguen pendientes; no se declara probado el flujo real.
+### Qué se probó (22 dic 2026)
+
+Keycloak 26.8.2 y Postgres con RLS locales: inicio de sesión y consentimiento en navegador, canje con PKCE, renovación, las cinco herramientas, Claude Code 2.1.356 como cliente real, callback de claude.ai (interceptado), aislamiento entre tenants y corte al quitar la membresía. `provision-mcp.sh` se probó contra un Keycloak en modo producción con hostname HTTPS. Falta conectar Claude al servidor.
 
 GET `/mcp/info` requiere el token web normal y rol admin/platform_admin; entrega configuración pública para la pantalla Conexiones, sin secretos.
 
@@ -61,16 +77,18 @@ Listados acotados a `limit` entre 1 y 50 (20 por defecto). Los argumentos adicio
 
 ## Verificación reproducible
 
-Con BFF y Keycloak activos y el cliente provisionado:
+Con el cliente provisionado, contra local o contra el servidor:
 
 ```sh
 node backend/bff/scripts/verify-mcp-oauth.mjs
+MCP_RESOURCE_URL=https://<api>/mcp node backend/bff/scripts/verify-mcp-oauth.mjs
 ```
 
-Abrir la URL de autorización que imprime el script y completar login/consentimiento. El callback local comprueba state y canjea el código con el verifier PKCE en memoria. Verifica metadata/401, negociación MCP, cinco herramientas, llamadas reales a los cuatro listados y rechazo de tenant ajeno y Origin hostil. No imprime ni almacena tokens o contraseñas. Timeout 5 minutos. La prueba requiere un usuario real con membresía activa; no genera datos sintéticos ni suplanta firmas.
+Abrir la URL de autorización que imprime y completar login y consentimiento con una cuenta con membresía activa. Usa un puerto libre distinto cada vez y los mismos scopes que Claude. Verifica metadata y 401, canje, renovación, negociación MCP, cinco herramientas, llamadas reales y rechazo de tenant ajeno y Origin hostil. No imprime ni almacena tokens o contraseñas. Límite de 5 minutos.
 
 ## Referencias oficiales
 
 - [MCP Authorization 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization): discovery de recurso, audience binding, preregistro y PKCE.
 - [SDK TypeScript oficial](https://github.com/modelcontextprotocol/typescript-sdk): transporte Streamable HTTP y schemas de protocolo.
+- [Autenticación de conectores de Claude](https://claude.com/docs/connectors/building/authentication): callbacks, scopes, PKCE y tiempos límite.
 - [Keycloak OIDC](https://www.keycloak.org/securing-apps/oidc-layers) y [administración](https://www.keycloak.org/docs/latest/server_admin/index.html): discovery, clientes públicos, audience mappers y PKCE.
