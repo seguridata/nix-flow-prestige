@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import 'reflect-metadata';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { describe, expect, it, vi } from 'vitest';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OnboardingService } from './onboarding.service';
 
 const JPG = Buffer.from('jpg-bytes');
@@ -28,6 +28,7 @@ function make(row: Record<string, unknown> = {}, accounts?: any, taken: string[]
       update: vi.fn(async ({ data }: any) => ({ ...current, ...data })),
       delete: vi.fn(async () => current),
     },
+    tenantMembership: { count: vi.fn(async () => 0), deleteMany: vi.fn(async () => ({ count: 1 })) },
   };
   const storage = {
     putObject: vi.fn(async ({ prefix, filename }: any) => ({
@@ -359,6 +360,45 @@ describe('OnboardingService: eliminar el alta', () => {
   it('otro tenant no puede eliminarla (404)', async () => {
     const { svc, prisma } = make();
     await expect(svc.remove('ob1', { tenantId: 'otro', ...ACTOR })).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.onboardingCase.delete).not.toHaveBeenCalled();
+  });
+});
+
+describe('OnboardingService: eliminar altas habilitadas en pruebas', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const enabled = { status: 'HABILITADO', enabledSignerId: 'juan@x.mx', username: 'jperez', accountId: 'kc1' };
+  const admin = { tenantId: 'acme', tenantUuid: 'uuid-a', roles: ['admin'], ...ACTOR };
+
+  it('sin el interruptor ni un admin puede', async () => {
+    vi.stubEnv('ONBOARDING_ALLOW_ENABLED_DELETE', '');
+    const { svc, prisma } = make(enabled);
+    await expect(svc.remove('ob1', admin)).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.onboardingCase.delete).not.toHaveBeenCalled();
+  });
+
+  it('con el interruptor, un admin borra el alta, la cuenta y la membresía, y queda en auditoría', async () => {
+    vi.stubEnv('ONBOARDING_ALLOW_ENABLED_DELETE', 'true');
+    const accounts = { ...kcAccounts(), deleteUser: vi.fn(async () => undefined) };
+    const { svc, prisma, collab } = make(enabled, accounts);
+    await svc.remove('ob1', admin);
+    expect(accounts.deleteUser).toHaveBeenCalledWith('kc1');
+    expect(prisma.tenantMembership.deleteMany).toHaveBeenCalledWith({ where: { tenantId: 'uuid-a', userId: 'jperez' } });
+    expect(prisma.onboardingCase.delete).toHaveBeenCalledWith({ where: { id: 'ob1', tenantId: 'acme' } });
+    expect((collab.audit as any).mock.calls.at(-1)[0]).toMatchObject({
+      action: 'ONBOARDING_DELETED',
+      payload: { wasEnabled: true, enabledSignerId: 'juan@x.mx', membershipDeleted: true },
+    });
+  });
+
+  it('no puede RH, ni sobre la propia cuenta, ni si la cuenta entra a otro tenant', async () => {
+    vi.stubEnv('ONBOARDING_ALLOW_ENABLED_DELETE', 'true');
+    const accounts = { ...kcAccounts(), deleteUser: vi.fn(async () => undefined) };
+    const { svc, prisma } = make(enabled, accounts);
+    await expect(svc.remove('ob1', { ...admin, roles: ['rh'] })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc.remove('ob1', { ...admin, actorId: 'JPerez' })).rejects.toBeInstanceOf(ForbiddenException);
+    prisma.tenantMembership.count.mockResolvedValueOnce(1);
+    await expect(svc.remove('ob1', admin)).rejects.toBeInstanceOf(ConflictException);
+    expect(accounts.deleteUser).not.toHaveBeenCalled();
     expect(prisma.onboardingCase.delete).not.toHaveBeenCalled();
   });
 });

@@ -101,11 +101,11 @@ export class OnboardingController {
     return this.onboarding.update(id, { ...body, ...actor(user) });
   }
 
-  /** Elimina un alta que nunca se habilitó, con su INE, su selfie y su cuenta. */
+  /** Elimina un alta con su INE, su selfie y su cuenta. Si ya estuvo habilitada, solo un admin y en modo de prueba. */
   @Delete(':id')
   @HttpCode(204)
   async remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser): Promise<void> {
-    await this.onboarding.remove(id, actor(user));
+    await this.onboarding.remove(id, { ...actor(user), tenantUuid: user.tenantUuid, roles: user.roles });
   }
 
   /** INE por `multipart/form-data`: `file` (imagen) + `part` (front|back). */

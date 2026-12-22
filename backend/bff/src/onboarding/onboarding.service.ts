@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { Prisma, type OnboardingCase, type OnboardingKind } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -42,6 +42,12 @@ export function assertBiometricConsent(row: { biometricConsentAt: Date | null })
 /** Un alta habilitada o rechazada ya no admite capturas ni cambios de datos. */
 const CLOSED_STATUSES = ['HABILITADO', 'RECHAZADO'];
 
+/**
+ * `ONBOARDING_ALLOW_ENABLED_DELETE=true` (solo ambientes de prueba): un admin puede eliminar altas que ya estuvieron
+ * habilitadas. Apagado por defecto: en producción esa alta respalda la evidencia de lo firmado. Se lee en cada llamada.
+ */
+export const enabledDeleteAllowed = () => process.env.ONBOARDING_ALLOW_ENABLED_DELETE === 'true';
+
 /** Nombre y apellidos para la cuenta a partir del nombre completo (convención mexicana: los dos últimos son apellidos). */
 function accountNames(fullName: string): { firstName: string; lastName: string } {
   const tokens = fullName.trim().split(/\s+/).filter(Boolean);
@@ -57,6 +63,8 @@ function publicView(row: OnboardingCase) {
     hasIneFront: ineFront != null,
     hasIneBack: ineBack != null,
     hasSelfie: selfie != null,
+    /** El servidor está en modo de prueba: un admin puede eliminar esta alta aunque se haya habilitado. */
+    enabledDeleteAllowed: enabledDeleteAllowed(),
   };
 }
 
@@ -689,19 +697,29 @@ export class OnboardingService {
   /**
    * Elimina un alta capturada por error o que ya no procede, con su INE y su selfie cifradas y su cuenta.
    * Una identidad que llegó a estar habilitada no se elimina: pudo firmar y su alta respalda esa evidencia.
-   * La auditoría encadenada conserva sus eventos y registra la eliminación.
+   * Excepción: con `ONBOARDING_ALLOW_ENABLED_DELETE=true` (pruebas) un admin sí puede, y también se quita su membresía.
+   * Los documentos que haya firmado no se tocan. La auditoría encadenada conserva sus eventos y registra la eliminación.
    */
-  async remove(id: string, body: { tenantId: string; actorId: string; actorName?: string }): Promise<void> {
+  async remove(
+    id: string,
+    body: { tenantId: string; tenantUuid?: string; actorId: string; actorName?: string; roles?: string[] },
+  ): Promise<void> {
     const current = await this.load(id, body.tenantId);
-    if (current.status === 'HABILITADO' || current.enabledSignerId) {
+    const wasEnabled = current.status === 'HABILITADO' || Boolean(current.enabledSignerId);
+    if (wasEnabled && !enabledDeleteAllowed()) {
       throw new ConflictException({
         error: 'ONBOARDING_WAS_ENABLED',
         message:
           'Esta identidad estuvo habilitada para firmar: su alta respalda la evidencia y no se elimina. Si debe perder el acceso, recházala.',
       });
     }
+    if (wasEnabled) await this.assertEnabledDelete(current, body);
     // Primero la cuenta: si Keycloak no responde no se borra nada y no queda un acceso huérfano.
     if (current.accountId && this.accounts?.enabled) await this.accounts.deleteUser(current.accountId);
+    const memberships =
+      wasEnabled && current.username && body.tenantUuid
+        ? (await this.prisma.tenantMembership.deleteMany({ where: { tenantId: body.tenantUuid, userId: current.username } })).count
+        : 0;
     await this.prisma.onboardingCase.delete({ where: { id, tenantId: body.tenantId } });
     await this.discard(current.ineFront, body.tenantId);
     await this.discard(current.ineBack, body.tenantId);
@@ -717,7 +735,37 @@ export class OnboardingService {
         accountDeleted: Boolean(current.accountId && this.accounts?.enabled),
         hadIne: Boolean(current.ineFront || current.ineBack),
         hadSelfie: Boolean(current.selfie),
+        ...(wasEnabled ? { wasEnabled, enabledSignerId: current.enabledSignerId, membershipDeleted: memberships > 0 } : {}),
       },
     });
+  }
+
+  /** Eliminar un alta habilitada (modo de prueba): solo un admin, nunca su propia cuenta ni una que use otro tenant. */
+  private async assertEnabledDelete(
+    current: OnboardingCase,
+    body: { tenantUuid?: string; actorId: string; roles?: string[] },
+  ): Promise<void> {
+    if (!body.roles?.includes('admin')) {
+      throw new ForbiddenException('Solo un administrador puede eliminar un alta que ya estuvo habilitada');
+    }
+    const username = current.username;
+    if (!username) return;
+    if (username.toLowerCase() === body.actorId.toLowerCase()) {
+      throw new ForbiddenException('No puedes eliminar tu propia cuenta');
+    }
+    const elsewhere = await runAsSystem('Altas: ¿la cuenta que se va a eliminar tiene acceso a otro tenant?', () =>
+      this.prisma.tenantMembership.count({
+        where: {
+          userId: { equals: username, mode: 'insensitive' },
+          ...(body.tenantUuid ? { NOT: { tenantId: body.tenantUuid } } : {}),
+        },
+      }),
+    );
+    if (elsewhere > 0) {
+      throw new ConflictException({
+        error: 'ACCOUNT_IN_OTHER_TENANT',
+        message: 'Su cuenta también da acceso a otro espacio de trabajo: revoca la firma en lugar de eliminarla.',
+      });
+    }
   }
 }

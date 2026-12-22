@@ -35,6 +35,8 @@ x-bff-env: &bff-env
   KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID:-}
   KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET:-}
   ONBOARDING_DEFAULT_PASSWORD: ${ONBOARDING_DEFAULT_PASSWORD:-}
+  # Solo pruebas: `true` deja que un admin elimine altas que ya se habilitaron. En producción se queda en false.
+  ONBOARDING_ALLOW_ENABLED_DELETE: ${ONBOARDING_ALLOW_ENABLED_DELETE:-false}
   MCP_ENABLED: "true"
   MCP_RESOURCE_URL: ${API_PUBLIC_URL:?}/mcp
   TEMPORAL_ADDRESS: prestige-temporal:7233
