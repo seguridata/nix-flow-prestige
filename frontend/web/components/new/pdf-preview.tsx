@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Document, Page } from "react-pdf";
 import { ChevronLeft, ChevronRight, Maximize2 } from "lucide-react";
 
@@ -8,7 +8,7 @@ import { motion } from "motion/react";
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 // `pdf-surface` también deja listo el worker de pdfjs, fijado a su versión exacta.
-import { useContainerWidth } from "@/components/formats/pdf-surface";
+import { useContainerWidth, useViewportHeight } from "@/components/formats/pdf-surface";
 import { EASE_OUT } from "@/libs/motion";
 
 type Pdf = Parameters<NonNullable<React.ComponentProps<typeof Document>["onLoadSuccess"]>>[0];
@@ -17,18 +17,6 @@ const LETTER = 612 / 792;
 /** Alto que ocupan el encabezado de la app, los pasos, la barra de la hoja y las miniaturas. */
 const CHROME_PX = 270;
 const MAX_THUMBS = 6;
-
-/** Alto de la ventana, para que la hoja quepa entera sin desplazarse. */
-function useViewportHeight() {
-  const [height, setHeight] = useState(900);
-  useEffect(() => {
-    const read = () => setHeight(window.innerHeight);
-    read();
-    window.addEventListener("resize", read);
-    return () => window.removeEventListener("resize", read);
-  }, []);
-  return height;
-}
 
 /**
  * La hoja completa del PDF recién elegido, sin el visor del navegador: se lee en este equipo, no se sube.
@@ -169,7 +157,7 @@ function Sheet({ width, height }: { width: number; height: number }) {
   );
 }
 
-function Pager({ page, total, onGo }: { page: number; total: number; onGo: (n: number) => void }) {
+export function Pager({ page, total, onGo }: { page: number; total: number; onGo: (n: number) => void }) {
   return (
     <div className="flex shrink-0 items-center">
       <IconButton label="Página anterior" disabled={page <= 1} onClick={() => onGo(page - 1)}>

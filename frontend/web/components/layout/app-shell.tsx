@@ -180,11 +180,14 @@ export function AppShell({
   children,
   title,
   actions,
+  wide = false,
 }: {
   children: React.ReactNode;
   /** Nombre de la pantalla: ya no se pinta (la isla marca dónde estás), pero queda para lectores de pantalla. */
   title?: React.ReactNode;
   actions?: React.ReactNode;
+  /** En pantallas muy anchas el encabezado se alinea con las páginas que pasan de 1280 px. */
+  wide?: boolean;
 }) {
   const pathname = usePathname();
   const { name, email, roles } = useSession();
@@ -213,7 +216,7 @@ export function AppShell({
         </a>
 
         <header className="sticky top-0 z-30 bg-canvas/80 px-4 py-3 backdrop-blur-md supports-[backdrop-filter]:bg-canvas/70 sm:px-6 lg:px-10 lg:py-4">
-          <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-3">
+          <div className={cn("mx-auto flex max-w-[1280px] items-center justify-between gap-3", wide && "min-[1700px]:max-w-[1432px]")}>
             <div className="flex min-w-0 items-center gap-2">
               <div className="lg:hidden">
                 <Sheet open={menuOpen} onOpenChange={setMenuOpen} direction="left">

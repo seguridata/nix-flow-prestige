@@ -11,6 +11,7 @@ vi.mock("@/components/formats/pdf-surface", () => ({
     </div>
   ),
   useContainerWidth: () => ({ ref: { current: null }, width: 612 }),
+  useViewportHeight: () => 1200,
 }));
 
 const field = (key: string, page: number, over: Record<string, unknown> = {}) => ({
@@ -29,13 +30,12 @@ const field = (key: string, page: number, over: Record<string, unknown> = {}) =>
 const base = (fields: ReturnType<typeof field>[], pageCount = 1) => ({ id: "f1", fields: fields as never, pageCount });
 
 describe("LivePreview", () => {
-  it("escribe cada dato en su lugar, con las fechas como DD/MM/AAAA, y cuenta lo que ya está", () => {
+  it("escribe cada dato en su lugar, con las fechas como DD/MM/AAAA", () => {
     const fmt = base([field("a", 1), field("fecha", 1, { type: "date", y: 0.5 }), field("vacio", 1, { y: 0.7 })]);
     const { container } = render(<LivePreview format={fmt} values={{ a: "Hola", fecha: "2026-10-21" }} activeKey={null} />);
     expect(container.querySelector('[data-field="a"]')?.textContent).toBe("Hola");
     expect(container.querySelector('[data-field="fecha"]')?.textContent).toBe("21/10/2026");
     expect(container.querySelector('[data-field="vacio"]')?.textContent).toBe("");
-    expect(screen.getByText(/2 de 3 datos en el documento/)).toBeTruthy();
   });
 
   it("resalta con su nombre el dato enfocado y no los demás", () => {
@@ -53,7 +53,7 @@ describe("LivePreview", () => {
     rerender(<LivePreview format={fmt} values={{ a: "x", b: "y" }} activeKey="b" />);
     expect(screen.getByTestId("surface").dataset.page).toBe("2");
     expect(container.querySelector('[data-field="b"]')?.textContent).toContain("y");
-    expect(screen.getByText("Página 2 de 2")).toBeTruthy();
+    expect(screen.getByText("2 de 2")).toBeTruthy();
   });
 
   it("permite pasar de página a mano y no muestra navegación con una sola", () => {
@@ -63,6 +63,13 @@ describe("LivePreview", () => {
     expect(screen.getByTestId("surface").dataset.page).toBe("2");
     fireEvent.click(screen.getByRole("button", { name: "Página anterior" }));
     expect(screen.getByTestId("surface").dataset.page).toBe("1");
+  });
+
+  it("al tocar un lugar de la hoja avisa a qué dato corresponde", () => {
+    const onPick = vi.fn();
+    const { container } = render(<LivePreview format={base([field("a", 1)])} values={{}} activeKey={null} onPick={onPick} />);
+    fireEvent.click(container.querySelector('[data-field="a"]')!);
+    expect(onPick).toHaveBeenCalledWith("a");
   });
 
   it("sin paginación cuando el documento tiene una página", () => {
