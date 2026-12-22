@@ -6,10 +6,7 @@ import { Check, Copy } from "lucide-react";
 import { shortHash } from "@/libs/envelope-status";
 import { cn } from "@/libs/utils";
 
-/**
- * Hash en mono, truncado con «…» y con botón «Copiar» que copia el valor completo.
- * El estado "copiado" se dice en texto, no solo con el icono.
- */
+/** Huella en mono y recortada; al tocarla se copia completa. «Copiado» se dice en texto, no solo con el icono. */
 export function HashChip({
   value,
   label,
@@ -18,7 +15,7 @@ export function HashChip({
   className,
 }: {
   value: string;
-  /** Para lectores de pantalla: qué hash es (p. ej. "SHA-256 del original"). */
+  /** Para lectores de pantalla: qué huella es (p. ej. "SHA-256 del original"). */
   label?: string;
   head?: number;
   tail?: number;
@@ -37,19 +34,20 @@ export function HashChip({
   }
 
   return (
-    <span className={cn("inline-flex max-w-full items-center gap-1 rounded-md bg-muted py-0.5 pl-2 pr-0.5", className)}>
-      <code className="truncate font-mono text-xs tabular-nums text-foreground/80" title={value}>
-        {shortHash(value, head, tail)}
-      </code>
-      <button
-        type="button"
-        onClick={copy}
-        aria-label={label ? `Copiar ${label}` : "Copiar hash completo"}
-        className="inline-flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-        <span aria-live="polite">{copied ? "Copiado" : "Copiar"}</span>
-      </button>
-    </span>
+    <button
+      type="button"
+      onClick={copy}
+      title={value}
+      aria-label={label ? `Copiar ${label}` : "Copiar la huella completa"}
+      className={cn(
+        "relative inline-flex h-8 max-w-full shrink-0 items-center gap-2 rounded-full bg-[#eff1ec] px-3 font-mono text-[13px] text-[#48545c] outline-none transition-colors duration-200 after:absolute after:-inset-1.5 hover:bg-[#e0e4db] hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink",
+        className,
+      )}
+    >
+      <span aria-live="polite" className={cn("truncate", copied && "font-sans font-medium text-foreground")}>
+        {copied ? "Copiado" : shortHash(value, head, tail)}
+      </span>
+      {copied ? <Check className="size-3.5 shrink-0" strokeWidth={2.4} aria-hidden /> : <Copy className="size-3.5 shrink-0" strokeWidth={1.6} aria-hidden />}
+    </button>
   );
 }

@@ -2,8 +2,14 @@
 
 import { use, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CircleCheck, CircleX, FileSearch, ShieldAlert } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Check, FileSearch, X } from "lucide-react";
+import { motion } from "motion/react";
+
+import { Certificate } from "@/components/evidence/certificate";
+import { HashChip } from "@/components/evidence/hash-chip";
+import { CodeForm, PublicVerifyShell } from "@/components/evidence/public-verify";
+import { documentName } from "@/libs/document-desk";
+import { EASE_OUT } from "@/libs/motion";
 import { cn } from "@/libs/utils";
 
 interface Verification {
@@ -25,29 +31,18 @@ interface Verification {
   } | null;
 }
 
+/** Qué se puede afirmar cuando todavía no hay expediente sellado. */
 const STATUS: Record<string, string> = {
-  PENDIENTE: "Pendiente de firma",
-  EN_FIRMA: "En firma",
-  COMPLETADA: "Firmado por todos",
-  RECHAZADA: "Rechazado",
-  EXPIRADA: "Vencido",
-  CANCELADA: "Cancelado",
+  PENDIENTE: "Este documento está en proceso de firma. Todavía nadie firma.",
+  EN_FIRMA: "Este documento está en proceso de firma. Faltan personas por firmar.",
+  COMPLETADA: "Todos firmaron. El expediente todavía no se sella.",
+  RECHAZADA: "Este documento fue rechazado. No tiene validez como documento firmado.",
+  EXPIRADA: "La solicitud venció antes de que todos firmaran.",
+  CANCELADA: "El remitente canceló la solicitud antes de que todos firmaran.",
 };
 
-const METHOD: Record<string, string> = {
-  DIGITAL: "Firma digital",
-  AUTOGRAFA: "Autógrafa",
-  BIOMETRICA: "Biométrica",
-  ACCEPT: "Acepto",
-  PASSKEY: "Passkey",
-  MULTILATERAL: "Firma avanzada",
-  SSH: "Llave SSH",
-  CERTIFICADO_UNICO: "Certificado de un solo uso",
-  VIDEOFIRMA: "Videofirma",
-};
-
-const fmt = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString("es-MX", { dateStyle: "long", timeStyle: "short" }) : "—";
+const long = new Intl.DateTimeFormat("es-MX", { dateStyle: "long", timeStyle: "short" });
+const hour = new Intl.DateTimeFormat("es-MX", { hour: "numeric", minute: "2-digit" });
 
 async function sha256Hex(file: File): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
@@ -76,146 +71,124 @@ export default function VerificarPage({ params }: { params: Promise<{ code: stri
   const matches = fileCheck && v ? [v.hashes.current, v.hashes.original].includes(fileCheck.hash) : null;
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pb-12 pt-6">
-      <header className="mb-8 flex items-center gap-2.5 border-b border-border pb-4">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/brand/seguridata-logo.png" alt="" className="size-8 rounded-md object-contain" width={32} height={32} />
-        <span className="flex flex-col leading-none">
-          <span className="text-[17px] font-semibold tracking-tight">Prestige</span>
-          <span className="mt-0.5 text-xs text-muted-foreground">Verificación de documento</span>
-        </span>
-      </header>
-
+    <PublicVerifyShell>
       {query.isLoading ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Verificando…
+        <p role="status" className="pt-[10vh] text-2xl tracking-[-0.02em] text-muted-foreground">
+          Verificando el documento…
         </p>
       ) : query.isError ? (
-        <section role="alert" className="space-y-2">
-          <ShieldAlert className="size-10 stroke-[1.5]" aria-hidden />
-          <h1 className="text-xl font-semibold">No se pudo verificar</h1>
-          <p className="text-sm text-muted-foreground">{(query.error as Error).message}</p>
+        <section role="alert" className="max-w-[760px] pt-[10vh]">
+          <h1 className="text-balance text-[clamp(34px,3.4vw,56px)] font-medium leading-[1.06] tracking-[-0.045em]">No se pudo verificar</h1>
+          <p className="mb-9 mt-4 text-lg leading-relaxed text-muted-foreground">{(query.error as Error).message} Revisa que esté completo e inténtalo de nuevo.</p>
+          <div className="max-w-[560px]">
+            <CodeForm id="otro-codigo" large />
+          </div>
         </section>
       ) : v ? (
-        <div className="space-y-8">
-          <section>
-            <p className="text-sm text-muted-foreground">
-              Documento{v.folio ? <span className="font-mono text-xs tracking-[0.08em]"> · Folio {v.folio}</span> : null}
-            </p>
-            <h1 className="mt-1 break-words text-2xl font-semibold leading-tight tracking-tight">{v.documentTitle}</h1>
-            <p className="mt-2 text-sm">
-              <span className="font-medium">{STATUS[v.status] ?? v.status}</span>
-              <span className="text-muted-foreground">
-                {" "}
-                · enviado {fmt(v.createdAt)}
-                {v.requestedByName ? ` por ${v.requestedByName}` : ""}
-              </span>
-            </p>
-          </section>
-
-          {v.evidence ? (
-            <section
-              className={cn(
-                "flex items-start gap-3 rounded-lg border p-4",
-                v.evidence.valid ? "border-[var(--brand-green-deep)]/40" : "border-destructive/50",
-              )}
-            >
-              {v.evidence.valid ? (
-                <CircleCheck className="mt-0.5 size-5 shrink-0 text-[var(--brand-green-deep)]" aria-hidden />
-              ) : (
-                <CircleX className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden />
-              )}
-              <div className="min-w-0 text-sm">
-                <p className="font-medium">
-                  {v.evidence.valid ? "La evidencia de firma es íntegra" : "La evidencia de firma no cuadra"}
-                </p>
-                <p className="text-muted-foreground">
-                  Sellada {fmt(v.evidence.sealedAt)}
-                  {v.evidence.timestampProvider && v.evidence.timestampProvider !== "sin-tsa"
-                    ? ` · sello de tiempo ${fmt(v.evidence.timestampIssuedAt)}`
-                    : ""}
-                </p>
-                {!v.evidence.valid ? (
-                  <ul className="mt-2 list-disc pl-5 text-destructive">
-                    {v.evidence.mismatches.map((m) => (
-                      <li key={m}>{m}</li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
-            </section>
-          ) : null}
-
-          <section aria-labelledby="firmantes">
-            <h2 id="firmantes" className="mb-3 text-lg font-semibold">
-              Firmantes
-            </h2>
-            <ul className="divide-y divide-border rounded-lg border border-border">
-              {v.signers.map((s, i) => (
-                <li key={i} className="flex items-start justify-between gap-3 p-3 text-sm">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium">{s.name ?? "Firmante"}</p>
-                    <p className="text-muted-foreground">{s.role === "REVISOR" ? "Revisor" : "Firmante"}</p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p>{s.status === "FIRMADO" ? METHOD[s.method ?? ""] ?? "Firmado" : s.status === "RECHAZADO" ? "Rechazó" : "Pendiente"}</p>
-                    <p className="text-muted-foreground">{s.signedAt ? fmt(s.signedAt) : ""}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section aria-labelledby="comparar" className="space-y-3">
-            <h2 id="comparar" className="text-lg font-semibold">
-              ¿Es el mismo archivo?
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              Elige el PDF que tienes. Calculamos su huella SHA-256 en tu navegador (no se sube) y la comparamos con la registrada.
-            </p>
-            <label className="inline-flex">
-              <input
-                type="file"
-                accept="application/pdf"
-                className="sr-only"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!file) return;
-                  setHashing(true);
-                  try {
-                    setFileCheck({ name: file.name, hash: await sha256Hex(file) });
-                  } finally {
-                    setHashing(false);
-                  }
-                }}
-              />
-              <Button asChild variant="outline" size="lg">
-                <span>
-                  <FileSearch /> {hashing ? "Calculando…" : "Elegir PDF"}
+        <div className="grid items-start gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,1fr)_420px]">
+          <Certificate
+            eyebrow={v.evidence ? "Constancia de firma" : "Estado de firma"}
+            title={documentName(v.documentTitle)}
+            sealed={Boolean(v.evidence?.valid)}
+            lead={
+              !v.evidence
+                ? (STATUS[v.status] ?? v.status)
+                : v.evidence.valid
+                  ? `El documento y ${v.signers.length === 1 ? "su firma" : `sus ${v.signers.length} firmas`} no han cambiado desde que se selló el expediente. Se comprobó hoy a las ${hour.format(new Date(query.dataUpdatedAt)).replace(/\.$/, "")}.`
+                  : "La evidencia de firma no cuadra. No confíes en este documento sin aclararlo con quien te lo envió."
+            }
+            signers={v.signers.map((s) => ({ ...s, name: s.name ?? (s.role === "REVISOR" ? "Revisor" : "Firmante") }))}
+            footer={
+              <>
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-1">
+                  <span className="text-[15px] text-muted-foreground">Código</span>
+                  <span className="break-all font-mono text-lg font-medium tracking-[0.04em]">{v.code}</span>
                 </span>
-              </Button>
-            </label>
-            {fileCheck ? (
-              <p role="status" className={cn("text-sm font-medium", matches ? "text-[var(--brand-green-deep)]" : "text-destructive")}>
-                {matches
-                  ? `«${fileCheck.name}» es idéntico al documento registrado.`
-                  : `«${fileCheck.name}» no coincide: es otro archivo o fue modificado (o es una copia firmada después; descárgala de nuevo del expediente).`}
-              </p>
+                <HashChip value={v.hashes.current} label="la huella SHA-256 del documento vigente" />
+              </>
+            }
+          >
+            {v.evidence && !v.evidence.valid && v.evidence.mismatches.length > 0 ? (
+              <ul className="mt-6 list-disc space-y-1 rounded-[18px] bg-destructive/[0.07] py-5 pl-10 pr-5 text-[15px]">
+                {v.evidence.mismatches.map((m) => (
+                  <li key={m}>{m}</li>
+                ))}
+              </ul>
             ) : null}
-            <dl className="space-y-1 break-all font-mono text-xs text-muted-foreground">
-              <div>
-                <dt className="inline font-sans">Copia vigente: </dt>
-                <dd className="inline">{v.hashes.current}</dd>
-              </div>
-              <div>
-                <dt className="inline font-sans">Original: </dt>
-                <dd className="inline">{v.hashes.original}</dd>
+          </Certificate>
+
+          <motion.aside className="min-w-0 space-y-9" initial={{ opacity: 0, y: 26 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.15, ease: EASE_OUT }}>
+            <section aria-labelledby="comparar">
+              <h2 id="comparar" className="text-[22px] font-semibold tracking-[-0.02em]">
+                ¿Es el mismo archivo?
+              </h2>
+              <p className="mb-4 mt-1.5 text-[15px] text-muted-foreground">Compara el PDF que tienes con el que se firmó.</p>
+              <label
+                className={cn(
+                  "flex min-h-[190px] w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-[22px] border-[1.5px] border-dashed p-6 text-center transition-colors duration-300 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-green-ink has-[:focus-visible]:ring-offset-2",
+                  matches === null ? "border-[#858d87] hover:border-foreground" : matches ? "border-solid border-primary bg-[#eaf5d0]" : "border-solid border-destructive bg-destructive/[0.06]",
+                )}
+              >
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  className="sr-only"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    setHashing(true);
+                    try {
+                      setFileCheck({ name: file.name, hash: await sha256Hex(file) });
+                    } finally {
+                      setHashing(false);
+                    }
+                  }}
+                />
+                {matches === null ? <FileSearch className="size-7" strokeWidth={1.4} aria-hidden /> : matches ? <Check className="size-7" strokeWidth={2.2} aria-hidden /> : <X className="size-7 text-destructive" strokeWidth={2.2} aria-hidden />}
+                <span className="text-lg font-semibold">{hashing ? "Comparando…" : matches === null ? "Elige el PDF que tienes" : matches ? "Es el mismo archivo" : "No es el mismo archivo"}</span>
+                <span role="status" className="max-w-full break-words text-sm leading-snug text-muted-foreground">
+                  {matches === null
+                    ? "Se compara en tu navegador. No se sube a ningún lado."
+                    : matches
+                      ? `«${fileCheck!.name}» es idéntico al documento registrado.`
+                      : `«${fileCheck!.name}» es otro archivo, fue modificado o es una copia anterior. Pide la copia vigente a quien te lo envió.`}
+                </span>
+              </label>
+            </section>
+
+            <dl className="divide-y divide-[#dde1d8] text-[15px]">
+              {[
+                v.folio ? ["Folio", v.folio] : null,
+                ["Se envió", long.format(new Date(v.createdAt))],
+                v.requestedByName ? ["Lo envió", v.requestedByName] : null,
+                v.evidence ? ["Se selló", long.format(new Date(v.evidence.sealedAt))] : null,
+                v.evidence?.timestampProvider && v.evidence.timestampProvider !== "sin-tsa" && v.evidence.timestampIssuedAt ? ["Sello de tiempo", long.format(new Date(v.evidence.timestampIssuedAt))] : null,
+              ]
+                .filter((r): r is string[] => r !== null)
+                .map(([k, val]) => (
+                  <div key={k} className="flex flex-wrap justify-between gap-x-5 gap-y-0.5 py-3">
+                    <dt className="text-muted-foreground">{k}</dt>
+                    <dd className="break-words">{val}</dd>
+                  </div>
+                ))}
+              <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 py-2.5">
+                <dt className="text-muted-foreground">Huella del original</dt>
+                <dd>
+                  <HashChip value={v.hashes.original} label="la huella SHA-256 del original" />
+                </dd>
               </div>
             </dl>
-          </section>
+
+            <section aria-labelledby="otro">
+              <h2 id="otro" className="mb-3.5 text-[22px] font-semibold tracking-[-0.02em]">
+                Verificar otro documento
+              </h2>
+              <CodeForm id="otro-codigo" />
+            </section>
+          </motion.aside>
         </div>
       ) : null}
-    </main>
+    </PublicVerifyShell>
   );
 }
