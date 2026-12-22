@@ -1,3 +1,4 @@
+import { safePath } from "@/libs/safe-path";
 import { NextResponse, type NextRequest } from "next/server";
 import {
   exchangeCode,
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(new URL("/login?error=token_exchange", req.url));
   }
 
-  const res = NextResponse.redirect(new URL(returnTo.startsWith("/") ? returnTo : "/", req.url));
+  const res = NextResponse.redirect(new URL(safePath(returnTo), req.url));
   res.cookies.delete(PKCE_COOKIE);
   res.cookies.delete(STATE_COOKIE);
   return res;
