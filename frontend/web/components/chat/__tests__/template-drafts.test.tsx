@@ -9,7 +9,8 @@ vi.mock("@/services/api-client", () => ({ apiClient: { get: mocks.get } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }));
 vi.mock("@/components/ai/format-ai-assistant", () => ({ FormatAiAssistant: () => null }));
 vi.mock("@/components/formats/pdf-surface", () => ({ PdfSurface: () => null, useContainerWidth: () => ({ ref: { current: null }, width: 560 }) }));
-vi.mock("@/components/formats/flow-editor", () => ({ FlowEditor: () => null }));
+vi.mock("@/components/formats/format-fields", () => ({ FormatFields: () => null }));
+vi.mock("@/components/formats/format-route", () => ({ FormatRoute: () => null }));
 vi.mock("@/services/lookup-tables-service", () => ({ fetchLookupTables: async () => [] }));
 vi.mock("@/services/formats-service", () => ({
   fetchSignaturePolicy: async () => ({ allowedMethods: ["AUTOGRAFA"] }),
@@ -45,8 +46,8 @@ describe("Template drafts review", () => {
     const name = screen.getByDisplayValue("Vacaciones");
     fireEvent.change(name, { target: { value: "Vacaciones revisadas" } });
     expect(mocks.save).not.toHaveBeenCalled();
-    // El asistente por pasos deja «Crear formato digital» en el último paso (Revisar y guardar).
-    for (let i = 0; i < 4; i++) {
+    // Se recorren todas las partes hasta «Revisar y guardar»; avanzar nunca guarda.
+    for (let i = 0; i < 5; i++) {
       fireEvent.click(await screen.findByRole("button", { name: /^siguiente/i }));
       expect(mocks.save).not.toHaveBeenCalled();
     }
