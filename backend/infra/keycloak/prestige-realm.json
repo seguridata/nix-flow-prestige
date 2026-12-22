@@ -72,7 +72,7 @@
       "emailVerified": true,
       "attributes": { "tenant": ["seguridata"] },
       "credentials": [{ "type": "password", "value": "maria123", "temporary": false }],
-      "realmRoles": ["signer"]
+      "realmRoles": ["signer", "offline_access"]
     },
     {
       "username": "carlos",
@@ -83,7 +83,7 @@
       "emailVerified": true,
       "attributes": { "tenant": ["seguridata"] },
       "credentials": [{ "type": "password", "value": "carlos123", "temporary": false }],
-      "realmRoles": ["signer", "auditor"]
+      "realmRoles": ["signer", "auditor", "offline_access"]
     },
     {
       "username": "roberto",
@@ -94,7 +94,7 @@
       "emailVerified": true,
       "attributes": { "tenant": ["seguridata"] },
       "credentials": [{ "type": "password", "value": "roberto123", "temporary": false }],
-      "realmRoles": ["signer", "sender", "rh", "admin", "platform_admin"]
+      "realmRoles": ["signer", "sender", "rh", "admin", "platform_admin", "offline_access"]
     }
   ]
 }

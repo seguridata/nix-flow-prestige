@@ -20,6 +20,7 @@ Estimación de memoria de este compose: ~1.6 GB (BFF 0.5, Keycloak 0.6, worker 0
 | `docker-compose.yml` | Los seis servicios, contenedores `prestige-*`. El BFF y Keycloak se unen a la red externa `proxy_net` (cambiable con `PROXY_NETWORK`). |
 | `.env.server.example` | Plantilla de variables con leyenda (qué se genera, qué aporta el usuario, qué es opcional). El archivo real (`prestige.env`) vive solo en el servidor y está en `.gitignore`. |
 | `Caddyfile.prestige` | Bloques a agregar al Caddy compartido: `prestige-api.seguridata.com` → BFF y `prestige-auth.seguridata.com` → Keycloak. La consola de administración de Keycloak no se publica. |
+| `provision-mcp.sh` | Crea o repara el cliente OAuth con el que Claude se conecta al MCP (paso 12). |
 | `create-multiple-dbs.sh` | Se copia de `backend/infra/`; crea las bases `keycloak`, `temporal` y `temporal_visibility`. |
 
 ## Pasos (en este orden)
@@ -54,6 +55,7 @@ Estimación de memoria de este compose: ~1.6 GB (BFF 0.5, Keycloak 0.6, worker 0
 9. **RLS** (opcional, ver `backend/bff/prisma/rls/README.md`): crea el rol `prestige_app` con `backend/bff/prisma/rls/app-role.sql`, pon en `prestige.env` `DATABASE_URL` con ese rol (en el pooler, usuario `prestige_app.<ref>`), `MIGRATE_DATABASE_URL` con el rol dueño y `RLS_ENABLED=true`, y recrea `bff` y `worker`. Con `NODE_ENV=production` el BFF no arranca si el rol de la app es dueño o tiene `BYPASSRLS`. **Rollback**: `DATABASE_URL` igual a `MIGRATE_DATABASE_URL`, `RLS_ENABLED=false` y recrear `bff` y `worker`.
 10. **Firma MULTILATERAL** (opcional): quien despliega escribe `MULTILATERAL_BASE_URL`, `MULTILATERAL_USER` y `MULTILATERAL_PASSWORD` en `prestige.env` y recrea `bff`. Sin ellas el método responde 503 `MULTILATERAL_NOT_CONFIGURED`.
 11. **Web**: variables en Vercel (`KEYCLOAK_ISSUER`, `OIDC_*`, `BFF_URL`, `NEXT_PUBLIC_API_URL`, `SESSION_SECRET`, `REDIS_URL`) y despliegue desde `main`. Quitar la protección de Vercel del proyecto: el portal de firma externa tiene que ser público.
+12. **MCP (Claude)**: con Keycloak arriba y un BFF que ya rechace los tokens del MCP fuera de `/mcp` (`assertAudience`, dic 2026; con uno anterior, el permiso de lectura valdría en toda la API), `./provision-mcp.sh --apply --check-user=<usuario>` crea el cliente `prestige-mcp-client`. No reinicia nada y se puede repetir. Si no hay checkout del repo, copia también `deploy/keycloak/provision-mcp.mjs` a esta carpeta. Cómo conectar Claude: `MasterPlan/MCP-OAUTH.md`.
 
 ### Proxy compartido (copia de referencia)
 
