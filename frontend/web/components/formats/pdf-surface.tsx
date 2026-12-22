@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Document, Page, pdfjs } from "react-pdf";
+import { Document, Page } from "react-pdf";
 
+import { Button } from "@/components/ui/button";
+import "@/libs/pdf-worker";
 import { cn } from "@/libs/utils";
 
-// Mismo worker que el editor de campos de firma (CDN fijado a la versión exacta de pdfjs).
-pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+/** Si en este tiempo no abrió, se dice y se ofrece reintentar en vez de dejar «Cargando…» para siempre. */
+const SLOW_MS = 20_000;
 // Ref. estable (si no, react-pdf recarga en cada render); sin rangos porque el BFF descifra al vuelo.
 const PDF_OPTIONS = { disableRange: true } as const;
 
@@ -33,6 +35,18 @@ export function useContainerWidth(max = 640) {
   return { ref, width };
 }
 
+/** Alto de la ventana, para que la hoja quepa entera sin desplazarse. */
+export function useViewportHeight() {
+  const [height, setHeight] = useState(900);
+  useEffect(() => {
+    const read = () => setHeight(window.innerHeight);
+    read();
+    window.addEventListener("resize", read);
+    return () => window.removeEventListener("resize", read);
+  }, []);
+  return height;
+}
+
 /**
  * Una página de PDF con una capa encima en coordenadas fraccionales (0–1, origen arriba a la
  * izquierda). `children` se dibuja dentro de esa capa; con `onDraw` se puede trazar un rectángulo.
@@ -43,6 +57,7 @@ export function PdfSurface({
   width,
   onPages,
   onDraw,
+  readOnly = false,
   children,
   className,
 }: {
@@ -52,12 +67,41 @@ export function PdfSurface({
   width: number;
   onPages?: (n: number) => void;
   onDraw?: (r: Rect) => void;
+  /** Solo se mira: en pantallas táctiles la página se puede desplazar con el dedo encima de la hoja. */
+  readOnly?: boolean;
   children?: React.ReactNode;
   className?: string;
 }) {
   const layer = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
-  const [error, setError] = useState(false);
+  const [state, setState] = useState<"loading" | "ready" | "slow" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
+
+  // Otro archivo empieza de cero (se ajusta durante el render, sin efecto).
+  const [shownFile, setShownFile] = useState(file);
+  if (shownFile !== file) {
+    setShownFile(file);
+    setState("loading");
+  }
+
+  useEffect(() => {
+    if (state !== "loading") return;
+    const t = setTimeout(() => setState("slow"), SLOW_MS);
+    return () => clearTimeout(t);
+  }, [state, attempt, file]);
+
+  const retry = () => {
+    setState("loading");
+    setAttempt((n) => n + 1);
+  };
+  const problem = (text: string) => (
+    <div role="alert" className="grid place-content-center justify-items-center gap-3 p-6 text-center text-sm" style={{ width, height: width * 1.3 }}>
+      <p>{text}</p>
+      <Button type="button" variant="outline" size="sm" onClick={retry}>
+        Reintentar
+      </Button>
+    </div>
+  );
 
   const frac = useCallback((cx: number, cy: number) => {
     const r = layer.current?.getBoundingClientRect();
@@ -90,19 +134,23 @@ export function PdfSurface({
   return (
     <div className={cn("relative inline-block overflow-hidden rounded-md border border-border bg-white shadow-subtle", className)}>
       <Document
+        key={attempt}
         file={file}
         options={PDF_OPTIONS}
-        onLoadSuccess={(d) => onPages?.(d.numPages)}
-        onLoadError={() => setError(true)}
-        loading={<div className="grid place-items-center text-sm text-muted-foreground" style={{ width, height: width * 1.3 }}>Cargando el documento…</div>}
-        error={<div role="alert" className="grid place-items-center p-6 text-sm" style={{ width, height: width * 1.3 }}>No se pudo mostrar el PDF.</div>}
+        onLoadSuccess={(d) => {
+          setState("ready");
+          onPages?.(d.numPages);
+        }}
+        onLoadError={() => setState("error")}
+        loading={state === "slow" ? problem("El documento está tardando más de lo normal.") : <div className="grid place-items-center text-sm text-muted-foreground" style={{ width, height: width * 1.3 }}>Cargando el documento…</div>}
+        error={problem("No se pudo mostrar el PDF.")}
       >
         <Page pageNumber={page} width={width} renderAnnotationLayer={false} renderTextLayer={false} />
       </Document>
-      {error ? null : (
+      {state === "slow" || state === "error" ? null : (
         <div
           ref={layer}
-          className={cn("absolute inset-0 touch-none", onDraw && "cursor-crosshair")}
+          className={cn("absolute inset-0", !readOnly && "touch-none", onDraw && "cursor-crosshair")}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}

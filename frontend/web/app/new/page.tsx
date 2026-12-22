@@ -15,7 +15,7 @@ import { SlaInput } from "@/components/envelope/sla-input";
 import { SortableSentenceList } from "@/components/flow/sentence";
 import { AppShell } from "@/components/layout/app-shell";
 import { envioSchema, type EnvioValues } from "@/components/new/envio-form";
-import { Accordion, control, ControlInput, ControlSelect, FichaRow, PersonDot, Segmented, SwapText, ToggleControl } from "@/components/new/ficha";
+import { Accordion, addClass, cardClass, control, ControlInput, ControlSelect, CTA, CTA_DOT, FichaRow, PersonDot, Segmented, SwapText, ToggleControl } from "@/components/new/ficha";
 import { FirmasTable } from "@/components/new/firmas-table";
 import { PersonRow } from "@/components/new/person-row";
 import { SignatureRecipe } from "@/components/new/signature-recipe";
@@ -311,7 +311,7 @@ function NewSignatureRequest() {
           <form
             noValidate
             aria-label="Enviar a firma"
-            className="@container min-w-0 self-start rounded-[28px] bg-background px-5 py-7 shadow-[0_0_0_1px_rgb(25_25_25/0.04),0_32px_64px_-44px_rgb(25_25_25/0.35)] sm:px-10 sm:py-9"
+            className={cardClass}
             onSubmit={(e) => {
               // Enter en un paso intermedio avanza; solo el último paso envía.
               if (step < LAST) {
@@ -409,7 +409,7 @@ function NewSignatureRequest() {
                           append({ name: "", email: "", role: "FIRMANTE" }, { shouldFocus: false });
                           setOpenPerson(fields.length);
                         }}
-                        className="group/add flex h-14 w-full items-center justify-center gap-2.5 rounded-[14px] border-[1.5px] border-dashed border-[#858d87] text-[15px] font-medium outline-none transition-[border-color,background-color,transform] duration-200 hover:border-foreground hover:bg-foreground/[0.02] focus-visible:ring-2 focus-visible:ring-brand-green-ink active:scale-[0.99]"
+                        className={addClass}
                       >
                         <Plus className="size-4 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/add:rotate-90" strokeWidth={1.75} aria-hidden />
                         Agregar otra persona
@@ -581,11 +581,6 @@ const STEP_MOTION = {
 
 const LINK =
   "rounded-md py-2 text-sm font-medium text-muted-foreground underline underline-offset-4 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink";
-const CTA =
-  "group/cta inline-flex h-[52px] items-center gap-3.5 rounded-full bg-foreground pl-6 pr-1.5 text-[15px] font-semibold text-background outline-none transition-[transform,background-color] duration-300 hover:bg-[#2b2b2b] focus-visible:ring-2 focus-visible:ring-brand-green-ink focus-visible:ring-offset-2 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50";
-const CTA_DOT =
-  "flex size-10 items-center justify-center rounded-full bg-primary text-foreground transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/cta:translate-x-0.5 group-hover/cta:scale-105";
-
 /** Los cuatro pasos como líneas que se van llenando; los hechos se pueden volver a abrir. */
 function StepBar({ step, onGo }: { step: number; onGo: (n: number) => void }) {
   return (

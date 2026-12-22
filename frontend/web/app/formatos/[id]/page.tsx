@@ -1,28 +1,28 @@
 "use client";
 
 import { use, useDeferredValue, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Pencil } from "lucide-react";
+import { ArrowLeft, ArrowRight, Pencil } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 
-import { AttachmentsBlock, useAttachments } from "@/components/formats/attachments-block";
+import { AttachmentRow, useAttachments } from "@/components/formats/attachments-block";
 import { DeleteFormatButton } from "@/components/formats/delete-format-button";
-import { type Person } from "@/components/formats/person-picker";
-import { SendToSteps } from "@/components/formats/send-to-steps";
 import { LivePreview } from "@/components/formats/live-preview";
+import { type Person } from "@/components/formats/person-picker";
+import { AskedPeople, RouteAccordion } from "@/components/formats/route-accordion";
+import { VariableRow } from "@/components/formats/variable-row";
 import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
+import { Accordion, cardClass, CTA, CTA_DOT } from "@/components/new/ficha";
 import { Button } from "@/components/ui/button";
-import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
-import { attachmentErrorsFrom, attachmentStatus, unmetSpecs } from "@/libs/attachments";
+import { attachmentErrorsFrom, attachmentStatus, effectiveMin, unmetSpecs } from "@/libs/attachments";
 import { optionsFor, type FlowVariable } from "@/libs/flow";
 import { needsPerson } from "@/libs/format-steps";
+import { EASE_OUT } from "@/libs/motion";
 import { cn } from "@/libs/utils";
 import { useSession } from "@/store/session-store";
 import { ApiError } from "@/services/api-client";
@@ -37,43 +37,32 @@ import {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+/** Formulario y hoja, uno junto al otro; en pantallas muy anchas crecen los dos. */
+const LAYOUT =
+  "mx-auto grid w-full max-w-[1280px] grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_460px] xl:gap-12 min-[1700px]:max-w-[1432px] min-[1700px]:grid-cols-[minmax(0,1fr)_580px]";
+
+/** Cuántos datos pendientes se nombran a la vez; el resto se cuenta. */
+const MAX_CHIPS = 4;
+
 export default function UsarFormatoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const router = useRouter();
   const format = useQuery({ queryKey: ["format", id], queryFn: () => fetchFormat(id), retry: false });
-  const { roles } = useSession();
-
-  const canEdit = roles.includes("admin") && !!format.data;
 
   return (
-    <AppShell title="Formatos">
-      <PageHeader
-        back={{ href: "/formatos", label: "Todos los formatos" }}
-        title={format.data?.name ?? (format.isError ? "Formato no disponible" : "Formato")}
-        description={format.data ? (format.data.description ?? "Llena los datos y envía. El documento se completa solo y la ruta de firmas ya viene definida.") : undefined}
-        meta={format.data?.category ?? undefined}
-        actions={
-          canEdit && format.data ? (
-            <div className="flex items-center gap-2">
-              <Button asChild variant="outline" size="sm">
-                <Link href={`/formatos/${id}/editar` as never}>
-                  <Pencil /> Editar formato
-                </Link>
-              </Button>
-              <DeleteFormatButton id={id} name={format.data.name} variant="outline" onDeleted={() => router.push("/formatos" as never)} />
-            </div>
-          ) : undefined
-        }
-      />
+    <AppShell title="Formatos" wide>
       {format.isLoading ? (
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
-          <Skeleton className="h-96 rounded-lg" />
-          <Skeleton className="h-64 rounded-lg" />
+        <div className={LAYOUT}>
+          <Skeleton className="h-[640px] rounded-[28px]" />
+          <Skeleton className="aspect-[612/792] rounded-none" />
         </div>
       ) : format.isError || !format.data ? (
-        <p role="alert" className="text-sm">
-          Este formato no existe o no está publicado.
-        </p>
+        <div className={cn(cardClass, "mx-auto max-w-[720px]")}>
+          <BackLink />
+          <h1 className="mt-3 text-[clamp(1.75rem,4vw,2.25rem)] font-medium leading-[1.1] tracking-[-0.032em]">Formato no disponible</h1>
+          <p role="alert" className="mt-2.5 text-[15px] text-muted-foreground">
+            Este formato no existe o no está publicado.
+          </p>
+        </div>
       ) : (
         <UsarForm format={format.data} />
       )}
@@ -81,9 +70,22 @@ export default function UsarFormatoPage({ params }: { params: Promise<{ id: stri
   );
 }
 
+function BackLink() {
+  return (
+    <Link
+      href="/formatos"
+      className="inline-flex min-h-10 w-fit items-center gap-2 rounded-md text-sm font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink"
+    >
+      <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden />
+      Todos los formatos
+    </Link>
+  );
+}
+
 function UsarForm({ format }: { format: FormatDetail }) {
   const router = useRouter();
   const session = useSession();
+  const canEdit = session.roles.includes("admin");
 
   const [values, setValues] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
@@ -146,28 +148,47 @@ function UsarForm({ format }: { format: FormatDetail }) {
       const perSpec = e instanceof ApiError ? attachmentErrorsFrom(e.body) : {};
       if (Object.keys(perSpec).length > 0) {
         setAttachmentErrors(perSpec);
+        if (optionalSpecs.some((x) => perSpec[x.key])) setOptionalOpen(true);
         toast.error("Revisa los anexos marcados.");
       } else toast.error(e.message || "No se pudo enviar.");
     },
   });
 
-  // Dato con el foco (resalta su lugar en el documento) y pestaña de la columna lateral.
+  // Dato con el foco: resalta su lugar en la hoja.
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const [side, setSide] = useState<"doc" | "route">("doc");
 
-  // Qué falta, dicho tal cual: «Falta: 3 cotizaciones del proveedor, monto y elegir a 1 persona».
-  const blockers = [
-    ...pendingSpecs.map((x) => `${attachmentStatus(x, att.counts[x.key] ?? 0).missing} ${x.label.trim().toLowerCase() || "archivos"}`),
-    ...missing.map((m) => (m.label || m.key).toLowerCase()),
-    ...(missingPeople.length > 0 ? [missingPeople.length === 1 ? "elegir a 1 persona" : `elegir a ${missingPeople.length} personas`] : []),
+  // Lo opcional va aparte y cerrado, salvo que un dato obligatorio dependa de él o que no haya nada más que llenar.
+  const variables = format.flow.variables;
+  const parents = new Set(variables.filter((v) => v.required && v.dependsOn).map((v) => v.dependsOn!.variable));
+  const anyRequired = variables.some((v) => v.required) || specs.some((x) => effectiveMin(x) > 0);
+  const inline = (v: FlowVariable) => v.required || parents.has(v.key) || !anyRequired;
+  const mainVars = variables.filter(inline);
+  const optionalVars = variables.filter((v) => !inline(v));
+  const mainSpecs = specs.filter((x) => effectiveMin(x) > 0 || !anyRequired);
+  const optionalSpecs = specs.filter((x) => !mainSpecs.includes(x));
+  const [optionalOpen, setOptionalOpen] = useState(false);
+
+  // Lo que falta, en el orden en que aparece: cada pendiente lleva a su renglón.
+  const pending = [
+    ...missing.map((v) => ({ target: `dato:${v.key}`, label: v.label || v.key })),
+    ...missingPeople.map((s) => ({ target: `persona:${s.stepId}`, label: `Persona para ${s.label}` })),
+    ...pendingSpecs.map((x) => {
+      const n = attachmentStatus(x, att.counts[x.key] ?? 0).missing;
+      return { target: `anexo:${x.key}`, label: n > 1 ? `${x.label} (faltan ${n})` : x.label };
+    }),
   ];
-  const blockedText = att.uploading
-    ? "Espera a que terminen de subirse los archivos."
-    : blockers.length > 0
-      ? `Falta: ${blockers.length > 1 ? `${blockers.slice(0, -1).join(", ")} y ${blockers[blockers.length - 1]}` : blockers[0]}.`
-      : "";
+  const total = variables.filter((v) => v.required).length + activeAsk.length + specs.filter((x) => effectiveMin(x) > 0).length;
+  const pendingText = pending.length === 1 ? "Falta 1 dato" : `Faltan ${pending.length} datos`;
 
-  const groups = groupVariables(format.flow.variables);
+  const goTo = (target: string) => {
+    if (optionalVars.some((v) => target === `dato:${v.key}`)) flushSync(() => setOptionalOpen(true));
+    const row = Array.from(document.querySelectorAll<HTMLElement>("[data-target]")).find((el) => el.dataset.target === target);
+    const control = row?.querySelector<HTMLElement>("input:checked, input:not([type=radio]), select, textarea, button");
+    if (!row || !control) return;
+    row.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    control.focus({ preventScroll: true });
+  };
+
   const setValue = (key: string, val: string) =>
     setValues((s) => {
       const next = { ...s, [key]: val };
@@ -178,255 +199,138 @@ function UsarForm({ format }: { format: FormatDetail }) {
       return next;
     });
 
+  const row = (v: FlowVariable) => (
+    <VariableRow
+      key={v.key}
+      variable={v}
+      options={optionsFor(v, values)}
+      parentLabel={v.dependsOn ? (variables.find((x) => x.key === v.dependsOn!.variable)?.label ?? v.dependsOn.variable) : undefined}
+      value={values[v.key] ?? ""}
+      onChange={(val) => setValue(v.key, val)}
+    />
+  );
+  const attachment = (x: (typeof specs)[number]) => <AttachmentRow key={x.key} spec={x} state={att} serverError={attachmentErrors[x.key]} />;
+
+  const optionalNames = [...optionalVars.map((v) => v.label || v.key), ...optionalSpecs.map((x) => x.label)];
+  const optionalFilled = [...optionalVars.map((v) => values[v.key] ?? ""), ...optionalSpecs.map((x) => ((att.counts[x.key] ?? 0) > 0 ? x.label : ""))].filter(Boolean);
+  const steps =
+    preview.data?.steps ?? format.flow.steps.map((s): ResolvedStep => ({ stepId: s.id, label: s.label, role: s.role, who: s.who, active: !s.when?.length }));
+
   return (
-    <form
-      className="grid gap-8 pb-28 lg:grid-cols-[minmax(0,1fr)_24rem] lg:pb-0 xl:grid-cols-[minmax(0,1fr)_28rem] xl:gap-12"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (ready && !send.isPending) send.mutate();
-      }}
-    >
-      <div
-        className="min-w-0 space-y-10"
-        onFocusCapture={(e) => {
-          const id = (e.target as HTMLElement).id;
-          setActiveKey(id.startsWith("f-") ? id.slice(2) : null);
+    <div className={LAYOUT}>
+      <form
+        noValidate
+        aria-label={format.name}
+        className={cardClass}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (send.isPending || att.uploading) return;
+          if (ready) send.mutate();
+          else if (pending[0]) goTo(pending[0].target);
         }}
+        onFocusCapture={(e) => setActiveKey((e.target as HTMLElement).closest<HTMLElement>("[data-field-key]")?.dataset.fieldKey ?? null)}
         onBlurCapture={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setActiveKey(null);
         }}
       >
-        {groups.length === 0 ? <p className="text-sm text-muted-foreground">Este formato no pide datos.</p> : null}
-        {groups.map((g) => (
-          <section key={g.id} aria-labelledby={`sec-${g.id}`} className="space-y-4">
-            <h2 id={`sec-${g.id}`} className="border-b border-border pb-2 text-lg font-semibold">
-              {groups.length > 1 ? g.title : "Datos del formato"}
-            </h2>
-            <div className="grid gap-x-5 gap-y-5 sm:grid-cols-2">
-              {g.items.map((v) => (
-                <VariableField
-                  key={v.key}
-                  variable={v}
-                  options={optionsFor(v, values)}
-                  parentLabel={v.dependsOn ? (format.flow.variables.find((x) => x.key === v.dependsOn!.variable)?.label ?? v.dependsOn.variable) : undefined}
-                  value={values[v.key] ?? ""}
-                  onChange={(val) => setValue(v.key, val)}
-                />
-              ))}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <BackLink />
+          {canEdit ? (
+            <div className="flex items-center gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/formatos/${format.id}/editar` as never}>
+                  <Pencil /> Editar formato
+                </Link>
+              </Button>
+              <DeleteFormatButton id={format.id} name={format.name} variant="outline" onDeleted={() => router.push("/formatos" as never)} />
             </div>
-          </section>
-        ))}
-
-        <AttachmentsBlock specs={specs} state={att} serverErrors={attachmentErrors} />
-      </div>
-
-      <aside className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
-        <SideTabs
-          value={side}
-          onChange={setSide}
-          tabs={[
-            { id: "doc", label: "Documento" },
-            { id: "route", label: "Ruta de envío", note: missingPeople.length > 0 ? `${missingPeople.length} por elegir` : undefined },
-          ]}
-        />
-
-        <section id="side-panel-doc" role="tabpanel" aria-labelledby="side-tab-doc" hidden={side !== "doc"}>
-          <LivePreview format={format} values={values} activeKey={activeKey} />
-        </section>
-
-        <section
-          id="side-panel-route"
-          role="tabpanel"
-          aria-labelledby="side-tab-route"
-          hidden={side !== "route"}
-          aria-label="Se enviará a"
-          aria-busy={preview.isFetching}
-        >
-          <SendToSteps
-            steps={
-              preview.data?.steps ??
-              format.flow.steps.map((s): ResolvedStep => ({ stepId: s.id, label: s.label, role: s.role, who: s.who, active: !s.when?.length }))
-            }
-            asked={asked}
-            onAsk={(stepId, p) =>
-              setAsked((a) => {
-                const n = { ...a };
-                if (p) n[stepId] = p;
-                else delete n[stepId];
-                return n;
-              })
-            }
-          />
-          {preview.isError ? (
-            <p role="alert" className="mt-3 text-sm text-[#8c2018]">
-              No se pudo calcular a quién se enviará con estos datos. {preview.error instanceof Error ? preview.error.message : ""}
-            </p>
           ) : null}
-        </section>
-
-        <div className="fixed inset-x-0 bottom-0 z-20 space-y-2 border-t border-border bg-background px-4 py-3 md:left-[248px] lg:static lg:z-auto lg:border-0 lg:bg-transparent lg:p-0">
-          {!ready ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              {blockedText}
-            </p>
-          ) : null}
-          <Button type="submit" size="lg" className="w-full" disabled={!ready || send.isPending}>
-            {send.isPending ? "Enviando…" : "Enviar a firma"}
-          </Button>
         </div>
-      </aside>
-    </form>
-  );
-}
+        <h1 className="mt-3 text-balance text-[clamp(1.75rem,4vw,2.5rem)] font-medium leading-[1.08] tracking-[-0.032em]">{format.name}</h1>
+        {format.description ? <p className="mt-2.5 max-w-[65ch] text-[15px] leading-normal text-muted-foreground">{format.description}</p> : null}
 
-/** Pestañas de la columna lateral (documento en vivo / ruta de envío); con un aviso cuando falta algo en la otra. */
-function SideTabs<T extends string>({
-  value,
-  onChange,
-  tabs,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  tabs: { id: T; label: string; note?: string }[];
-}) {
-  return (
-    <div role="tablist" aria-label="Vista lateral" className="flex gap-1 rounded-lg bg-muted p-1">
-      {tabs.map((t, i) => (
-        <button
-          key={t.id}
-          type="button"
-          id={`side-tab-${t.id}`}
-          role="tab"
-          aria-selected={value === t.id}
-          aria-controls={`side-panel-${t.id}`}
-          tabIndex={value === t.id ? 0 : -1}
-          onClick={() => onChange(t.id)}
-          onKeyDown={(e) => {
-            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-            e.preventDefault();
-            const next = tabs[(i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length]!;
-            onChange(next.id);
-            document.getElementById(`side-tab-${next.id}`)?.focus();
-          }}
-          className={cn(
-            "flex min-h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            value === t.id ? "bg-background font-semibold text-foreground shadow-subtle" : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
-          )}
-        >
-          {t.label}
-          {t.note ? <span className="text-xs font-medium text-[#8c2018]">· {t.note}</span> : null}
-        </button>
-      ))}
-    </div>
-  );
-}
+        {total > 0 ? (
+          <div className="mb-6 mt-5">
+            <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-[#e3e6e0]">
+              <motion.div className="h-full origin-left rounded-full bg-primary" initial={{ scaleX: 0 }} animate={{ scaleX: (total - pending.length) / total }} transition={{ duration: 0.8, ease: EASE_OUT }} />
+            </div>
+            <div className="mt-3.5 flex min-h-11 flex-wrap items-center gap-2">
+              <p role="status" className={cn("mr-1.5 text-[15px]", pending.length > 0 ? "text-muted-foreground" : "font-medium text-brand-green-ink")}>
+                {pending.length > 0 ? pendingText : "Todo listo para enviarse"}
+              </p>
+              <AnimatePresence initial={false} mode="popLayout">
+                {pending.slice(0, MAX_CHIPS).map((p) => (
+                  <motion.button
+                    key={p.target}
+                    layout="position"
+                    type="button"
+                    onClick={() => goTo(p.target)}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.15 } }}
+                    transition={{ duration: 0.35, ease: EASE_OUT }}
+                    className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full bg-foreground/[0.06] px-4 py-2 text-left text-sm font-medium outline-none transition-colors hover:bg-foreground/[0.12] focus-visible:ring-2 focus-visible:ring-brand-green-ink"
+                  >
+                    <span aria-hidden className="size-[7px] shrink-0 rounded-full bg-[#c2571f]" />
+                    <span className="min-w-0 truncate">{p.label}</span>
+                  </motion.button>
+                ))}
+              </AnimatePresence>
+              {pending.length > MAX_CHIPS ? <span className="text-sm text-muted-foreground">y {pending.length - MAX_CHIPS} más</span> : null}
+            </div>
+          </div>
+        ) : (
+          <div className="h-6" />
+        )}
 
-type Group = { id: string; title: string; items: FlowVariable[] };
-
-/** Texto largo por naturaleza: el contrato solo distingue texto, número, fecha y lista, así que se infiere de la etiqueta. */
-const LONG_TEXT = /descrip|justific|motivo|observ|comentari|necesidad|detalle|notas?\b|objetivo|alcance|antecedent|razon/;
-const isLongText = (v: FlowVariable) => v.type === "text" && LONG_TEXT.test(`${v.label} ${v.key}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase());
-
-/** Agrupa los datos en secciones cortas conservando el orden: lo que se solicita y, aparte, importes y fechas. */
-function groupVariables(vars: readonly FlowVariable[]): Group[] {
-  const what = vars.filter((v) => v.type === "select" || v.type === "text");
-  const amounts = vars.filter((v) => v.type === "number" || v.type === "date");
-  return [
-    { id: "que", title: "Qué se solicita", items: what },
-    { id: "importe", title: "Importe y fechas", items: amounts },
-  ].filter((g) => g.items.length > 0);
-}
-
-/** Con más opciones que esto, la lista se vuelve buscable en vez de un select enorme. */
-const SEARCHABLE_FROM = 12;
-
-/** Lista buscable: se escribe para filtrar (datalist nativo, accesible por teclado) y solo vale una opción exacta. */
-function SearchableList({ id, value, options, onChange }: { id: string; value: string; options: string[]; onChange: (v: string) => void }) {
-  const [text, setText] = useState(value);
-  const hint = `${id}-hint`;
-  const match = (t: string) => options.find((o) => o.toLowerCase() === t.trim().toLowerCase());
-  const invalid = text.trim() !== "" && !match(text);
-  return (
-    <>
-      <Input
-        id={id}
-        list={`${id}-options`}
-        autoComplete="off"
-        placeholder="Escribe para buscar…"
-        value={text}
-        aria-describedby={hint}
-        aria-invalid={invalid}
-        onChange={(e) => {
-          setText(e.target.value);
-          onChange(match(e.target.value) ?? "");
-        }}
-        onBlur={() => {
-          const m = match(text);
-          if (m) setText(m);
-        }}
-      />
-      <datalist id={`${id}-options`}>
-        {options.map((o) => (
-          <option key={o} value={o} />
-        ))}
-      </datalist>
-      <p id={hint} className={cn("text-xs", invalid ? "text-[#8c2018]" : "text-muted-foreground")}>
-        {invalid ? "Elige una opción de la lista." : `${options.length} opciones; escribe para filtrar.`}
-      </p>
-    </>
-  );
-}
-
-function VariableField({
-  variable: v,
-  options,
-  parentLabel,
-  value,
-  onChange,
-}: {
-  variable: FlowVariable;
-  /** Opciones vigentes: todas, o solo las del valor elegido en la lista de la que depende. */
-  options: string[];
-  parentLabel?: string;
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  const id = `f-${v.key}`;
-  const label = v.label || v.key;
-  const waiting = v.type === "select" && !!parentLabel && options.length === 0;
-  const searchable = v.type === "select" && options.length > SEARCHABLE_FROM;
-  const long = isLongText(v);
-  return (
-    <Field
-      label={label}
-      htmlFor={id}
-      optional={!v.required}
-      className={cn((long || searchable) && "sm:col-span-2")}
-      hint={long ? <span className="tabular-nums">{value.length}/500 caracteres</span> : undefined}
-    >
-      {searchable ? (
-        <SearchableList key={options.join("|")} id={id} value={value} options={options} onChange={onChange} />
-      ) : v.type === "select" ? (
-        <Select id={id} value={value} disabled={waiting} onChange={(e) => onChange(e.target.value)}>
-          <option value="">{waiting ? `Primero elige «${parentLabel}»` : "Elige una opción"}</option>
-          {options.map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-        </Select>
-      ) : long ? (
-        <Textarea id={id} value={value} rows={4} maxLength={500} onChange={(e) => onChange(e.target.value)} />
-      ) : (
-        <Input
-          id={id}
-          type={v.type === "number" ? "number" : v.type === "date" ? "date" : "text"}
-          inputMode={v.type === "number" ? "decimal" : undefined}
-          value={value}
-          maxLength={500}
-          onChange={(e) => onChange(e.target.value)}
+        {mainVars.map(row)}
+        <AskedPeople
+          steps={steps}
+          asked={asked}
+          onAsk={(stepId, p) =>
+            setAsked((a) => {
+              const n = { ...a };
+              if (p) n[stepId] = p;
+              else delete n[stepId];
+              return n;
+            })
+          }
         />
-      )}
-    </Field>
+        {mainSpecs.map(attachment)}
+        {variables.length === 0 && specs.length === 0 ? <p className="border-t border-[#e3e6e0] py-5 text-[15px] text-muted-foreground">Este formato no pide datos.</p> : null}
+
+        {optionalNames.length > 0 ? (
+          <Accordion
+            title="Datos opcionales"
+            summary={optionalFilled.length > 0 ? optionalFilled.join(", ") : optionalNames.join(", ")}
+            open={optionalOpen}
+            onOpenChange={setOptionalOpen}
+          >
+            {[...optionalVars.map(row), ...optionalSpecs.map(attachment)]}
+          </Accordion>
+        ) : null}
+
+        <div aria-busy={preview.isFetching}>
+          <RouteAccordion steps={steps} asked={asked} error={preview.isError ? (preview.error instanceof Error ? preview.error.message : "Intenta de nuevo.") : undefined} />
+        </div>
+
+        <div className="flex justify-end border-t border-[#e3e6e0] pt-6">
+          <button
+            type="submit"
+            disabled={send.isPending || att.uploading}
+            className={cn(CTA, !ready && !att.uploading && "bg-[#e3e6e0] text-foreground hover:bg-[#d6dad1]")}
+          >
+            {send.isPending ? "Enviando…" : att.uploading ? "Subiendo archivos…" : ready ? "Enviar a firma" : pendingText}
+            <span aria-hidden className={cn(CTA_DOT, !ready && !att.uploading && "bg-background", send.isPending && "animate-pulse")}>
+              <ArrowRight className="size-[17px]" />
+            </span>
+          </button>
+        </div>
+      </form>
+
+      <aside aria-label="Documento" className="min-w-0 lg:sticky lg:top-24 lg:self-start">
+        <LivePreview format={format} values={values} activeKey={activeKey} onPick={(key) => goTo(`dato:${key}`)} />
+      </aside>
+    </div>
   );
 }

@@ -22,6 +22,20 @@ export const control = cn(
   "aria-[invalid=true]:shadow-[inset_0_0_0_2px_var(--destructive)] data-[state=open]:shadow-[inset_0_0_0_2px_var(--brand-green-ink)]",
 );
 
+/** Botón principal de la ficha: píldora carbón con el círculo verde de la flecha. */
+export const CTA =
+  "group/cta inline-flex h-[52px] items-center gap-3.5 rounded-full bg-foreground pl-6 pr-1.5 text-[15px] font-semibold text-background outline-none transition-[transform,background-color] duration-300 hover:bg-[#2b2b2b] focus-visible:ring-2 focus-visible:ring-brand-green-ink focus-visible:ring-offset-2 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50";
+export const CTA_DOT =
+  "flex size-10 items-center justify-center rounded-full bg-primary text-foreground transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/cta:translate-x-0.5 group-hover/cta:scale-105";
+
+/** La hoja blanca de la ficha. Es contenedor: los renglones se acomodan a su ancho, no al de la ventana. */
+export const cardClass =
+  "@container min-w-0 self-start rounded-[28px] bg-background px-5 py-7 shadow-[0_0_0_1px_rgb(25_25_25/0.04),0_32px_64px_-44px_rgb(25_25_25/0.35)] sm:px-10 sm:py-9";
+
+/** Agregar algo más: mismo alto que los campos, con borde punteado. */
+export const addClass =
+  "group/add flex h-14 w-full items-center justify-center gap-2.5 rounded-[14px] border-[1.5px] border-dashed border-[#858d87] px-4 text-[15px] font-medium outline-none transition-[border-color,background-color,transform] duration-200 hover:border-foreground hover:bg-foreground/[0.02] focus-visible:ring-2 focus-visible:ring-brand-green-ink active:scale-[0.99]";
+
 export function ControlInput({ className, ...props }: React.ComponentProps<"input">) {
   return <input data-slot="control" className={cn(control, "px-4 placeholder:text-muted-foreground", className)} {...props} />;
 }
@@ -91,8 +105,25 @@ export function SwapText({ text, className }: { text: string; className?: string
 }
 
 /** Lo opcional queda guardado: el encabezado dice qué hay puesto y, al tocarlo, se despliega. */
-export function Accordion({ title, summary, defaultOpen = false, children }: { title: string; summary: string; defaultOpen?: boolean; children: React.ReactNode }) {
-  const [open, setOpen] = React.useState(defaultOpen);
+export function Accordion({
+  title,
+  summary,
+  aside,
+  open: controlled,
+  onOpenChange,
+  children,
+}: {
+  title: string;
+  summary: string;
+  /** Adorno junto a la flecha (p. ej. las personas que firman). */
+  aside?: React.ReactNode;
+  /** Sin `open`, el acordeón lleva su propio estado. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const [own, setOwn] = React.useState(false);
+  const open = controlled ?? own;
   const reduce = useReducedMotion();
   const id = React.useId();
   return (
@@ -103,13 +134,17 @@ export function Accordion({ title, summary, defaultOpen = false, children }: { t
           id={`${id}-t`}
           aria-expanded={open}
           aria-controls={`${id}-p`}
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => {
+            setOwn(!open);
+            onOpenChange?.(!open);
+          }}
           className="group/acc flex min-h-[76px] w-full items-center gap-4 rounded-[14px] py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-green-ink"
         >
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold">{title}</span>
             <SwapText text={summary} className="text-[13px] font-normal text-muted-foreground" />
           </span>
+          {aside}
           <motion.span
             aria-hidden
             animate={{ rotate: open ? 180 : 0 }}
@@ -209,7 +244,7 @@ export function FichaRow({
 /** Color de cada persona, por su lugar en el orden. */
 const TONES = ["bg-primary text-foreground", "bg-[#6f61cc] text-white", "bg-[#e08a3c] text-foreground", "bg-[#2f7fb5] text-white"];
 
-export function PersonDot({ index, name }: { index: number; name: string }) {
+export function PersonDot({ index, name, fallback = index + 1 }: { index: number; name: string; /** Lo que dice mientras no hay nombre. */ fallback?: number }) {
   const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
   const initials = ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "")).toLocaleUpperCase("es-MX");
   return (
@@ -217,7 +252,7 @@ export function PersonDot({ index, name }: { index: number; name: string }) {
       aria-hidden
       className={cn("flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold", initials ? TONES[index % TONES.length] : "bg-muted text-muted-foreground")}
     >
-      {initials || index + 1}
+      {initials || fallback}
     </span>
   );
 }

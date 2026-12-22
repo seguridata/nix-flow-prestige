@@ -1,17 +1,13 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { Document, Page, pdfjs } from "react-pdf";
+import { Document, Page } from "react-pdf";
 import { X } from "lucide-react";
 
+import "@/libs/pdf-worker";
 import { cn } from "@/libs/utils";
 import type { SignatureFieldType } from "@/libs/types";
 import type { DraftField, SignerColor } from "./field-editor-types";
-
-// react-pdf needs the pdf.js worker to parse/render in the browser. Pulling
-// it from the CDN (pinned to the exact pdfjs-dist version react-pdf ships)
-// avoids bundler asset-resolution edge cases with Turbopack.
-pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
 // Ref. estable (si no, react-pdf recarga en cada render). `disableRange` evita
 // que pdf.js pida rangos a un endpoint que descifra al vuelo y no los soporta.
