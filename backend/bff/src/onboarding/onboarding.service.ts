@@ -14,9 +14,19 @@ import { baseSignerId, decideEnableMode, uniqueSignerId } from './enable-policy'
 import { BIOMETRIC_CONSENT_TEXT, BIOMETRIC_CONSENT_VERSION, biometricConsentHash } from './biometric-consent';
 import { OcrService } from '../identity/ocr.service';
 import { IDENTITY_VERIFIER, type IdentityVerifier } from '../identity/identity-verifier';
-import { BIOMETRIC_ENGINE, type BiometricEngine } from '../identity/biometric-engine';
+import { BIOMETRIC_ENGINE, type BiometricEngine, type BiometricResult } from '../identity/biometric-engine';
 import { AccountConflictError, KeycloakAdminService } from './keycloak-admin.service';
 import { pickUsername, splitNames, type PersonNames } from './username';
+import { sniffContent } from '../attachments/content-sniff';
+import {
+  assertCanReview,
+  hasAllEvidence,
+  isClosed,
+  MIN_REASON,
+  openStatus,
+  reviewBlock,
+  type CorrectionItem,
+} from './review-policy';
 
 /** Referencia a un objeto cifrado en storage (lo que se guarda en las columnas Json). */
 interface StoredRef {
@@ -39,8 +49,31 @@ export function assertBiometricConsent(row: { biometricConsentAt: Date | null })
   }
 }
 
-/** Un alta habilitada o rechazada ya no admite capturas ni cambios de datos. */
-const CLOSED_STATUSES = ['HABILITADO', 'RECHAZADO'];
+/** Imágenes que puede abrir quien revisa: parte de la URL → columna del alta. */
+const EVIDENCE_PARTS = { 'ine-front': 'ineFront', 'ine-back': 'ineBack', selfie: 'selfie' } as const;
+
+interface Actor {
+  actorId: string;
+  actorName?: string;
+  tenantId: string;
+}
+
+function requireReason(notes: string | undefined, what: string): string {
+  const reason = (notes ?? '').trim();
+  if (reason.length < MIN_REASON) {
+    throw new BadRequestException(`${what} necesita un motivo de al menos ${MIN_REASON} caracteres`);
+  }
+  return reason;
+}
+
+/** La fila cambió entre que se leyó y se quiso escribir (el `where` lleva su `updatedAt`). */
+const isStale = (error: unknown) => (error as { code?: string } | null)?.code === 'P2025';
+
+const staleConflict = () =>
+  new ConflictException({
+    error: 'ONBOARDING_CHANGED',
+    message: 'El alta cambió mientras la revisabas. Vuelve a mirarla antes de decidir.',
+  });
 
 /**
  * `ONBOARDING_ALLOW_ENABLED_DELETE=true` (solo ambientes de prueba): un admin puede eliminar altas que ya estuvieron
@@ -56,7 +89,7 @@ function accountNames(fullName: string): { firstName: string; lastName: string }
 }
 
 /** Oculta las referencias de storage y el id de la cuenta, y expone banderas `has*`. */
-function publicView(row: OnboardingCase) {
+function publicView(row: OnboardingCase, viewerId?: string) {
   const { ineFront, ineBack, selfie, accountId: _accountId, ...rest } = row;
   return {
     ...rest,
@@ -65,6 +98,8 @@ function publicView(row: OnboardingCase) {
     hasSelfie: selfie != null,
     /** El servidor está en modo de prueba: un admin puede eliminar esta alta aunque se haya habilitado. */
     enabledDeleteAllowed: enabledDeleteAllowed(),
+    /** Por qué quien consulta no puede decidir sobre esta alta (la pidió o es la suya); null si sí puede. */
+    ...(viewerId ? { reviewBlock: reviewBlock(row, viewerId) } : {}),
   };
 }
 
@@ -133,18 +168,18 @@ export class OnboardingService {
     throw new ConflictException({ error: 'USERNAME_UNAVAILABLE', message: 'No se pudo reservar un usuario para este nombre' });
   }
 
-  async list(tenantId: string, page?: PageQueryDto) {
+  async list(tenantId: string, page?: PageQueryDto, viewerId?: string) {
     const args = pageArgs(page);
     const rows = await this.prisma.onboardingCase.findMany({
       where: { tenantId },
       orderBy: STABLE_ORDER,
       ...prismaPage(args),
     });
-    return mapPage(finishPage(rows, args), publicView);
+    return mapPage(finishPage(rows, args), (row) => publicView(row, viewerId));
   }
 
-  async get(id: string, tenantId: string) {
-    return publicView(await this.load(id, tenantId));
+  async get(id: string, tenantId: string, viewerId?: string) {
+    return publicView(await this.load(id, tenantId), viewerId);
   }
 
   consentNotice() {
@@ -214,7 +249,7 @@ export class OnboardingService {
       action: 'ONBOARDING_CREATED',
       payload: { kind: created.kind, email: created.email, username: account.username },
     });
-    return publicView(created);
+    return publicView(created, body.requestedBy);
   }
 
   private createCase(
@@ -256,7 +291,7 @@ export class OnboardingService {
     body: { tenantId: string; actorId: string; actorName?: string; ip?: string; userAgent?: string },
   ) {
     const current = await this.load(id, body.tenantId);
-    if (current.biometricConsentAt) return publicView(current);
+    if (current.biometricConsentAt) return publicView(current, body.actorId);
     const updated = await this.prisma.onboardingCase.update({
       where: { id, tenantId: body.tenantId },
       data: {
@@ -279,7 +314,7 @@ export class OnboardingService {
         text: BIOMETRIC_CONSENT_TEXT,
       },
     });
-    return publicView(updated);
+    return publicView(updated, body.actorId);
   }
 
   private async load(id: string, tenantId: string) {
@@ -303,99 +338,60 @@ export class OnboardingService {
     return this.storage.getObject(ref.key, ref.enc, tenantId);
   }
 
-  async attachIne(
-    id: string,
-    body: { front?: Buffer; back?: Buffer; actorId: string; actorName?: string; tenantId: string },
-  ) {
-    const current = await this.load(id, body.tenantId);
-    assertBiometricConsent(current);
-    if (CLOSED_STATUSES.includes(current.status)) {
-      throw new BadRequestException('Este alta ya está cerrada');
-    }
-    if (!body.front?.length && !body.back?.length) {
-      throw new BadRequestException('Adjunta el frente o el reverso de la INE');
-    }
-
-    const ineFront: StoredRef | null = body.front?.length
-      ? await this.store(`onboarding/${body.tenantId}/ine`, `${id}-frente.jpg`, body.front, 'image/jpeg', body.tenantId)
-      : (current.ineFront as unknown as StoredRef | null);
-    const ineBack: StoredRef | null = body.back?.length
-      ? await this.store(`onboarding/${body.tenantId}/ine`, `${id}-reverso.jpg`, body.back, 'image/jpeg', body.tenantId)
-      : (current.ineBack as unknown as StoredRef | null);
-
-    // ineHash: SHA-256 del conjunto ordenado de hashes de frente+reverso presentes.
-    const parts = [ineFront?.sha256, ineBack?.sha256].filter(Boolean) as string[];
-    const ineHash = parts.length ? sha256(Buffer.from(parts.join(':'))) : current.ineHash;
-
-    // M16 — OCR/MRZ real cuando ya hay frente y reverso.
-    let ineOcr: unknown = current.ineOcr;
-    if (ineFront && ineBack) {
+  /**
+   * Escribe sobre un alta abierta sin pisar lo que otra persona haya hecho mientras tanto (dos capturas a la vez, o una
+   * decisión de la mesa): si la fila cambió, se vuelve a leer y se recalcula. Un alta ya decidida no se reabre.
+   */
+  private async patchOpen(
+    current: OnboardingCase,
+    build: (row: OnboardingCase) => Promise<Prisma.OnboardingCaseUpdateInput>,
+  ): Promise<{ before: OnboardingCase; updated: OnboardingCase }> {
+    let row = current;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (isClosed(row.status)) throw new BadRequestException('Este alta ya está cerrada');
+      const data = await build(row);
       try {
-        const frontBytes = body.front?.length ? body.front : await this.readRef(ineFront, body.tenantId);
-        const backBytes = body.back?.length ? body.back : await this.readRef(ineBack, body.tenantId);
-        ineOcr = await this.ocr.recognizeIne({ front: frontBytes, back: backBytes });
+        const updated = await this.prisma.onboardingCase.update({
+          where: { id: row.id, tenantId: row.tenantId, updatedAt: row.updatedAt },
+          data,
+        });
+        return { before: row, updated };
       } catch (error) {
-        ineOcr = { engine: 'tesseract.js', error: (error as Error).message };
+        if (!isStale(error)) throw error;
+        row = await this.load(row.id, row.tenantId);
       }
     }
-
-    const updated = await this.prisma.onboardingCase.update({
-      where: { id, tenantId: body.tenantId },
-      data: {
-        ineFront: ineFront as unknown as object,
-        ineBack: ineBack as unknown as object,
-        ineHash,
-        ineOcr: ineOcr as object,
-        status: ineFront && ineBack ? 'INE' : current.status,
-      },
-    });
-    // La imagen reemplazada no se conserva: biometría e identificación solo las necesarias (LFPDPPP).
-    if (body.front?.length) await this.discard(current.ineFront, body.tenantId, ineFront?.key);
-    if (body.back?.length) await this.discard(current.ineBack, body.tenantId, ineBack?.key);
-    await this.collab.audit({
-      onboardingId: id,
-      actorId: body.actorId,
-      actorName: body.actorName,
-      action: 'INE_CAPTURED',
-      payload: {
-        ineHash,
-        hasFront: Boolean(ineFront),
-        hasBack: Boolean(ineBack),
-        // Sin PII: sólo los NOMBRES de los campos que el OCR extrajo, nunca sus valores
-        // (CURP, clave de elector, etc.).
-        ocrFieldNames: Object.keys(
-          ((ineOcr as { fields?: Record<string, unknown> })?.fields ?? {}) as Record<string, unknown>,
-        ),
-      },
-    });
-    return publicView(updated);
+    throw staleConflict();
   }
 
-  async captureLiveness(
-    id: string,
-    body: { selfie: Buffer; actorId: string; actorName?: string; tenantId: string },
-  ) {
-    const current = await this.load(id, body.tenantId);
-    assertBiometricConsent(current);
-    if (CLOSED_STATUSES.includes(current.status)) {
-      throw new BadRequestException('Este alta ya está cerrada');
-    }
-    if (!body.selfie?.length) throw new BadRequestException('Se requiere una captura de prueba de vida');
-    if (body.selfie.length < 2_000) throw new BadRequestException('La captura es demasiado pequeña');
+  /** Estado que le toca al alta con `patch` aplicado; al entrar a revisión se anota desde cuándo espera. */
+  private progress(row: OnboardingCase, patch: Partial<Record<'ineFront' | 'ineBack' | 'selfie', unknown>>, corrected: CorrectionItem[]) {
+    const correctionItems = (row.correctionItems ?? []).filter((i) => !corrected.includes(i as CorrectionItem));
+    const status = openStatus({ ...row, ...patch, correctionItems });
+    return {
+      status,
+      correctionItems,
+      ...(status === 'EN_REVISION' && row.status !== 'EN_REVISION' ? { submittedAt: new Date() } : {}),
+    };
+  }
 
-    const selfie = await this.store(`onboarding/${body.tenantId}/selfie`, `${id}-selfie.jpg`, body.selfie, 'image/jpeg', body.tenantId);
-    const livenessHash = selfie.sha256;
+  private async notifyInReview(before: OnboardingCase, after: OnboardingCase): Promise<void> {
+    if (after.status !== 'EN_REVISION' || before.status === 'EN_REVISION') return;
+    await this.collab.notify(
+      before.requestedBy,
+      'Alta en revisión',
+      `${after.fullName} ya tiene INE y prueba de vida. Falta que otra persona la revise en la mesa de control.`,
+      `/onboarding/${before.id}`,
+      before.tenantId,
+    );
+  }
 
-    // M16 — puerto BiometricEngine (noop|local face-api|remote). Nunca lanza:
-    // un fallo del motor deja el alta en revisión manual, no la rechaza.
-    let bio;
+  /** M16 — puerto BiometricEngine (noop|local face-api|remote). Nunca lanza: si falla, decide una persona. */
+  private async analyzeFace(id: string, selfie: Buffer, inePortrait: Buffer | undefined): Promise<BiometricResult> {
     try {
-      const inePortrait = current.ineFront
-        ? await this.readRef(current.ineFront as unknown as StoredRef, body.tenantId).catch(() => undefined)
-        : undefined;
-      bio = await this.biometrics.analyze({ onboardingId: id, selfie: body.selfie, inePortrait });
+      return await this.biometrics.analyze({ onboardingId: id, selfie, inePortrait });
     } catch (error) {
-      bio = {
+      return {
         engine: this.biometrics.kind,
         livenessOk: false,
         livenessScore: null,
@@ -405,23 +401,141 @@ export class OnboardingService {
         reasons: [(error as Error).message],
       };
     }
+  }
 
-    const readyForReview = Boolean(current.ineFront && current.ineBack);
-    const updated = await this.prisma.onboardingCase.update({
-      where: { id, tenantId: body.tenantId },
-      data: {
-        selfie: selfie as unknown as object,
-        livenessHash,
-        livenessScore: bio.livenessScore,
-        livenessOk: bio.livenessOk,
-        faceMatchOk: bio.faceMatchOk,
-        faceMatchScore: bio.faceMatchScore,
-        biometricEngine: bio.engine,
-        biometricSessionId: bio.sessionId,
-        status: readyForReview ? 'EN_REVISION' : 'PRUEBA_VIDA',
+  async attachIne(
+    id: string,
+    body: { front?: Buffer; back?: Buffer; actorId: string; actorName?: string; tenantId: string },
+  ) {
+    const current = await this.load(id, body.tenantId);
+    assertBiometricConsent(current);
+    if (isClosed(current.status)) throw new BadRequestException('Este alta ya está cerrada');
+    if (!body.front?.length && !body.back?.length) {
+      throw new BadRequestException('Adjunta el frente o el reverso de la INE');
+    }
+
+    const newFront = body.front?.length
+      ? await this.store(`onboarding/${body.tenantId}/ine`, `${id}-frente.jpg`, body.front, 'image/jpeg', body.tenantId)
+      : null;
+    const newBack = body.back?.length
+      ? await this.store(`onboarding/${body.tenantId}/ine`, `${id}-reverso.jpg`, body.back, 'image/jpeg', body.tenantId)
+      : null;
+
+    let ineOcr: unknown = null;
+    let result: Awaited<ReturnType<OnboardingService['patchOpen']>>;
+    try {
+      result = await this.patchOpen(current, async (row) => {
+        const ineFront = newFront ?? (row.ineFront as unknown as StoredRef | null);
+        const ineBack = newBack ?? (row.ineBack as unknown as StoredRef | null);
+        // ineHash: SHA-256 del conjunto ordenado de hashes de frente+reverso presentes.
+        const parts = [ineFront?.sha256, ineBack?.sha256].filter(Boolean) as string[];
+
+        // M16 — OCR/MRZ real cuando ya hay frente y reverso.
+        ineOcr = row.ineOcr;
+        if (ineFront && ineBack) {
+          try {
+            const front = newFront ? body.front! : await this.readRef(ineFront, body.tenantId);
+            const back = newBack ? body.back! : await this.readRef(ineBack, body.tenantId);
+            ineOcr = await this.ocr.recognizeIne({ front, back });
+          } catch (error) {
+            ineOcr = { engine: 'tesseract.js', error: (error as Error).message };
+          }
+        }
+
+        // Con otro retrato, la comparación facial anterior ya no dice nada: se repite con la selfie guardada.
+        let face: Prisma.OnboardingCaseUpdateInput = {};
+        if (newFront && row.selfie) {
+          const selfie = await this.readRef(row.selfie as unknown as StoredRef, body.tenantId).catch(() => null);
+          const bio = selfie ? await this.analyzeFace(id, selfie, body.front) : null;
+          face = {
+            faceMatchOk: bio?.faceMatchOk ?? false,
+            faceMatchScore: bio?.faceMatchScore ?? null,
+            ...(bio ? { livenessOk: bio.livenessOk, livenessScore: bio.livenessScore, biometricEngine: bio.engine, biometricSessionId: bio.sessionId } : {}),
+          };
+        }
+
+        return {
+          ineFront: ineFront as unknown as object,
+          ineBack: ineBack as unknown as object,
+          ineHash: sha256(Buffer.from(parts.join(':'))),
+          ineOcr: ineOcr as object,
+          // La verificación era de la imagen anterior.
+          ineVerified: false,
+          ineCheck: Prisma.DbNull,
+          ...face,
+          ...this.progress(row, { ineFront, ineBack }, [...(newFront ? (['INE_FRENTE'] as const) : []), ...(newBack ? (['INE_REVERSO'] as const) : [])]),
+        };
+      });
+    } catch (error) {
+      // El alta no guardó estas imágenes: no se quedan sueltas en el almacenamiento.
+      await this.discard(newFront, body.tenantId);
+      await this.discard(newBack, body.tenantId);
+      throw error;
+    }
+    const { before, updated } = result;
+    // La imagen reemplazada no se conserva: biometría e identificación solo las necesarias (LFPDPPP).
+    if (newFront) await this.discard(before.ineFront, body.tenantId, newFront.key);
+    if (newBack) await this.discard(before.ineBack, body.tenantId, newBack.key);
+    await this.collab.audit({
+      onboardingId: id,
+      actorId: body.actorId,
+      actorName: body.actorName,
+      action: 'INE_CAPTURED',
+      payload: {
+        ineHash: updated.ineHash,
+        hasFront: Boolean(updated.ineFront),
+        hasBack: Boolean(updated.ineBack),
+        verificationReset: before.ineVerified,
+        // Sin PII: sólo los NOMBRES de los campos que el OCR extrajo, nunca sus valores
+        // (CURP, clave de elector, etc.).
+        ocrFieldNames: Object.keys(
+          ((ineOcr as { fields?: Record<string, unknown> } | null)?.fields ?? {}) as Record<string, unknown>,
+        ),
       },
     });
-    await this.discard(current.selfie, body.tenantId, selfie.key);
+    await this.notifyInReview(before, updated);
+    return publicView(updated, body.actorId);
+  }
+
+  async captureLiveness(
+    id: string,
+    body: { selfie: Buffer; actorId: string; actorName?: string; tenantId: string },
+  ) {
+    const current = await this.load(id, body.tenantId);
+    assertBiometricConsent(current);
+    if (isClosed(current.status)) throw new BadRequestException('Este alta ya está cerrada');
+    if (!body.selfie?.length) throw new BadRequestException('Se requiere una captura de prueba de vida');
+    if (body.selfie.length < 2_000) throw new BadRequestException('La captura es demasiado pequeña');
+
+    const selfie = await this.store(`onboarding/${body.tenantId}/selfie`, `${id}-selfie.jpg`, body.selfie, 'image/jpeg', body.tenantId);
+    const livenessHash = selfie.sha256;
+
+    let bio!: BiometricResult;
+    let result: Awaited<ReturnType<OnboardingService['patchOpen']>>;
+    try {
+      result = await this.patchOpen(current, async (row) => {
+        const inePortrait = row.ineFront
+          ? await this.readRef(row.ineFront as unknown as StoredRef, body.tenantId).catch(() => undefined)
+          : undefined;
+        bio = await this.analyzeFace(id, body.selfie, inePortrait);
+        return {
+          selfie: selfie as unknown as object,
+          livenessHash,
+          livenessScore: bio.livenessScore,
+          livenessOk: bio.livenessOk,
+          faceMatchOk: bio.faceMatchOk,
+          faceMatchScore: bio.faceMatchScore,
+          biometricEngine: bio.engine,
+          biometricSessionId: bio.sessionId,
+          ...this.progress(row, { selfie }, ['SELFIE']),
+        };
+      });
+    } catch (error) {
+      await this.discard(selfie, body.tenantId);
+      throw error;
+    }
+    const { before, updated } = result;
+    await this.discard(before.selfie, body.tenantId, selfie.key);
     await this.collab.audit({
       onboardingId: id,
       actorId: body.actorId,
@@ -436,72 +550,99 @@ export class OnboardingService {
         reasons: bio.reasons,
       },
     });
-    if (readyForReview) {
-      await this.collab.notify(
-        current.requestedBy,
-        'Onboarding en revisión',
-        `${current.fullName} ya tiene INE y prueba de vida. Falta habilitar la firma.`,
-        `/onboarding/${id}`,
-        current.tenantId,
-      );
-    }
-    return publicView(updated);
+    await this.notifyInReview(before, updated);
+    return publicView(updated, body.actorId);
   }
 
-  async verifyIne(
-    id: string,
-    body: { actorId: string; actorName?: string; notes?: string; approve?: boolean; tenantId: string },
-  ) {
+  /** M16 — verificación asistida: OCR + puerto IdentityVerifier (heuristic|renapo). Informa; no decide el alta. */
+  private async checkIdentity(row: OnboardingCase): Promise<{ ok?: boolean }> {
+    try {
+      return await this.identity.verify({
+        declaredCurp: row.curp,
+        declaredName: row.fullName,
+        ocr: (row.ineOcr as never) ?? null,
+      });
+    } catch (error) {
+      return { kind: 'error', ok: false, reasons: [(error as Error).message] } as { ok?: boolean };
+    }
+  }
+
+  /** Lectura para decidir: solo un alta sin decisión, de otra persona, y tal como quien revisa la tenía en pantalla. */
+  private async loadForDecision(id: string, body: Actor & { seenUpdatedAt?: string }): Promise<OnboardingCase> {
+    const current = await this.load(id, body.tenantId);
+    if (body.seenUpdatedAt && new Date(body.seenUpdatedAt).getTime() !== current.updatedAt.getTime()) throw staleConflict();
+    return current;
+  }
+
+  /** Guarda la decisión solo si nadie tocó el alta desde que se leyó. */
+  private async decide(current: OnboardingCase, body: Actor, reason: string | null, data: Prisma.OnboardingCaseUpdateInput) {
+    try {
+      return await this.prisma.onboardingCase.update({
+        where: { id: current.id, tenantId: current.tenantId, updatedAt: current.updatedAt },
+        data: {
+          ...data,
+          reviewReason: reason,
+          reviewedBy: body.actorId,
+          reviewedByName: body.actorName ?? null,
+          reviewedAt: new Date(),
+        },
+      });
+    } catch (error) {
+      if (isStale(error)) throw staleConflict();
+      throw error;
+    }
+  }
+
+  /** El motivo le llega a quien pidió el alta; a la persona dada de alta no se le avisa nada automáticamente. */
+  private async notifyRequester(row: OnboardingCase, actorId: string, title: string, text: string): Promise<void> {
+    if (row.requestedBy === actorId) return;
+    await this.collab.notify(row.requestedBy, title, text, `/onboarding/${row.id}`, row.tenantId);
+  }
+
+  async verifyIne(id: string, body: Actor & { notes?: string; approve?: boolean }) {
     const current = await this.load(id, body.tenantId);
     assertBiometricConsent(current);
+    if (isClosed(current.status)) throw new BadRequestException('Este alta ya está cerrada');
     if (!current.ineFront || !current.ineBack) {
       throw new BadRequestException('Faltan frente y reverso de la INE');
     }
 
-    // M16 — verificación asistida: OCR + puerto IdentityVerifier (heuristic|renapo).
-    let ineCheck: unknown = null;
-    try {
-      ineCheck = await this.identity.verify({
-        declaredCurp: current.curp,
-        declaredName: current.fullName,
-        ocr: (current.ineOcr as never) ?? null,
-      });
-    } catch (error) {
-      ineCheck = { kind: 'error', ok: false, reasons: [(error as Error).message] };
-    }
-    const check = ineCheck as { ok?: boolean } | null;
-
     // `manual` (por defecto): RH confirma; `body.approve === false` NO verifica.
-    // Con IDENTITY_AUTOVERIFY=true se verifica solo si el puerto dice `ok`.
+    // Con IDENTITY_AUTOVERIFY=true se verifica solo si el puerto dice `ok`. En ningún caso aprueba el alta.
     const auto = process.env.IDENTITY_AUTOVERIFY === 'true';
-    const verified = body.approve === false ? false : auto ? Boolean(check?.ok) : true;
+    if (!auto) assertCanReview(current, body.actorId);
+    const check = await this.checkIdentity(current);
+    const verified = body.approve === false ? false : auto ? Boolean(check.ok) : true;
 
-    const updated = await this.prisma.onboardingCase.update({
-      where: { id, tenantId: body.tenantId },
-      data: {
-        ineVerified: verified,
-        ineCheck: ineCheck as object,
-        notes: body.notes ?? current.notes,
-        status: verified ? (current.selfie ? 'EN_REVISION' : 'INE') : current.status,
-      },
+    const { updated } = await this.patchOpen(current, async (row) => {
+      // Si la INE cambió mientras tanto, esta verificación es de otra imagen.
+      if (row.ineHash !== current.ineHash) throw staleConflict();
+      return { ineVerified: verified, ineCheck: check as object, notes: body.notes ?? row.notes };
     });
     await this.collab.audit({
       onboardingId: id,
       actorId: auto ? 'system' : body.actorId,
       actorName: body.actorName,
       action: verified ? 'INE_VERIFIED' : 'INE_CHECK_FAILED',
-      payload: { auto, check: ineCheck },
+      payload: { auto, check: check as object },
     });
-    return publicView(updated);
+    return publicView(updated, body.actorId);
   }
 
+  /** Aprobar el alta. Siempre la decide una persona distinta de quien la pidió; ningún motor llega aquí por su cuenta. */
   async enable(
     id: string,
-    body: { actorId: string; actorName?: string; tenantId: string; override?: boolean; notes?: string },
+    body: Actor & { override?: boolean; notes?: string; ineReviewed?: boolean; seenUpdatedAt?: string },
   ) {
-    const current = await this.load(id, body.tenantId);
+    const current = await this.loadForDecision(id, body);
     assertBiometricConsent(current);
-    if (!current.ineVerified) {
+    if (isClosed(current.status)) throw new BadRequestException('Este alta ya está cerrada');
+    assertCanReview(current, body.actorId);
+    if (current.correctionItems?.length) {
+      throw new BadRequestException('Esta alta tiene una corrección pendiente');
+    }
+    if (!current.ineFront || !current.ineBack) throw new BadRequestException('Faltan frente y reverso de la INE');
+    if (!current.ineVerified && body.ineReviewed !== true) {
       throw new BadRequestException('RH debe verificar la INE antes de habilitar la firma');
     }
     if (!current.selfie) {
@@ -509,6 +650,7 @@ export class OnboardingService {
     }
     // No se marca livenessOk por decreto: el modo de revisión queda explícito y auditado.
     const reviewMode = decideEnableMode(current, { override: body.override, notes: body.notes });
+    const check = current.ineVerified ? null : await this.checkIdentity(current);
     const signerId = await uniqueSignerId(
       baseSignerId(current.email, current.id),
       current.email,
@@ -523,10 +665,21 @@ export class OnboardingService {
           },
         })) > 0,
     );
-    const updated = await this.prisma.onboardingCase.update({
-      where: { id, tenantId: body.tenantId },
-      data: { status: 'HABILITADO', enabledSignerId: signerId },
+    const reason = body.notes?.trim() || null;
+    const updated = await this.decide(current, body, reason, {
+      status: 'HABILITADO',
+      enabledSignerId: signerId,
+      ...(check ? { ineVerified: true, ineCheck: check as object } : {}),
     });
+    if (check) {
+      await this.collab.audit({
+        onboardingId: id,
+        actorId: body.actorId,
+        actorName: body.actorName,
+        action: 'INE_VERIFIED',
+        payload: { auto: false, check: check as object },
+      });
+    }
     await this.collab.audit({
       onboardingId: id,
       actorId: body.actorId,
@@ -538,7 +691,8 @@ export class OnboardingService {
         engine: current.biometricEngine ?? 'noop',
         livenessOk: current.livenessOk,
         faceMatchOk: current.faceMatchOk,
-        ...(reviewMode === 'manual-override' ? { overrideNotes: (body.notes ?? '').trim().slice(0, 500) } : {}),
+        ...(reason ? { notes: reason.slice(0, 500) } : {}),
+        ...(reviewMode === 'manual-override' ? { overrideNotes: (reason ?? '').slice(0, 500) } : {}),
       },
     });
     await this.collab.notify(
@@ -548,6 +702,7 @@ export class OnboardingService {
       '/inbox',
       current.tenantId,
     );
+    await this.notifyRequester(current, body.actorId, 'Alta aprobada', `El alta de ${current.fullName} quedó aprobada.`);
     await this.webhooks
       .emit(
         cloudEvent({
@@ -563,23 +718,66 @@ export class OnboardingService {
         }),
       )
       .catch(() => undefined);
-    return publicView(updated);
+    return publicView(updated, body.actorId);
   }
 
-  async reject(id: string, body: { actorId: string; actorName?: string; notes?: string; tenantId: string }) {
-    const current = await this.load(id, body.tenantId);
-    if (current.status === 'RECHAZADO') throw new BadRequestException('Esta alta ya está rechazada');
-    const updated = await this.prisma.onboardingCase.update({
-      where: { id, tenantId: body.tenantId },
-      data: { status: 'RECHAZADO', notes: body.notes ?? current.notes },
+  /** Mesa de control: el alta regresa con lo que se debe corregir. Al corregir todo vuelve sola a revisión. */
+  async requestCorrection(id: string, body: Actor & { items: CorrectionItem[]; notes: string; seenUpdatedAt?: string }) {
+    const reason = requireReason(body.notes, 'Pedir una corrección');
+    const current = await this.loadForDecision(id, body);
+    assertCanReview(current, body.actorId);
+    if (current.status !== 'EN_REVISION') throw new BadRequestException('Solo se pide corrección de un alta en revisión');
+    const items = [...new Set(body.items)];
+    if (items.length === 0) throw new BadRequestException('Indica qué se debe corregir');
+    const updated = await this.decide(current, body, reason, { status: 'CORRECCION', correctionItems: items });
+    await this.collab.audit({
+      onboardingId: id,
+      actorId: body.actorId,
+      actorName: body.actorName,
+      action: 'CORRECTION_REQUESTED',
+      payload: { items, notes: reason },
     });
+    await this.notifyRequester(current, body.actorId, 'Alta por corregir', `${current.fullName}: ${reason}`);
+    return publicView(updated, body.actorId);
+  }
+
+  /** Lo pedido ya estaba bien: quien atiende la corrección lo explica y el alta vuelve a revisión sin cambios. */
+  async resubmit(id: string, body: Actor & { notes: string }) {
+    const reason = requireReason(body.notes, 'Devolver el alta a revisión sin cambios');
+    const current = await this.load(id, body.tenantId);
+    if (current.status !== 'CORRECCION') throw new BadRequestException('Esta alta no tiene una corrección pendiente');
+    if (!hasAllEvidence(current)) throw new BadRequestException('Faltan pruebas para volver a revisión');
+    const { before, updated } = await this.patchOpen(current, async (row) => ({
+      ...this.progress(row, {}, row.correctionItems as CorrectionItem[]),
+    }));
+    await this.collab.audit({
+      onboardingId: id,
+      actorId: body.actorId,
+      actorName: body.actorName,
+      action: 'CORRECTION_RESUBMITTED',
+      payload: { items: before.correctionItems, notes: reason },
+    });
+    if (before.reviewedBy && before.reviewedBy !== body.actorId) {
+      await this.collab.notify(before.reviewedBy, 'Alta de vuelta en revisión', `${before.fullName}: ${reason}`, `/onboarding/${id}`, before.tenantId);
+    }
+    return publicView(updated, body.actorId);
+  }
+
+  async reject(id: string, body: Actor & { notes?: string; seenUpdatedAt?: string }) {
+    const current = await this.loadForDecision(id, body);
+    if (current.status === 'RECHAZADO') throw new BadRequestException('Esta alta ya está rechazada');
+    // Revocar una identidad habilitada solo quita acceso: también puede hacerlo quien pidió el alta.
+    const revoking = current.status === 'HABILITADO';
+    if (!revoking) assertCanReview(current, body.actorId);
+    const reason = requireReason(body.notes, revoking ? 'Revocar la firma' : 'Rechazar un alta');
+    const updated = await this.decide(current, body, reason, { status: 'RECHAZADO', correctionItems: [], notes: reason });
     await this.collab.audit({
       onboardingId: id,
       actorId: body.actorId,
       actorName: body.actorName,
       action: 'ONBOARDING_REJECTED',
       // previousStatus HABILITADO = revocación: la persona pierde el acceso y su alta se conserva como evidencia.
-      payload: { notes: body.notes, previousStatus: current.status },
+      payload: { notes: reason, previousStatus: current.status },
     });
     if (updated.accountId && this.accounts?.enabled) {
       // Un alta rechazada no debe dejar un acceso vivo. Se deshabilita (no se borra) y queda auditado;
@@ -599,7 +797,31 @@ export class OnboardingService {
           this.log.warn(`Alta ${id} rechazada, pero no se pudo deshabilitar la cuenta ${updated.username}: ${String(error)}`),
         );
     }
-    return publicView(updated);
+    await this.notifyRequester(current, body.actorId, revoking ? 'Firma revocada' : 'Alta rechazada', `${current.fullName}: ${reason}`);
+    return publicView(updated, body.actorId);
+  }
+
+  /**
+   * Imagen de la INE o selfie para quien revisa. La consulta se registra ANTES de entregarla: si la auditoría falla,
+   * no se muestra.
+   */
+  async evidence(id: string, part: string, body: Actor): Promise<{ bytes: Buffer; mime: string }> {
+    if (!Object.keys(EVIDENCE_PARTS).includes(part)) throw new NotFoundException('Esa prueba no existe');
+    const current = await this.load(id, body.tenantId);
+    const ref = current[EVIDENCE_PARTS[part as keyof typeof EVIDENCE_PARTS]] as unknown as StoredRef | null;
+    if (!ref) throw new NotFoundException('Esta alta aún no tiene esa imagen');
+    const bytes = await this.readRef(ref, body.tenantId);
+    // El tipo sale del contenido: las capturas se guardan como JPEG aunque lleguen en PNG o WebP.
+    const type = sniffContent(bytes);
+    if (!type.ok || type.kind !== 'image') throw new NotFoundException('La imagen guardada no se puede mostrar');
+    await this.collab.audit({
+      onboardingId: id,
+      actorId: body.actorId,
+      actorName: body.actorName,
+      action: 'EVIDENCE_VIEWED',
+      payload: { part, sha256: ref.sha256 },
+    });
+    return { bytes, mime: type.mime };
   }
 
   /** Borra un objeto de storage de esta alta sin detener la operación si falla (queda en el log para limpiarlo). */
@@ -630,7 +852,7 @@ export class OnboardingService {
     },
   ) {
     const current = await this.load(id, body.tenantId);
-    if (CLOSED_STATUSES.includes(current.status)) {
+    if (isClosed(current.status)) {
       throw new BadRequestException('Esta alta ya está cerrada; sus datos ya no se pueden cambiar.');
     }
     const optional = (v: string | undefined) => (v === undefined ? undefined : v.trim().toUpperCase() || null);
@@ -646,9 +868,11 @@ export class OnboardingService {
     const changed = (Object.keys(next) as (keyof typeof next)[]).filter(
       (k) => next[k] !== undefined && next[k] !== (current[k] ?? null),
     );
-    if (changed.length === 0) return publicView(current);
+    if (changed.length === 0) return publicView(current, body.actorId);
 
-    const data: Prisma.OnboardingCaseUpdateInput = {};
+    const data: Prisma.OnboardingCaseUpdateInput = current.correctionItems?.includes('DATOS')
+      ? { ...this.progress(current, {}, ['DATOS']) }
+      : {};
     for (const k of changed) (data as Record<string, unknown>)[k] = next[k];
     const resetIne = current.ineVerified && (changed.includes('fullName') || changed.includes('curp'));
     if (resetIne) {
@@ -673,7 +897,10 @@ export class OnboardingService {
 
     let updated: OnboardingCase;
     try {
-      updated = await this.prisma.onboardingCase.update({ where: { id, tenantId: body.tenantId }, data });
+      updated = await this.prisma.onboardingCase.update({
+        where: { id, tenantId: body.tenantId, updatedAt: current.updatedAt },
+        data,
+      });
     } catch (error) {
       // El alta no cambió: la cuenta vuelve a los datos que tenía para no quedar desfasada.
       if (touchesAccount) {
@@ -681,6 +908,7 @@ export class OnboardingService {
           .updateUser(current.accountId!, { email: current.email, ...accountNames(current.fullName) })
           .catch(() => undefined);
       }
+      if (isStale(error)) throw staleConflict();
       throw error;
     }
     await this.collab.audit({
@@ -691,7 +919,8 @@ export class OnboardingService {
       // Sin PII: solo qué campos cambiaron.
       payload: { fields: changed, ineVerificationReset: resetIne, accountUpdated: touchesAccount },
     });
-    return publicView(updated);
+    await this.notifyInReview(current, updated);
+    return publicView(updated, body.actorId);
   }
 
   /**

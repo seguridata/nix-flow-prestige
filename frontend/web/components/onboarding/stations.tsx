@@ -125,7 +125,7 @@ export function StationButton({ dark, children, className, ...props }: React.Com
   );
 }
 
-/** Una cara de la INE: dice si ya está guardada y, si se puede, deja elegir la imagen. Nunca la muestra. */
+/** Una cara de la INE: dice si ya está guardada y, si se puede, deja elegir la imagen. No la muestra: eso es de la mesa de control. */
 export function IneSlot({ label, loaded, dark, disabled, locked, onPick }: { label: string; loaded: boolean; dark: boolean; disabled: boolean; /** Alta cerrada: solo se consulta. */ locked: boolean; onPick: (file: File) => void }) {
   const input = useRef<HTMLInputElement>(null);
   return (

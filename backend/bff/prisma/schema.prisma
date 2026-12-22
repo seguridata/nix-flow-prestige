@@ -814,6 +814,8 @@ enum OnboardingStatus {
   INE
   PRUEBA_VIDA
   EN_REVISION
+  /// La mesa de control pidió corregir algo; al corregirse vuelve sola a EN_REVISION.
+  CORRECCION
   HABILITADO
   RECHAZADO
 }
@@ -861,6 +863,14 @@ model OnboardingCase {
   notes              String?
   requestedBy        String
   requestedByName    String?
+  /// Mesa de control: desde cuándo espera revisión, qué falta corregir y la última decisión humana.
+  submittedAt        DateTime?
+  /// INE_FRENTE | INE_REVERSO | SELFIE | DATOS (review-policy.ts). Vacío = nada pendiente.
+  correctionItems    String[]         @default([])
+  reviewReason       String?
+  reviewedBy         String?
+  reviewedByName     String?
+  reviewedAt         DateTime?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
 

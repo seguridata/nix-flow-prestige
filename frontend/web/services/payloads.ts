@@ -69,21 +69,28 @@ export function buildOnboardingUpdatePayload(before: OnboardingEditable, form: O
   return out;
 }
 
-/** DTO: backend/bff/src/onboarding/dto.ts (OnboardingActionDto: notes, approve). */
-export function buildOnboardingActionPayload(opts: { notes?: string; approve?: boolean } = {}) {
+/**
+ * DTO: backend/bff/src/onboarding/dto.ts (EnableOnboardingDto). Aprobar en la mesa declara que la INE se cotejó;
+ * `seenUpdatedAt` es la versión del alta que la persona tenía en pantalla.
+ */
+export function buildOnboardingEnablePayload(opts: { override?: boolean; notes?: string; seenUpdatedAt?: string } = {}) {
+  const notes = opts.notes?.trim();
   return {
-    ...(opts.notes ? { notes: opts.notes } : {}),
-    ...(opts.approve !== undefined ? { approve: opts.approve } : {}),
+    ineReviewed: true,
+    ...(opts.override ? { override: true } : {}),
+    ...(notes ? { notes } : {}),
+    ...(opts.seenUpdatedAt ? { seenUpdatedAt: opts.seenUpdatedAt } : {}),
   };
 }
 
-/** DTO: backend/bff/src/onboarding/dto.ts (EnableOnboardingDto: override, notes). */
-export function buildOnboardingEnablePayload(opts: { override?: boolean; notes?: string } = {}) {
-  const notes = opts.notes?.trim();
-  return {
-    ...(opts.override ? { override: true } : {}),
-    ...(opts.override && notes ? { notes } : {}),
-  };
+/** DTO: RejectOnboardingDto (notes, seenUpdatedAt). */
+export function buildOnboardingRejectPayload(opts: { notes: string; seenUpdatedAt?: string }) {
+  return { notes: opts.notes.trim(), ...(opts.seenUpdatedAt ? { seenUpdatedAt: opts.seenUpdatedAt } : {}) };
+}
+
+/** DTO: RequestCorrectionDto (items, notes, seenUpdatedAt). */
+export function buildOnboardingCorrectionPayload(opts: { items: string[]; notes: string; seenUpdatedAt?: string }) {
+  return { items: opts.items, ...buildOnboardingRejectPayload(opts) };
 }
 
 /** Campos de `SignActionDto` que manda el frontend (el firmante sale del token o del enlace). */
