@@ -1,6 +1,7 @@
 "use client";
 
 import { use, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CircleCheck, CircleX, Clock, FileText, Link2Off, WifiOff } from "lucide-react";
@@ -33,12 +34,16 @@ import { publicCeremonyApi, type CeremonyApi, type CeremonyStatus } from "@/serv
 import {
   acceptPublicConsent,
   beginPublicMultilateral,
+  publicDocumentUrl,
   PublicLinkError,
   rejectPublicLink,
   resolvePublicLink,
   signPublicLink,
   type PublicLinkContext,
 } from "@/services/public-sign-service";
+
+// react-pdf solo corre en el navegador.
+const PublicDocument = dynamic(() => import("@/components/signature/public-document"), { ssr: false });
 
 /** Mensajes en español por código HTTP del portal público. */
 function publicErrorMessage(e: Error): string {
@@ -333,7 +338,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     };
     body =
       step === "revisar" ? (
-        <ReviewStep ctx={ctx} onContinue={() => setStep("firmar")} onReject={() => setRejectOpen(true)} />
+        <ReviewStep ctx={ctx} documentUrl={publicDocumentUrl(token)} onContinue={() => setStep("firmar")} onReject={() => setRejectOpen(true)} />
       ) : (
         <SignStep
           ctx={ctx}
@@ -432,10 +437,12 @@ function Outcome({
 
 function ReviewStep({
   ctx,
+  documentUrl,
   onContinue,
   onReject,
 }: {
   ctx: PublicLinkContext;
+  documentUrl: string;
   onContinue: () => void;
   onReject: () => void;
 }) {
@@ -449,7 +456,7 @@ function ReviewStep({
         <h1 className="text-balance text-2xl font-semibold leading-tight tracking-tight">
           {ctx.requestedByName ? `${ctx.requestedByName} te pidió firmar` : "Te pidieron firmar un documento"}
         </h1>
-        <p className="mt-2 text-base text-muted-foreground">Revisa los datos y continúa cuando estés listo.</p>
+        <p className="mt-2 text-base text-muted-foreground">Léelo completo y continúa cuando estés listo.</p>
       </section>
 
       <section className="rounded-lg border border-border p-4">
@@ -467,6 +474,8 @@ function ReviewStep({
           detecta.
         </p>
       </section>
+
+      <PublicDocument url={documentUrl} title={ctx.documentTitle ?? "Documento por firmar"} />
 
       <div className="space-y-3">
         <Button size="lg" className="h-14 w-full text-base" onClick={onContinue}>

@@ -36,6 +36,7 @@ import {
   MultilateralBeginDto,
   OtpVerifyDto,
   RejectDto,
+  ResendInviteDto,
   SignActionDto,
   VideoUploadDto,
   toSignPayload,
@@ -331,6 +332,14 @@ export class SignatureRequestsController {
   @Post(':id/actions/cancel')
   cancel(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.signatureRequests.cancel(id, { actorId: user.actorId }, user.tenantId);
+  }
+
+  /** Reenvía a un firmante pendiente su correo con un enlace nuevo. */
+  @Roles('sender', 'admin')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':id/actions/resend')
+  resend(@Param('id') id: string, @Body() body: ResendInviteDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.signatureRequests.resendInvite(id, { signerId: body.signerId, actorId: user.actorId, actorName: user.name }, user.tenantId);
   }
 
   @Post(':id/actions/delegate')

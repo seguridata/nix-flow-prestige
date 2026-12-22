@@ -154,6 +154,31 @@ export class PublicSignController {
     };
   }
 
+  /**
+   * El PDF que se va a firmar, para leerlo ANTES de firmar: la copia de ceremonia (con el QR y las firmas previas) o,
+   * si aún no existe, el original congelado. No consume el enlace. Solo mientras al firmante le toca actuar: con la
+   * solicitud cerrada, o si ya firmó o rechazó, el enlace deja de mostrar el documento.
+   */
+  @Public()
+  @Get(':token/document')
+  async document(
+    @Param('token') token: string,
+    @Res() res: Response,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ): Promise<void> {
+    const l = await this.signingLink(token);
+    const { bytes, filename } = await this.signatureRequests.documentForPublicLink(l.signatureRequestId, { signerId: l.signerId, ip, userAgent });
+    res
+      .status(200)
+      .setHeader('Content-Type', 'application/pdf')
+      .setHeader('Content-Length', bytes.length)
+      .setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(filename)}`)
+      .setHeader('Cache-Control', 'private, no-store')
+      .setHeader('X-Content-Type-Options', 'nosniff')
+      .end(bytes);
+  }
+
   @Public()
   @Get(':token/ceremony')
   async ceremonyStatus(@Param('token') token: string) {

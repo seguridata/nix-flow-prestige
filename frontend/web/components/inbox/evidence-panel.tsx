@@ -8,6 +8,7 @@ import { Check, ChevronDown, Lock, ShieldAlert, ShieldCheck, X } from "lucide-re
 
 import { EASE_OUT } from "@/libs/motion";
 import { DelegateBox } from "@/components/inbox/delegate-box";
+import { ResendLink } from "@/components/inbox/resend-link";
 import { DueLabel } from "@/components/inbox/due-label";
 import { PillCta, Tag } from "@/components/ui/pill-cta";
 import { auditLabel, isClosedStatus, shortHash, envelopeKind, signerLabel, statusSentence, type EnvelopeRow } from "@/libs/envelope-status";
@@ -101,6 +102,9 @@ export function EvidencePanel({ row, onCancel, onDelegated }: { row: EnvelopeRow
                     <p className="truncate text-sm font-semibold">{signerLabel(s)}</p>
                     <p className={cn("text-[13px]", turn ? "text-foreground" : "text-muted-foreground")}>{text}</p>
                   </div>
+                  {onCancel && turn && !(row.actionable && s.signerId === row.currentSignerId) ? (
+                    <ResendLink key={row.signatureRequestId} requestId={row.signatureRequestId} signerId={s.signerId} name={signerLabel(s)} />
+                  ) : null}
                 </motion.li>
               );
             })}
