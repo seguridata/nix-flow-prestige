@@ -3,9 +3,10 @@ import {
   buildCommentPayload,
   buildConsentPayload,
   buildDelegatePayload,
-  buildOnboardingActionPayload,
+  buildOnboardingCorrectionPayload,
   buildOnboardingCreatePayload,
   buildOnboardingEnablePayload,
+  buildOnboardingRejectPayload,
   buildOnboardingUpdatePayload,
   buildPublicRejectPayload,
   buildSignForm,
@@ -25,9 +26,10 @@ const ONBOARDING_CREATE_KEYS = ["kind", "fullName", "givenNames", "lastName", "s
 // backend/bff/src/onboarding/dto.ts (UpdateOnboardingDto)
 const ONBOARDING_UPDATE_KEYS = ["kind", "fullName", "email", "curp", "rfc"];
 // backend/bff/src/onboarding/dto.ts (OnboardingActionDto) — verify-ine y reject
-const ONBOARDING_ACTION_KEYS = ["notes", "approve"];
+const ONBOARDING_REJECT_KEYS = ["notes", "seenUpdatedAt"];
+const ONBOARDING_CORRECTION_KEYS = ["items", "notes", "seenUpdatedAt"];
 // backend/bff/src/onboarding/dto.ts (EnableOnboardingDto)
-const ONBOARDING_ENABLE_KEYS = ["override", "notes"];
+const ONBOARDING_ENABLE_KEYS = ["ineReviewed", "override", "notes", "seenUpdatedAt"];
 // backend/bff/src/signature-requests/dto.ts (SignActionDto)
 const SIGN_KEYS = [
   "method",
@@ -94,20 +96,20 @@ describe("contratos de payload hacia el BFF", () => {
     expect(p).toEqual({ kind: "PROVEEDOR", curp: "", rfc: "RUAA800101XX1" });
   });
 
-  it("onboarding verify-ine / reject: sin actorId/actorName", () => {
-    expect(onlyAllowed(buildOnboardingActionPayload(), ONBOARDING_ACTION_KEYS)).toEqual([]);
-    const reject = buildOnboardingActionPayload({ notes: "Rechazado por RH" });
-    expect(onlyAllowed(reject, ONBOARDING_ACTION_KEYS)).toEqual([]);
-    expect(reject).toEqual({ notes: "Rechazado por RH" });
+  it("onboarding reject y corrección: solo lo que acepta el DTO, con el motivo recortado", () => {
+    const reject = buildOnboardingRejectPayload({ notes: "  La INE no es de esta persona  ", seenUpdatedAt: "2026-12-22T10:00:00.000Z" });
+    expect(onlyAllowed(reject, ONBOARDING_REJECT_KEYS)).toEqual([]);
+    expect(reject).toEqual({ notes: "La INE no es de esta persona", seenUpdatedAt: "2026-12-22T10:00:00.000Z" });
+    const fix = buildOnboardingCorrectionPayload({ items: ["SELFIE"], notes: " Repite la selfie con luz ", seenUpdatedAt: "2026-12-22T10:00:00.000Z" });
+    expect(onlyAllowed(fix, ONBOARDING_CORRECTION_KEYS)).toEqual([]);
+    expect(fix).toMatchObject({ items: ["SELFIE"], notes: "Repite la selfie con luz" });
   });
 
-  it("onboarding enable: sin body normal; con anulación manda override y motivo recortado", () => {
-    expect(buildOnboardingEnablePayload()).toEqual({});
-    // notes sin override se descarta: el BFF solo las usa para anular
-    expect(buildOnboardingEnablePayload({ notes: "x".repeat(20) })).toEqual({});
-    const o = buildOnboardingEnablePayload({ override: true, notes: "  revisión presencial con INE  " });
+  it("onboarding enable: declara que se comparó la INE; la anulación va con motivo", () => {
+    expect(buildOnboardingEnablePayload()).toEqual({ ineReviewed: true });
+    const o = buildOnboardingEnablePayload({ override: true, notes: "  revisión presencial con INE  ", seenUpdatedAt: "2026-12-22T10:00:00.000Z" });
     expect(onlyAllowed(o, ONBOARDING_ENABLE_KEYS)).toEqual([]);
-    expect(o).toEqual({ override: true, notes: "revisión presencial con INE" });
+    expect(o).toMatchObject({ ineReviewed: true, override: true, notes: "revisión presencial con INE" });
   });
 
   it("sign: solo claves del SignActionDto y descarta extras", () => {

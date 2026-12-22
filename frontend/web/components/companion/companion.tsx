@@ -58,7 +58,7 @@ export function Companion({ places, canAsk, canDraft }: { places: NavItem[]; can
   useShortcut();
 
   // Estas pantallas traen su propia barra abajo: en pantallas angostas el botón sube para no taparla.
-  const raised = /^\/(documents\/[^/]+|inbox\/firmar)$/.test(pathname);
+  const raised = /^\/(documents\/[^/]+|inbox\/firmar|onboarding\/mesa)$/.test(pathname);
   const tabs = canAsk ? TABS : TABS.filter((t) => t.id !== "preguntar");
   const current = tabs.some((t) => t.id === tab) ? tab : "buscar";
 

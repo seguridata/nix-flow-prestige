@@ -13,6 +13,7 @@ import {
   UserPlus,
   UsersRound,
   Workflow,
+  UserRoundCheck,
   type LucideIcon,
   Building2,
 } from "lucide-react";
@@ -87,6 +88,13 @@ export const NAV_GROUPS: (NavGroup & { match?: string[] })[] = [
         label: "Altas de identidad",
         hint: "Verificar y habilitar firmantes",
         icon: UserPlus,
+        roles: ["rh", "admin"],
+      },
+      {
+        href: "/onboarding/mesa" as Route,
+        label: "Mesa de control",
+        hint: "Comparar y decidir cada alta",
+        icon: UserRoundCheck,
         roles: ["rh", "admin"],
       },
     ],
@@ -195,5 +203,7 @@ export function isGroupActive(pathname: string, group: NavGroup & { match?: stri
 }
 
 export function isActive(pathname: string, href: string): boolean {
+  // La mesa vive bajo /onboarding pero es otro enlace del mismo menú: solo se marca el suyo.
+  if (href === "/onboarding" && isActive(pathname, "/onboarding/mesa")) return false;
   return pathname === href || pathname.startsWith(`${href}/`);
 }

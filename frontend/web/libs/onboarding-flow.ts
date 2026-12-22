@@ -10,6 +10,7 @@ export type OnboardingStatus =
   | "INE"
   | "PRUEBA_VIDA"
   | "EN_REVISION"
+  | "CORRECCION"
   | "HABILITADO"
   | "RECHAZADO";
 
@@ -42,6 +43,14 @@ export interface OnboardingCaseView {
   createdAt: string;
   updatedAt?: string;
   requestedByName?: string | null;
+  /** Mesa de control: desde cuándo espera, qué se pidió corregir y la última decisión de una persona. */
+  submittedAt?: string | null;
+  correctionItems?: string[];
+  reviewReason?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+  /** Por qué quien consulta no puede decidir: pidió el alta (REQUESTER) o es la suya (SELF). */
+  reviewBlock?: "REQUESTER" | "SELF" | null;
 }
 
 export type ReviewMode = "engine" | "manual" | "manual-override";
@@ -50,6 +59,28 @@ const CLOSED = new Set(["HABILITADO", "RECHAZADO"]);
 
 export const isClosed = (row: Pick<OnboardingCaseView, "status">) => CLOSED.has(row.status);
 export const hasConsent = (row: Pick<OnboardingCaseView, "biometricConsentAt">) => Boolean(row.biometricConsentAt);
+
+/** Lo que la mesa puede pedir que se corrija. Refleja `CORRECTION_ITEMS` del servidor (review-policy.ts). */
+export const CORRECTION_ITEMS = [
+  { value: "INE_FRENTE", label: "INE, frente", phrase: "el frente de la INE" },
+  { value: "INE_REVERSO", label: "INE, reverso", phrase: "el reverso de la INE" },
+  { value: "SELFIE", label: "Selfie", phrase: "la selfie" },
+  { value: "DATOS", label: "Datos", phrase: "los datos" },
+] as const;
+
+/** Motivo mínimo que acepta el servidor para corregir, rechazar o anular al motor. */
+export const MIN_REASON = 10;
+
+export const correctionPhrase = (items: string[] = []) =>
+  joinEs(items.map((i) => CORRECTION_ITEMS.find((c) => c.value === i)?.phrase ?? i.toLowerCase()));
+
+const pendingFix = (row: Pick<OnboardingCaseView, "correctionItems">, ...items: string[]) =>
+  items.some((i) => row.correctionItems?.includes(i));
+
+/** Todas las pruebas están y nada quedó por corregir: le toca a la mesa de control. */
+export const inReview = (row: OnboardingCaseView) =>
+  !isClosed(row) && hasConsent(row) && hasIne(row) && row.hasSelfie && !row.correctionItems?.length;
+
 const hasIne = (row: Pick<OnboardingCaseView, "hasIneFront" | "hasIneBack">) => row.hasIneFront && row.hasIneBack;
 
 /** ¿Hay un motor biométrico real? Sin motor (`noop`) la decisión es de RH, como documenta el alta. */
@@ -128,7 +159,10 @@ export function onboardingSteps(row: OnboardingCaseView): OnboardingStep[] {
   const consent = hasConsent(row);
   const ine = hasIne(row);
 
-  const done = [consent, ine, row.hasSelfie, enabled, enabled];
+  const fixIne = !rejected && pendingFix(row, "INE_FRENTE", "INE_REVERSO");
+  const fixSelfie = !rejected && pendingFix(row, "SELFIE");
+
+  const done = [consent, ine && !fixIne, row.hasSelfie && !fixSelfie, enabled, enabled];
   const raw: Omit<OnboardingStep, "state">[] = [
     {
       id: "consent",
@@ -138,23 +172,25 @@ export function onboardingSteps(row: OnboardingCaseView): OnboardingStep[] {
     {
       id: "ine",
       label: "INE",
-      detail: ine
-        ? "Frente y reverso guardados."
-        : row.hasIneFront
-          ? "Falta el reverso."
-          : row.hasIneBack
-            ? "Falta el frente."
-            : "Falta cargar frente y reverso.",
+      detail: fixIne
+        ? `Falta corregir ${correctionPhrase(row.correctionItems?.filter((i) => i.startsWith("INE_")))}.`
+        : ine
+          ? "Frente y reverso guardados."
+          : row.hasIneFront
+            ? "Falta el reverso."
+            : row.hasIneBack
+              ? "Falta el frente."
+              : "Falta cargar frente y reverso.",
     },
-    { id: "liveness", label: "Prueba de vida", detail: row.hasSelfie ? "Selfie capturada." : "Falta capturar la selfie." },
+    { id: "liveness", label: "Prueba de vida", detail: fixSelfie ? "Falta repetir la selfie." : row.hasSelfie ? "Selfie capturada." : "Falta capturar la selfie." },
     {
       id: "review",
       label: "Revisión de RH",
       detail: enabled
         ? "RH tomó la decisión."
-        : row.ineVerified
-          ? "INE verificada; falta decidir si se habilita."
-          : "RH debe verificar la INE y decidir.",
+        : row.correctionItems?.length
+          ? "RH pidió una corrección."
+          : "Otra persona de RH debe compararla y decidir.",
     },
     { id: "enabled", label: "Firma habilitada", detail: enabled ? "La persona ya puede firmar." : "Aún no puede firmar." },
   ];
@@ -176,15 +212,6 @@ export function joinEs(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} y ${items[items.length - 1]}`;
 }
 
-/** Lo que falta para poder habilitar la firma; vacío si ya se puede. */
-export function enableBlockers(row: OnboardingCaseView): string[] {
-  const out: string[] = [];
-  if (!hasConsent(row)) out.push("el consentimiento del titular");
-  if (!row.ineVerified) out.push("verificar la INE");
-  if (!row.hasSelfie) out.push("la prueba de vida");
-  return out;
-}
-
 export interface OnboardingNext {
   /** El caso espera una decisión de RH (no solo captura de datos). */
   needsRh: boolean;
@@ -202,10 +229,9 @@ export function nextAction(row: OnboardingCaseView): OnboardingNext {
   if (!hasIne(row)) missing.push("la INE");
   if (!row.hasSelfie) missing.push("la prueba de vida");
   if (missing.length) return { needsRh: false, sentence: `Falta capturar ${joinEs(missing)}` };
-  return {
-    needsRh: true,
-    sentence: row.ineVerified ? "Tu decisión: habilitar o rechazar" : "Tu decisión: verificar la INE y habilitar",
-  };
+  if (row.correctionItems?.length) return { needsRh: false, sentence: `Falta corregir ${correctionPhrase(row.correctionItems)}` };
+  if (row.reviewBlock) return { needsRh: false, sentence: "La debe revisar otra persona de RH" };
+  return { needsRh: true, sentence: "Espera tu revisión en la mesa de control" };
 }
 
 export interface OnboardingGroups {
@@ -243,6 +269,30 @@ export interface OnboardingAuditLine {
   actor: string;
 }
 
+const EVIDENCE_TEXT: Record<string, string> = {
+  "ine-front": "el frente de la INE",
+  "ine-back": "el reverso de la INE",
+  selfie: "la selfie",
+};
+
+/** Abrir un alta en la mesa consulta varias imágenes seguidas: en la historia se leen como una sola línea. */
+export function foldViews(events: OnboardingAuditEvent[]): OnboardingAuditEvent[] {
+  const out: OnboardingAuditEvent[] = [];
+  for (const e of events) {
+    const last = out[out.length - 1];
+    if (
+      e.action === "EVIDENCE_VIEWED" &&
+      last?.action === "EVIDENCE_VIEWED" &&
+      last.actorId === e.actorId &&
+      Math.abs(Date.parse(e.createdAt) - Date.parse(last.createdAt)) < 60_000
+    ) {
+      const parts = new Set([...(last.payload?.parts as string[]), String(e.payload?.part)]);
+      out[out.length - 1] = { ...last, payload: { parts: Object.keys(EVIDENCE_TEXT).filter((k) => parts.has(k)) } };
+    } else out.push(e.action === "EVIDENCE_VIEWED" ? { ...e, payload: { parts: [String(e.payload?.part)] } } : e);
+  }
+  return out;
+}
+
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
 /** Evento de auditoría del alta en español, con lo que el servidor guardó en su `payload`. */
@@ -276,9 +326,9 @@ export function onboardingAuditLine(e: OnboardingAuditEvent): OnboardingAuditLin
     case "SIGNER_ENABLED": {
       const mode = str(p.reviewMode) as ReviewMode | undefined;
       const text = mode ? REVIEW_MODE_TEXT[mode] : undefined;
-      const notes = str(p.overrideNotes);
+      const notes = str(p.overrideNotes) ?? str(p.notes);
       return {
-        title: "Firma habilitada",
+        title: "Alta aprobada, firma habilitada",
         detail: [text ? `modo: ${text.label.toLowerCase()}` : undefined, notes ? `motivo: ${notes}` : undefined]
           .filter(Boolean)
           .join(" · ") || undefined,
@@ -298,6 +348,16 @@ export function onboardingAuditLine(e: OnboardingAuditEvent): OnboardingAuditLin
         human: true,
         actor,
       };
+    }
+    case "CORRECTION_REQUESTED": {
+      const items = Array.isArray(p.items) ? correctionPhrase((p.items as unknown[]).map(String)) : "";
+      return { title: items ? `Se pidió corregir ${items}` : "Se pidió una corrección", detail: str(p.notes), human: true, actor };
+    }
+    case "CORRECTION_RESUBMITTED":
+      return { title: "Volvió a revisión sin cambios", detail: str(p.notes), human: true, actor };
+    case "EVIDENCE_VIEWED": {
+      const parts = Array.isArray(p.parts) ? (p.parts as unknown[]).map(String) : [String(p.part)];
+      return { title: `Consultó ${joinEs(parts.map((x) => EVIDENCE_TEXT[x] ?? x))}`, human: false, actor };
     }
     case "ONBOARDING_REJECTED":
       return { title: p.previousStatus === "HABILITADO" ? "Firma revocada" : "Alta rechazada", detail: str(p.notes), human: true, actor };
@@ -330,10 +390,8 @@ export function queueTag(row: OnboardingCaseView): {
   if (!hasConsent(row)) return { label: "Sin consentimiento", tone: "neutral" };
   if (!hasIne(row)) return { label: "Falta INE", tone: "neutral" };
   if (!row.hasSelfie) return { label: "Falta prueba de vida", tone: "neutral" };
-  return {
-    label: row.ineVerified ? "Decide RH" : "Verificar INE",
-    tone: "dark",
-  };
+  if (row.correctionItems?.length) return { label: "Por corregir", tone: "bad" };
+  return row.reviewBlock ? { label: "Revisa otra persona", tone: "neutral" } : { label: "Por revisar", tone: "dark" };
 }
 
 /** Iniciales para el avatar: primera letra del nombre y del primer apellido. */

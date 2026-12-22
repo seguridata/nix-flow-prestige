@@ -15,7 +15,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EASE_OUT } from "@/libs/motion";
 import {
   biometricOutcome,
+  foldViews,
   hasConsent,
+  inReview,
   initials,
   isClosed,
   nextAction,
@@ -89,18 +91,12 @@ export function Dossier({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {next.needsRh ? (
-            <>
-              <Link
-                href={`${href}#decision` as Route}
-                className="inline-flex h-11 items-center rounded-full px-4 text-sm font-medium text-muted-foreground outline-none ring-1 ring-foreground/10 transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                Rechazar
-              </Link>
-              <PillCta href={`${href}#decision`}>{row.ineVerified ? "Habilitar para firmar" : "Verificar INE y habilitar"}</PillCta>
-            </>
+          {inReview(row) ? (
+            <PillCta href={`/onboarding/mesa?alta=${row.id}`}>{next.needsRh ? "Revisar en la mesa" : "Ver en la mesa"}</PillCta>
           ) : (
-            <PillCta href={href}>{closed ? "Ver expediente completo" : hasConsent(row) ? "Continuar captura" : "Registrar consentimiento"}</PillCta>
+            <PillCta href={href}>
+              {closed ? "Ver expediente completo" : row.correctionItems?.length ? "Corregir" : hasConsent(row) ? "Continuar captura" : "Registrar consentimiento"}
+            </PillCta>
           )}
           {!closed || deletable || revocable ? (
             <DropdownMenu>
@@ -136,6 +132,13 @@ export function Dossier({
         <Tag tone={tag.tone}>{tag.label}</Tag>
         <span className={cn(next.needsRh ? "font-medium" : "text-muted-foreground")}>{next.sentence}</span>
       </p>
+
+      {row.correctionItems?.length && row.reviewReason ? (
+        <p className="mt-4 rounded-[18px] bg-[#fbe9e3] px-5 py-3.5 text-[15px] leading-snug [overflow-wrap:anywhere]">
+          <span className="font-semibold">{row.reviewedByName ?? "RH"} pidió: </span>
+          {row.reviewReason}
+        </p>
+      ) : null}
 
       <Evidence row={row} />
 
@@ -313,7 +316,7 @@ function Timeline({ id }: { id: string }) {
     queryKey: ["onboarding-audit", id],
     queryFn: () => apiClient.get<OnboardingAuditEvent[]>(`/process-audit?onboardingId=${id}`),
   });
-  const events = [...(audit.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6);
+  const events = foldViews([...(audit.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))).slice(0, 6);
   return (
     <section aria-label="Lo que pasó" className="rounded-[22px] p-1">
       <h3 className="text-base font-medium">Lo que pasó</h3>

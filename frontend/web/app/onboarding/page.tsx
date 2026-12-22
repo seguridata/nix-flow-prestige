@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Route } from "next";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "motion/react";
@@ -16,7 +17,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Tag } from "@/components/ui/pill-cta";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EASE_OUT } from "@/libs/motion";
-import { groupOnboarding, initials, queueTag, type OnboardingCaseView } from "@/libs/onboarding-flow";
+import { groupOnboarding, inReview, initials, queueTag, type OnboardingCaseView } from "@/libs/onboarding-flow";
 import { cn } from "@/libs/utils";
 import { apiClient } from "@/services/api-client";
 
@@ -44,8 +45,10 @@ export default function OnboardingListPage() {
 
   const groups = useMemo(() => groupOnboarding(filterOnboarding(list.data ?? [], search)), [list.data, search]);
   const sections = [
-    { id: "action", title: "Por atender primero", rows: groups.action },
-    { id: "capture", title: "En captura", rows: groups.capture },
+    { id: "action", title: "Esperan tu revisión", rows: groups.action },
+    { id: "fix", title: "Por corregir", rows: groups.capture.filter((r) => r.correctionItems?.length) },
+    { id: "other", title: "Las revisa otra persona", rows: groups.capture.filter(inReview) },
+    { id: "capture", title: "En captura", rows: groups.capture.filter((r) => !r.correctionItems?.length && !inReview(r)) },
     { id: "closed", title: "Cerradas", rows: groups.closed },
   ].filter((s) => s.rows.length > 0);
   const ordered = sections.flatMap((s) => s.rows);
@@ -88,7 +91,7 @@ export default function OnboardingListPage() {
   const description = list.isLoading
     ? "Cargando las altas…"
     : pending > 0
-      ? `${pending === 1 ? "Una persona espera" : `${pending} personas esperan`} tu decisión. Van primero en la fila.`
+      ? `${pending === 1 ? "Una persona espera" : `${pending} personas esperan`} tu revisión en la mesa de control.`
       : "Antes de firmar, cada persona deja su consentimiento, su INE y una prueba de vida. RH revisa y decide.";
 
   return (
@@ -104,6 +107,15 @@ export default function OnboardingListPage() {
             <h1 className="text-[clamp(2.1rem,4vw,3rem)] font-medium leading-[1.05] tracking-[-0.03em]">Altas de identidad</h1>
             <p className="mt-3 max-w-[60ch] text-pretty text-[17px] leading-relaxed text-muted-foreground">{description}</p>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={"/onboarding/mesa" as Route}
+            className="inline-flex h-12 items-center gap-2.5 rounded-full bg-foreground/[0.06] px-5 text-sm font-medium outline-none transition-[background-color,transform] duration-300 hover:bg-foreground/[0.11] focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]"
+          >
+            <UserRoundCheck className="size-4" aria-hidden />
+            Mesa de control
+            {pending > 0 ? <span className="grid h-6 min-w-6 place-items-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground">{pending}</span> : null}
+          </Link>
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
@@ -115,6 +127,7 @@ export default function OnboardingListPage() {
               N
             </kbd>
           </button>
+          </div>
         </motion.header>
 
         {list.isLoading ? (
