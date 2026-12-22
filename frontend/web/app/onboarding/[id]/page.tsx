@@ -1,9 +1,10 @@
 "use client";
 
 import { use, useEffect, useRef, useState } from "react";
+import type { Route } from "next";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Ban, Camera, Check, Pencil, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Ban, Camera, Pencil, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -11,34 +12,30 @@ import { toast } from "sonner";
 import { HashChip } from "@/components/evidence/hash-chip";
 import { AppShell } from "@/components/layout/app-shell";
 import { IneSlot, StationButton, StationCta, Stations } from "@/components/onboarding/stations";
+import { ReasonDialog } from "@/components/onboarding/reason-dialog";
 import { DeleteOnboardingDialog, EditOnboardingDialog, canDeleteOnboarding } from "@/components/onboarding/edit-onboarding-dialog";
-import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { EASE_OUT } from "@/libs/motion";
 import {
   REVIEW_MODE_TEXT,
   biometricOutcome,
-  enableBlockers,
+  correctionPhrase,
   enabledReviewMode,
+  foldViews,
   hasConsent,
+  inReview,
   initials,
   isClosed,
-  joinEs,
   nextAction,
   onboardingAuditLine,
   onboardingSteps,
-  predictReviewMode,
   type OnboardingAuditEvent,
   type OnboardingCaseView,
   type OnboardingStep,
 } from "@/libs/onboarding-flow";
 import { cn } from "@/libs/utils";
-import { ApiError, apiClient } from "@/services/api-client";
-import { buildOnboardingActionPayload, buildOnboardingEnablePayload } from "@/services/payloads";
+import { apiClient } from "@/services/api-client";
+import { buildOnboardingRejectPayload } from "@/services/payloads";
 import { useSession } from "@/store/session-store";
 
 const when = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -51,15 +48,12 @@ const KIND_TEXT: Record<string, string> = { EMPLEADO: "Empleado", PROVEEDOR: "Pr
 export default function OnboardingDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const queryClient = useQueryClient();
-  const { name: myName, roles } = useSession();
+  const { roles } = useSession();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
-  const [confirmEnable, setConfirmEnable] = useState(false);
-  const [confirmReject, setConfirmReject] = useState(false);
-  // El motor biométrico corrió y no pasó: RH solo habilita anulando con un motivo auditado.
-  const [overrideMessage, setOverrideMessage] = useState<string | null>(null);
-  const [overrideNotes, setOverrideNotes] = useState("");
+  const [rejecting, setRejecting] = useState(false);
+  const [resubmitting, setResubmitting] = useState(false);
   const [consentChecked, setConsentChecked] = useState(false);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -127,47 +121,28 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
     onError: fail("No se pudo capturar"),
   });
 
-  const verify = useMutation({
-    mutationFn: () => apiClient.post(`/onboarding/${id}/actions/verify-ine`, buildOnboardingActionPayload()),
+  const revoking = query.data?.status === "HABILITADO";
+  const reject = useMutation({
+    mutationFn: (notes: string) => apiClient.post(`/onboarding/${id}/actions/reject`, buildOnboardingRejectPayload({ notes, seenUpdatedAt: query.data?.updatedAt })),
     onSuccess: () => {
-      toast.success("INE verificada por RH.");
-      invalidate();
-    },
-    onError: fail("No se pudo verificar"),
-  });
-
-  const enable = useMutation({
-    mutationFn: (opts: { override?: boolean; notes?: string } = {}) =>
-      apiClient.post(`/onboarding/${id}/actions/enable`, buildOnboardingEnablePayload(opts)),
-    onSuccess: () => {
-      toast.success("Firma habilitada.");
-      setOverrideMessage(null);
-      setOverrideNotes("");
+      toast.success(revoking ? "Firma revocada. La cuenta quedó deshabilitada." : "Alta rechazada.");
+      setRejecting(false);
       invalidate();
     },
     onError: (error) => {
-      const body = error instanceof ApiError ? (error.body as { error?: string } | undefined) : undefined;
-      if (error instanceof ApiError && error.status === 409 && body?.error === "BIOMETRIC_NOT_PASSED") {
-        setOverrideMessage(error.message);
-        return;
-      }
-      toast.error(error instanceof Error ? error.message : "No se pudo habilitar");
+      fail("No se pudo rechazar")(error);
+      invalidate();
     },
   });
 
-  const revoking = query.data?.status === "HABILITADO";
-  const reject = useMutation({
-    mutationFn: () =>
-      apiClient.post(
-        `/onboarding/${id}/actions/reject`,
-        buildOnboardingActionPayload({ notes: revoking ? "Firma revocada por RH" : "Rechazado por RH" }),
-      ),
+  const resubmit = useMutation({
+    mutationFn: (notes: string) => apiClient.post(`/onboarding/${id}/actions/resubmit`, { notes }),
     onSuccess: () => {
-      toast.success(revoking ? "Firma revocada. La cuenta quedó deshabilitada." : "Alta rechazada.");
-      setConfirmReject(false);
+      toast.success("El alta volvió a revisión.");
+      setResubmitting(false);
       invalidate();
     },
-    onError: fail("No se pudo rechazar"),
+    onError: fail("No se pudo devolver a revisión"),
   });
 
   async function startCamera() {
@@ -201,7 +176,7 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
   }
 
   const row = query.data;
-  const events = audit.data ?? [];
+  const events = foldViews(audit.data ?? []);
 
   const back = (
     <Link href="/onboarding" className="inline-flex min-h-11 items-center gap-2 rounded-md text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink">
@@ -241,8 +216,7 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
   const steps = onboardingSteps(row);
   const next = nextAction(row);
   const outcome = biometricOutcome(row);
-  const mode = predictReviewMode(row);
-  const blockers = enableBlockers(row);
+  const fixing = !closed && Boolean(row.correctionItems?.length);
   const decided = enabledReviewMode(events);
   const canCapture = !closed && consented;
 
@@ -287,20 +261,20 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
     ),
     ine: (
       <>
-        <p>{row.ineVerified ? "Frente y reverso guardados y verificados por RH." : steps[1]?.detail}</p>
+        <p>{row.ineVerified && steps[1]?.state === "done" ? "Frente y reverso guardados y verificados por RH." : steps[1]?.detail}</p>
         <div className="mt-5 grid gap-2">
           <IneSlot label="frente" loaded={row.hasIneFront} dark={dark} locked={closed} disabled={!canCapture || ine.isPending} onPick={(file) => ine.mutate({ part: "front", file })} />
           <IneSlot label="reverso" loaded={row.hasIneBack} dark={dark} locked={closed} disabled={!canCapture || ine.isPending} onPick={(file) => ine.mutate({ part: "back", file })} />
         </div>
         {!consented && !closed ? <p className="mt-4 text-[15px]">Registra el consentimiento para poder cargar la INE.</p> : null}
-        <p className="mt-4 text-[13px] leading-snug opacity-75">Cada imagen se guarda cifrada y Prestige no la vuelve a mostrar en pantalla. La revisión contra INE o RENAPO la hace RH.</p>
+        <p className="mt-4 text-[13px] leading-snug opacity-75">Cada imagen se guarda cifrada. Solo RH y administración la ven, y cada consulta queda en la historia.</p>
         {row.ineHash ? <HashChip value={row.ineHash} label="la huella de la INE" className="mt-4" /> : null}
       </>
     ),
     liveness: (
       <>
         <p>
-          {outcome.title}. {outcome.detail}
+          {row.correctionItems?.includes("SELFIE") && !closed ? "RH pidió repetir la selfie. Al capturar otra se vuelve a comparar con la INE." : `${outcome.title}. ${outcome.detail}`}
         </p>
         <video ref={videoRef} autoPlay playsInline muted aria-label="Vista de la cámara" className={cn("mt-5 aspect-[4/3] w-full rounded-[20px] bg-black object-cover", !cameraOn && "hidden")} />
         {closed ? null : (
@@ -331,7 +305,10 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
     ),
     review:
       row.status === "RECHAZADO" ? (
-        <p>RH rechazó esta alta. Lo capturado se conserva como evidencia.</p>
+        <>
+          <p>{row.reviewedByName ? `${row.reviewedByName} rechazó esta alta.` : "RH rechazó esta alta."} Lo capturado se conserva como evidencia.</p>
+          {row.reviewReason ? <Reason label="Motivo" text={row.reviewReason} /> : null}
+        </>
       ) : row.status === "HABILITADO" ? (
         decided ? (
           <>
@@ -339,49 +316,32 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
               {REVIEW_MODE_TEXT[decided.mode].label}. Decidió {decided.actor}.
             </p>
             <p className="mt-3 text-[15px] opacity-75">{REVIEW_MODE_TEXT[decided.mode].detail}</p>
-            {decided.notes ? (
-              <p className="mt-4 rounded-[18px] bg-background/80 p-4 text-[15px]">
-                <span className="font-semibold">Motivo de la anulación: </span>
-                {decided.notes}
-              </p>
-            ) : null}
+            {decided.notes ?? row.reviewReason ? <Reason label={decided.notes ? "Motivo de la anulación" : "Nota"} text={(decided.notes ?? row.reviewReason)!} /> : null}
           </>
         ) : (
           <p>RH habilitó la firma de esta persona.</p>
         )
+      ) : inReview(row) ? (
+        <>
+          <p>{row.reviewBlock === "REQUESTER" ? "Tú pediste esta alta. Otra persona de RH o administración la compara y decide." : row.reviewBlock === "SELF" ? "Es tu propia alta. Otra persona de RH o administración la compara y decide." : "Ya está todo. Compara su rostro y su INE en la mesa de control y decide."}</p>
+          <Link
+            href={`/onboarding/mesa?alta=${row.id}` as Route}
+            className={cn("group/m mt-7 flex min-h-[52px] items-center justify-between gap-3 rounded-full pl-6 pr-1.5 text-[15px] font-semibold outline-none transition-[background-color,transform] duration-300 focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98]", dark ? "bg-primary text-foreground hover:bg-[#93cc11] focus-visible:ring-white focus-visible:ring-offset-foreground" : "bg-foreground text-background hover:bg-[#2b2b2b] focus-visible:ring-brand-green-ink")}
+          >
+            {row.reviewBlock ? "Ver en la mesa de control" : "Revisar en la mesa de control"}
+            <span aria-hidden className={cn("grid size-10 place-items-center rounded-full transition-transform duration-500 group-hover/m:translate-x-0.5", dark ? "bg-foreground text-background" : "bg-primary text-foreground")}>
+              <ArrowRight className="size-[18px]" strokeWidth={1.9} />
+            </span>
+          </Link>
+        </>
       ) : (
         <>
-          <ul className="space-y-2.5">
-            <Proof ok={consented} text={consented ? "Consentimiento registrado" : "Falta el consentimiento del titular"} />
-            <Proof ok={row.ineVerified} text={row.ineVerified ? "INE verificada por RH" : row.hasIneFront && row.hasIneBack ? "INE cargada, falta que la verifiques" : "Falta cargar la INE"} />
-            <Proof ok={row.livenessOk && row.faceMatchOk} text={outcome.title} />
-          </ul>
-          <div className="mt-7 grid gap-2.5">
-            {!row.ineVerified ? (
-              <StationCta dark={dark} onClick={() => verify.mutate()} disabled={verify.isPending || !row.hasIneFront || !row.hasIneBack}>
-                {verify.isPending ? "Verificando…" : "Verificar INE"}
-              </StationCta>
-            ) : mode === "needs-override" ? (
-              <StationCta
-                dark={dark}
-                disabled={blockers.length > 0 || enable.isPending}
-                onClick={() => setOverrideMessage("El motor biométrico no confirmó la identidad. Puedes habilitar de todos modos si justificas tu decisión.")}
-              >
-                Anular resultado y habilitar…
-              </StationCta>
-            ) : (
-              <StationCta dark={dark} disabled={blockers.length > 0 || enable.isPending} onClick={() => setConfirmEnable(true)}>
-                Habilitar firma
-              </StationCta>
-            )}
-            <StationButton dark={dark} disabled={reject.isPending} onClick={() => setConfirmReject(true)}>
+          <p>{fixing ? "Vuelve sola a la mesa de control cuando se corrija lo que pidió RH." : "Pasa a la mesa de control cuando estén el consentimiento, la INE y la prueba de vida."}</p>
+          {row.reviewBlock ? null : (
+            <StationButton dark={dark} className="mt-6" disabled={reject.isPending} onClick={() => setRejecting(true)}>
               Rechazar alta
             </StationButton>
-          </div>
-          {blockers.length > 0 ? <p className="mt-4 text-[15px]">Para habilitar falta {joinEs(blockers)}.</p> : null}
-          <p className="mt-4 text-[13px] leading-snug opacity-75">
-            Tu decisión queda en la historia con tu nombre{myName ? ` (${myName})` : ""}, como {mode === "needs-override" ? "anulación manual con motivo" : REVIEW_MODE_TEXT[mode].label.toLowerCase()}.
-          </p>
+          )}
         </>
       ),
     enabled:
@@ -391,7 +351,7 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
             Ya puede firmar documentos{row.enabledSignerId ? " como " : "."}
             {row.enabledSignerId ? <span className="break-all font-mono text-[15px]">{row.enabledSignerId}</span> : null}
           </p>
-          <StationButton dark={dark} className="mt-6 text-destructive" disabled={reject.isPending} onClick={() => setConfirmReject(true)}>
+          <StationButton dark={dark} className="mt-6 text-destructive" disabled={reject.isPending} onClick={() => setRejecting(true)}>
             <Ban strokeWidth={1.7} aria-hidden /> Revocar firma
           </StationButton>
           <p className="mt-4 text-[13px] leading-snug opacity-75">Si ya no debe firmar, revócala: pierde el acceso y su alta se conserva como evidencia.</p>
@@ -438,6 +398,31 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
             ) : null}
           </div>
         </motion.header>
+
+        {fixing ? (
+          <section aria-labelledby="corregir" className="mb-5 flex flex-wrap items-center justify-between gap-x-8 gap-y-4 rounded-[28px] bg-[#fbe9e3] px-5 py-6 sm:px-9">
+            <div className="min-w-0 flex-1 basis-[380px]">
+              <h2 id="corregir" className="text-[22px] font-semibold tracking-[-0.02em]">
+                Corrige {correctionPhrase(row.correctionItems)}
+              </h2>
+              <p className="mt-1.5 text-[17px] leading-snug [overflow-wrap:anywhere]">{row.reviewReason}</p>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Lo pidió {row.reviewedByName ?? "RH"}
+                {row.reviewedAt ? `, ${when.format(new Date(row.reviewedAt))}` : ""}.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {row.correctionItems?.includes("DATOS") ? (
+                <button type="button" className={cn(soft, "bg-foreground text-background hover:bg-[#2b2b2b]")} onClick={() => setEditing(true)}>
+                  <Pencil strokeWidth={1.7} aria-hidden /> Corregir los datos
+                </button>
+              ) : null}
+              <button type="button" className={soft} onClick={() => setResubmitting(true)}>
+                Ya estaba bien
+              </button>
+            </div>
+          </section>
+        ) : null}
 
         <Stations
           steps={steps}
@@ -503,76 +488,44 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
 
       {editing ? <EditOnboardingDialog key={row.updatedAt ?? row.id} row={row} open onOpenChange={setEditing} /> : null}
       <DeleteOnboardingDialog row={row} open={deleting} onOpenChange={setDeleting} onDeleted={() => router.push("/onboarding")} />
-      <ConfirmDialog
-        open={confirmEnable}
-        onOpenChange={setConfirmEnable}
-        title="Habilitar firma"
-        description={`RH confirma que la INE fue revisada y habilita a ${row.fullName}. Queda registrado como: ${mode === "needs-override" ? "anulación manual" : REVIEW_MODE_TEXT[mode].label.toLowerCase()}.`}
-        confirmLabel="Habilitar"
-        pending={enable.isPending}
-        onConfirm={() => {
-          enable.mutate({});
-          setConfirmEnable(false);
-        }}
-      />
-      <ConfirmDialog
-        open={confirmReject}
-        onOpenChange={setConfirmReject}
-        title={revoking ? `¿Revocar la firma de ${row.fullName}?` : "¿Rechazar esta alta?"}
-        description={
-          revoking
-            ? `${row.fullName} deja de poder entrar y firmar en Prestige. Lo que ya firmó sigue válido y su alta se conserva como evidencia. La revocación queda en la auditoría con tu nombre.`
-            : `${row.fullName} no podrá firmar en Prestige con esta alta. El rechazo queda en la auditoría.`
-        }
-        confirmLabel={revoking ? "Revocar firma" : "Rechazar alta"}
-        destructive
-        pending={reject.isPending}
-        onConfirm={() => reject.mutate()}
-      />
-      <Dialog open={overrideMessage !== null} onOpenChange={(o) => !enable.isPending && !o && setOverrideMessage(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>La prueba biométrica no pasó</DialogTitle>
-            <DialogDescription>{overrideMessage}</DialogDescription>
-          </DialogHeader>
-          <Field
-            label="Motivo de la anulación"
-            htmlFor="override-notes"
-            hint={`Mínimo 10 caracteres (${overrideNotes.trim().length} de 10). Queda en la auditoría con tu nombre.`}
-          >
-            <Textarea
-              id="override-notes"
-              value={overrideNotes}
-              maxLength={2000}
-              onChange={(e) => setOverrideNotes(e.target.value)}
-            />
-          </Field>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOverrideMessage(null)} disabled={enable.isPending}>
-              Cancelar
-            </Button>
-            <Button
-              onClick={() => enable.mutate({ override: true, notes: overrideNotes })}
-              disabled={enable.isPending || overrideNotes.trim().length < 10}
-            >
-              Habilitar con anulación
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {rejecting ? (
+        <ReasonDialog
+          open
+          onOpenChange={setRejecting}
+          title={revoking ? `¿Revocar la firma de ${row.fullName}?` : "¿Rechazar esta alta?"}
+          description={
+            revoking
+              ? `${row.fullName} deja de poder entrar y firmar en Prestige. Lo que ya firmó sigue válido y su alta se conserva como evidencia.`
+              : `${row.fullName} no podrá firmar en Prestige con esta alta. El motivo le llega a quien la pidió.`
+          }
+          confirmLabel={revoking ? "Revocar firma" : "Rechazar alta"}
+          destructive
+          pending={reject.isPending}
+          onConfirm={(notes) => reject.mutate(notes)}
+        />
+      ) : null}
+      {resubmitting ? (
+        <ReasonDialog
+          open
+          onOpenChange={setResubmitting}
+          title="Devolver a revisión sin cambios"
+          description="Explica por qué lo que pidió RH ya estaba bien. Quien lo pidió recibe tu explicación."
+          confirmLabel="Devolver a revisión"
+          pending={resubmit.isPending}
+          onConfirm={(notes) => resubmit.mutate(notes)}
+        />
+      ) : null}
     </AppShell>
   );
 }
 
 const WRAP = "mx-auto max-w-[1280px] pb-16 min-[106.25rem]:max-w-[1432px]";
 
-/** Una prueba del alta: palomita si está, cruz si falta. */
-function Proof({ ok, text }: { ok: boolean; text: string }) {
-  const Icon = ok ? Check : X;
+function Reason({ label, text }: { label: string; text: string }) {
   return (
-    <li className="flex items-start gap-3">
-      <Icon className={cn("mt-[3px] size-[18px] shrink-0", ok ? "text-primary" : "opacity-60")} strokeWidth={2.4} aria-hidden />
-      <span>{text}</span>
-    </li>
+    <p className="mt-4 rounded-[18px] bg-background/80 p-4 text-[15px] text-foreground [overflow-wrap:anywhere]">
+      <span className="font-semibold">{label}: </span>
+      {text}
+    </p>
   );
 }

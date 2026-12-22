@@ -26,8 +26,9 @@ describe("queueTag", () => {
     });
     expect(queueTag({ ...base, hasIneBack: false }).label).toBe("Falta INE");
     expect(queueTag({ ...base, hasSelfie: false }).label).toBe("Falta prueba de vida");
-    expect(queueTag(base)).toEqual({ label: "Verificar INE", tone: "dark" });
-    expect(queueTag({ ...base, ineVerified: true }).label).toBe("Decide RH");
+    expect(queueTag(base)).toEqual({ label: "Por revisar", tone: "dark" });
+    expect(queueTag({ ...base, reviewBlock: "REQUESTER" }).label).toBe("Revisa otra persona");
+    expect(queueTag({ ...base, status: "CORRECCION", correctionItems: ["SELFIE"] }).label).toBe("Por corregir");
     expect(queueTag({ ...base, status: "HABILITADO" }).tone).toBe("good");
     expect(queueTag({ ...base, status: "RECHAZADO" }).tone).toBe("bad");
   });

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   biometricOutcome,
-  enableBlockers,
+  foldViews,
+  inReview,
   enabledReviewMode,
   groupOnboarding,
   joinEs,
@@ -104,8 +105,8 @@ describe("nextAction y groupOnboarding", () => {
     });
   });
   it("con todo capturado, la decisión es de RH", () => {
-    expect(nextAction(ready)).toEqual({ needsRh: true, sentence: "Tu decisión: verificar la INE y habilitar" });
-    expect(nextAction({ ...ready, ineVerified: true }).sentence).toBe("Tu decisión: habilitar o rechazar");
+    expect(nextAction(ready)).toEqual({ needsRh: true, sentence: "Espera tu revisión en la mesa de control" });
+    expect(nextAction({ ...ready, reviewBlock: "REQUESTER" }).needsRh).toBe(false);
   });
   it("cerradas dicen su resultado", () => {
     expect(nextAction({ ...ready, status: "HABILITADO", enabledSignerId: "marcos" }).sentence).toBe("Ya puede firmar como marcos");
@@ -124,14 +125,34 @@ describe("nextAction y groupOnboarding", () => {
   });
 });
 
-describe("enableBlockers", () => {
-  it("lista lo que falta para habilitar", () => {
-    expect(enableBlockers(row({ biometricConsentAt: null }))).toEqual([
-      "el consentimiento del titular",
-      "verificar la INE",
-      "la prueba de vida",
+describe("corrección pedida por la mesa", () => {
+  const fix = { ...ready, status: "CORRECCION", correctionItems: ["INE_FRENTE", "DATOS"] };
+  it("no está en revisión y dice qué falta", () => {
+    expect(inReview(ready)).toBe(true);
+    expect(inReview(fix)).toBe(false);
+    expect(nextAction(fix)).toEqual({ needsRh: false, sentence: "Falta corregir el frente de la INE y los datos" });
+  });
+  it("la estación por corregir vuelve a ser la actual", () => {
+    const steps = onboardingSteps(fix);
+    expect(steps[1]).toMatchObject({ state: "current", detail: "Falta corregir el frente de la INE." });
+    expect(onboardingSteps({ ...fix, correctionItems: ["SELFIE"] })[2]).toMatchObject({ state: "current", detail: "Falta repetir la selfie." });
+  });
+});
+
+describe("foldViews", () => {
+  const view = (part: string, createdAt: string, actorId = "luis") => ({ action: "EVIDENCE_VIEWED", actorId, createdAt, payload: { part } });
+  it("junta las imágenes que una persona abrió de una vez, sin mezclar personas ni visitas", () => {
+    const out = foldViews([
+      view("selfie", "2026-12-22T10:00:00Z"),
+      view("ine-front", "2026-12-22T10:00:01Z"),
+      view("ine-front", "2026-12-22T10:00:02Z", "marta"),
+      view("ine-front", "2026-12-22T12:00:00Z", "marta"),
     ]);
-    expect(enableBlockers({ ...ready, ineVerified: true })).toEqual([]);
+    expect(out.map((e) => onboardingAuditLine(e).title)).toEqual([
+      "Consultó el frente de la INE y la selfie",
+      "Consultó el frente de la INE",
+      "Consultó el frente de la INE",
+    ]);
   });
 });
 

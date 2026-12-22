@@ -17,6 +17,8 @@ function make(row: Record<string, unknown> = {}, accounts?: any, taken: string[]
     ineHash: null,
     ineOcr: null,
     selfie: null,
+    requestedBy: 'solicita',
+    correctionItems: [],
     ...row,
   };
   const prisma = {
@@ -40,7 +42,7 @@ function make(row: Record<string, unknown> = {}, accounts?: any, taken: string[]
     getObject: vi.fn(async () => JPG),
     deleteObject: vi.fn(async () => undefined),
   };
-  const collab = { audit: vi.fn(async () => undefined) };
+  const collab = { audit: vi.fn(async () => undefined), notify: vi.fn(async () => undefined) };
   const ocr = { recognizeIne: vi.fn(async () => ({ engine: 't', fields: {} })) };
   const biometrics = { analyze: vi.fn(async () => ({ livenessOk: true })), kind: 'noop' };
   const svc = new OnboardingService(
@@ -203,7 +205,7 @@ describe('OnboardingService: usuario de acceso del alta', () => {
   it('rechazar el alta deshabilita la cuenta y lo audita', async () => {
     const kc = keycloak();
     const { svc, collab } = make({ accountId: 'kc-1', username: 'mperez' }, kc);
-    await svc.reject('ob1', { actorId: 'rh', tenantId: 'acme', notes: 'no procede' });
+    await svc.reject('ob1', { actorId: 'rh', tenantId: 'acme', notes: 'La INE no es de la persona' });
     expect(kc.disableUser).toHaveBeenCalledWith('kc-1');
     expect(collab.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'ACCOUNT_DISABLED' }));
   });
@@ -224,7 +226,7 @@ describe('OnboardingService: usuario de acceso del alta', () => {
       throw new Error('caído');
     });
     const { svc, prisma } = make({ accountId: 'kc-1', username: 'mperez' }, keycloak({ disableUser }));
-    await expect(svc.reject('ob1', { actorId: 'rh', tenantId: 'acme' })).resolves.toBeTruthy();
+    await expect(svc.reject('ob1', { actorId: 'rh', tenantId: 'acme', notes: 'La INE no es de la persona' })).resolves.toBeTruthy();
     expect((prisma.onboardingCase.update.mock.calls[0] as any)[0].data.status).toBe('RECHAZADO');
   });
 });

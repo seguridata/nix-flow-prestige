@@ -1,4 +1,18 @@
-import { Equals, IsBoolean, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  ArrayNotEmpty,
+  ArrayUnique,
+  Equals,
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsIn,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
+import { CORRECTION_ITEMS, type CorrectionItem } from './review-policy';
 
 const KINDS = ['EMPLEADO', 'PROVEEDOR', 'CLIENTE'] as const;
 
@@ -69,7 +83,46 @@ export class OnboardingActionDto {
   approve?: boolean;
 }
 
-export class EnableOnboardingDto {
+/** `updatedAt` del alta que la persona tenía en pantalla: si cambió después, la decisión se rechaza con 409. */
+export class DecisionDto {
+  @IsOptional()
+  @IsISO8601()
+  seenUpdatedAt?: string;
+}
+
+/** Rechazo de la mesa de control, o revocación de una identidad habilitada. El motivo (≥ 10) lo valida el servicio. */
+export class RejectOnboardingDto extends DecisionDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string;
+}
+
+export class RequestCorrectionDto extends DecisionDto {
+  @IsArray()
+  @ArrayNotEmpty({ message: 'Indica qué se debe corregir' })
+  @ArrayUnique()
+  @IsIn(CORRECTION_ITEMS, { each: true })
+  items!: CorrectionItem[];
+
+  @IsString()
+  @MaxLength(2000)
+  notes!: string;
+}
+
+/** Devolver el alta a revisión sin cambiar nada de lo pedido, con la explicación. */
+export class ResubmitOnboardingDto {
+  @IsString()
+  @MaxLength(2000)
+  notes!: string;
+}
+
+export class EnableOnboardingDto extends DecisionDto {
+  /** Quien aprueba declara que cotejó la INE: equivale a verificarla en el mismo paso. */
+  @IsOptional()
+  @IsBoolean()
+  ineReviewed?: boolean;
+
   /** Anular un resultado biométrico NO aprobado. Exige `notes` (≥ 10 caracteres) y queda auditado. */
   @IsOptional()
   @IsBoolean()

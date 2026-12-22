@@ -11,10 +11,12 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { PageQueryDto } from '../common/pagination';
 import { Throttle } from '@nestjs/throttler';
 import { ONBOARDING_THROTTLE } from '../common/throttle-tracker';
@@ -29,6 +31,9 @@ import {
   CreateOnboardingDto,
   EnableOnboardingDto,
   OnboardingActionDto,
+  RejectOnboardingDto,
+  RequestCorrectionDto,
+  ResubmitOnboardingDto,
   UpdateOnboardingDto,
 } from './dto';
 
@@ -54,7 +59,7 @@ export class OnboardingController {
 
   @Get()
   list(@Query() page: PageQueryDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.onboarding.list(user.tenantId, page);
+    return this.onboarding.list(user.tenantId, page, user.actorId);
   }
 
   @Get('biometric-consent')
@@ -92,7 +97,7 @@ export class OnboardingController {
 
   @Get(':id')
   get(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.onboarding.get(id, user.tenantId);
+    return this.onboarding.get(id, user.tenantId, user.actorId);
   }
 
   /** Corrige los datos de un alta abierta (tipo, nombre, correo, CURP, RFC). */
@@ -145,11 +150,42 @@ export class OnboardingController {
   @StepUp(600) // A-11 — habilitar una identidad para firmar exige re-auth reciente
   @Post(':id/actions/enable')
   enable(@Param('id') id: string, @Body() body: EnableOnboardingDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.onboarding.enable(id, { ...actor(user), override: body.override, notes: body.notes });
+    return this.onboarding.enable(id, { ...body, ...actor(user) });
+  }
+
+  /** Mesa de control: devuelve el alta con lo que se debe corregir y el motivo. */
+  @Post(':id/actions/request-correction')
+  requestCorrection(@Param('id') id: string, @Body() body: RequestCorrectionDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.onboarding.requestCorrection(id, { ...body, ...actor(user) });
+  }
+
+  /** Lo pedido ya estaba bien: el alta vuelve a revisión con una explicación. */
+  @Post(':id/actions/resubmit')
+  resubmit(@Param('id') id: string, @Body() body: ResubmitOnboardingDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.onboarding.resubmit(id, { ...body, ...actor(user) });
   }
 
   @Post(':id/actions/reject')
-  reject(@Param('id') id: string, @Body() body: OnboardingActionDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.onboarding.reject(id, { ...actor(user), notes: body.notes });
+  reject(@Param('id') id: string, @Body() body: RejectOnboardingDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.onboarding.reject(id, { ...body, ...actor(user) });
+  }
+
+  /** Imagen de la INE o selfie para quien revisa. Cada consulta queda en la auditoría del alta. */
+  @Get(':id/evidence/:part')
+  async evidence(
+    @Param('id') id: string,
+    @Param('part') part: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res() res: Response,
+  ): Promise<void> {
+    const { bytes, mime } = await this.onboarding.evidence(id, part, actor(user));
+    res.set({
+      'Content-Type': mime,
+      'Content-Length': String(bytes.length),
+      'Content-Disposition': 'inline',
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(bytes);
   }
 }

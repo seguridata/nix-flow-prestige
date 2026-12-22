@@ -16,13 +16,15 @@ export class ApiError extends Error {
 interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
   idempotencyKey?: string;
+  /** `blob`: respuesta binaria (imágenes). Por defecto, JSON. */
+  as?: "json" | "blob";
 }
 
 /** `session_unavailable` lo responde el proxy ANTES de tocar el BFF, así que reintentar es seguro (aun en POST). */
 const SESSION_RETRY_DELAYS_MS = [1_000, 3_000];
 
 async function request<T>(path: string, options: RequestOptions = {}, attempt = 0): Promise<T> {
-  const { body, idempotencyKey, headers, ...rest } = options;
+  const { body, idempotencyKey, headers, as = "json", ...rest } = options;
   const isForm = typeof FormData !== "undefined" && body instanceof FormData;
   // Blob: bytes crudos (las partes de una subida grande).
   const isBlob = !isForm && typeof Blob !== "undefined" && body instanceof Blob;
@@ -90,7 +92,7 @@ async function request<T>(path: string, options: RequestOptions = {}, attempt = 
   }
 
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  return (as === "blob" ? await res.blob() : await res.json()) as T;
 }
 
 /**
@@ -105,6 +107,7 @@ export function fallbackMessage(status: number, path: string): string {
 export const apiClient = {
   get: <T>(path: string, options?: RequestOptions) =>
     request<T>(path, { ...options, method: "GET" }),
+  blob: (path: string) => request<Blob>(path, { method: "GET", as: "blob" }),
   post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     request<T>(path, { ...options, method: "POST", body }),
   put: <T>(path: string, body?: unknown, options?: RequestOptions) =>

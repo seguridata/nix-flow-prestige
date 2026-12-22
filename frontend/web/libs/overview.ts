@@ -86,7 +86,7 @@ export function actionQueue(input: {
       kind: "alta",
       title: `Revisar alta de ${r.fullName}`,
       detail: "Espera la decisión de RH.",
-      href: `/onboarding/${r.id}`,
+      href: `/onboarding/mesa?alta=${r.id}`,
       cta: "Revisar",
     })),
     ...input.broken.map<ActionItem>((r) => ({
