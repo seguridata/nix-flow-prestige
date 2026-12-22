@@ -39,6 +39,8 @@ x-bff-env: &bff-env
   ONBOARDING_ALLOW_ENABLED_DELETE: ${ONBOARDING_ALLOW_ENABLED_DELETE:-false}
   MCP_ENABLED: "true"
   MCP_RESOURCE_URL: ${API_PUBLIC_URL:?}/mcp
+  # Clientes MCP que llaman desde un navegador (p. ej. MCP Inspector). Claude llama desde sus servidores: no lo necesita.
+  MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
   TEMPORAL_ADDRESS: prestige-temporal:7233
   TEMPORAL_NAMESPACE: default
   TEMPORAL_TASK_QUEUE: prestige
