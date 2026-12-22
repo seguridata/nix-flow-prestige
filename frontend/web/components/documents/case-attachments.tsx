@@ -1,10 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Download, FileSpreadsheet, FileText, FileType2, ImageIcon, Paperclip } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, FileType2, ImageIcon } from "lucide-react";
 
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { formatBytes } from "@/libs/attachments";
 import { documentContentUrl } from "@/services/documents-service";
 import { fetchCaseAttachments, type CaseAttachment } from "@/services/formats-service";
@@ -21,65 +19,54 @@ const labelOf = (key: string) => key.replace(/[_-]+/g, " ").replace(/^\w/, (c) =
 
 /**
  * Anexos que viajaron con el formato (ADR-008). Los ve el dueño del expediente y quienes firman o reciben su
- * solicitud; para cualquier otra persona el BFF responde 404 y el bloque simplemente no aparece.
+ * solicitud; para cualquier otra persona el BFF responde 404 y la lista queda vacía.
  */
-export function CaseAttachments({ caseId }: { caseId: string | undefined }) {
-  const query = useQuery({
+export function useCaseAttachments(caseId: string | undefined) {
+  return useQuery({
     queryKey: ["case-attachments", caseId],
     queryFn: () => fetchCaseAttachments(caseId as string),
     enabled: Boolean(caseId),
     retry: false,
   });
+}
 
-  if (!caseId || query.isError) return null;
-  if (query.isLoading) return <Skeleton className="h-28 w-full" />;
-  const items = query.data ?? [];
-  if (items.length === 0) return null;
+export function CaseAttachments({ items }: { items: CaseAttachment[] }) {
+  if (items.length === 0) return <p className="text-[15px] text-muted-foreground">Este expediente no tiene anexos.</p>;
 
   const groups = new Map<string, CaseAttachment[]>();
   for (const a of items) groups.set(a.attachmentKey, [...(groups.get(a.attachmentKey) ?? []), a]);
 
   return (
-    <Card className="gap-0 p-0" data-testid="case-attachments">
-      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-        <Paperclip className="size-4 text-muted-foreground" strokeWidth={1.75} />
-        <h2 className="text-sm font-semibold">Anexos del expediente</h2>
-        <span className="text-sm text-muted-foreground tabular-nums">
-          {items.length} {items.length === 1 ? "archivo" : "archivos"}
-        </span>
-      </div>
-      <div className="divide-y divide-border">
-        {[...groups.entries()].map(([key, files]) => (
-          <section key={key} aria-label={labelOf(key)} className="px-4 py-3">
-            <h3 className="mb-1 text-sm font-medium">{labelOf(key)}</h3>
-            <ul>
-              {files.map((f) => {
-                const Icon = iconFor(f.mimeType, f.filename);
-                return (
-                  <li key={f.documentId} className="flex items-center gap-3 py-2">
-                    <Icon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm">{f.filename}</p>
-                      <p className="font-mono text-xs text-muted-foreground tabular-nums">
-                        {formatBytes(f.sizeBytes)} · SHA-256 {f.hash.slice(0, 10)}…
-                      </p>
-                    </div>
-                    <a
-                      href={documentContentUrl(f.documentId)}
-                      download={f.filename}
-                      aria-label={`Guardar ${f.filename} en mis archivos`}
-                      className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md border border-border px-3 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Download className="size-4" />
-                      Guardar en mis archivos
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ))}
-      </div>
-    </Card>
+    <div className="space-y-6" data-testid="case-attachments">
+      {[...groups.entries()].map(([key, files]) => (
+        <section key={key} aria-label={labelOf(key)}>
+          <h3 className="mb-1 text-sm font-semibold">{labelOf(key)}</h3>
+          <ul className="divide-y divide-[#e3e6e0]">
+            {files.map((f) => {
+              const Icon = iconFor(f.mimeType, f.filename);
+              const url = documentContentUrl(f.documentId);
+              return (
+                <li key={f.documentId} className="flex min-h-16 items-center gap-3">
+                  <Icon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+                  <a href={url} target="_blank" rel="noreferrer" title={`SHA-256 ${f.hash}`} className="min-w-0 flex-1 rounded-md py-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-green-ink">
+                    <span className="block truncate text-[15px] font-medium">{f.filename}</span>
+                    <span className="block text-[13px] tabular-nums text-muted-foreground">{formatBytes(f.sizeBytes)}</span>
+                  </a>
+                  <a
+                    href={url}
+                    download={f.filename}
+                    aria-label={`Guardar ${f.filename} en mis archivos`}
+                    title="Guardar en mis archivos"
+                    className="grid size-11 shrink-0 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-brand-green-ink"
+                  >
+                    <Download className="size-[18px]" strokeWidth={1.75} aria-hidden />
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
   );
 }
