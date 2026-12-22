@@ -60,7 +60,7 @@ export function SessionChecks({
     );
   }
 
-  const until = sessionUntil(session);
+  const until = sessionUntil(session).replace(/\.$/, ""); // «a.m.» ya trae su punto
   const many = session.items.length > 1;
   const note = many
     ? `Vale para tus ${session.items.length} documentos pendientes hasta las ${until}.`

@@ -1,14 +1,20 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CircleCheck, CircleX, ExternalLink, Loader2, ShieldCheck } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, Files, Loader2, PenLine, ShieldCheck, X } from "lucide-react";
+import { AppShell } from "@/components/layout/app-shell";
+import { SPRING } from "@/components/new/ficha";
 import { AutographPad } from "@/components/signature/autograph-pad";
 import { IdScanStep } from "@/components/signature/ceremony-steps";
 import { SessionChecks } from "@/components/signature/session-checks";
 import { ConsentCheck, MethodOption, SIGNING_METHOD_TEXT } from "@/components/signature/signing-parts";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { documentName } from "@/libs/document-desk";
+import { EASE_OUT } from "@/libs/motion";
 import { planSigning } from "@/libs/signing-plan";
 import { useSigningSession } from "@/hooks/use-signing-session";
 import { describeRule, remainingAfterSign } from "@/libs/method-rule";
@@ -22,10 +28,13 @@ import {
   signRequest,
 } from "@/services/signature-requests-service";
 import { internalSigningSessionApi, isSessionGone, sessionSatisfies } from "@/services/signing-session-service";
+import { documentContentUrl } from "@/services/documents-service";
 import { useSession } from "@/store/session-store";
+import { cn } from "@/libs/utils";
 
 /**
- * Firmar varios documentos juntos: se revisan, se verifica la identidad UNA vez (INE, código y passkey de la sesión
+ * Firmar varios documentos juntos, como hojas sobre una mesa: tocar una hoja la sella como revisada y la mete al lote.
+ * Desde la barra se verifica la identidad UNA vez (INE, código y passkey de la sesión
  * de firma, que cubre exactamente los documentos elegidos) y se firma cada uno con el mismo método. Solo métodos que
  * no piden algo distinto por documento; SSH, videofirma, multilateral y biométrica se firman en su pantalla.
  */
@@ -38,16 +47,30 @@ interface Candidate {
   requestId: string;
   documentId: string;
   title: string;
+  /** Quién lo pide y cuándo vence. */
+  note: string;
   usable: SignatureMethod[];
   request: SignatureRequest;
 }
 
+type Panel = "identidad" | "firma" | null;
+
+const BatchSheet = dynamic(() => import("@/components/signature/batch-sheet").then((m) => m.BatchSheet), { ssr: false });
+const PdfSheet = dynamic(() => import("@/components/documents/pdf-sheet").then((m) => m.PdfSheet), { ssr: false });
+const Pager = dynamic(() => import("@/components/new/pdf-preview").then((m) => m.Pager), { ssr: false });
+
+const count = (n: number) => `${n} ${n === 1 ? "documento" : "documentos"}`;
+const dueDate = (iso: string) => new Date(iso).toLocaleDateString("es-MX", { day: "numeric", month: "short" }).replace(".", "");
+
 export default function FirmarVariosPage() {
   const { signerId } = useSession();
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<Set<string> | null>(null);
-  const [reviewed, setReviewed] = useState(false);
-  const [lockedIds, setLockedIds] = useState<string[] | null>(null);
+  // Hojas selladas: revisadas y dentro del lote.
+  const [stamped, setStamped] = useState<ReadonlySet<string>>(new Set());
+  // El lote en firma. Se guarda completo porque lo ya firmado desaparece de la Bandeja.
+  const [locked, setLocked] = useState<Candidate[] | null>(null);
+  const [reading, setReading] = useState<Candidate | null>(null);
+  const [panel, setPanel] = useState<Panel>(null);
   const [pickedMethod, setMethod] = useState<SignatureMethod | null>(null);
   const [stroke, setStroke] = useState<Blob | null>(null);
   const [dynamicStroke, setDynamicStroke] = useState<string | null>(null);
@@ -88,14 +111,15 @@ export default function FirmarVariosPage() {
         allowedNow: me.allowedMethodsNow ?? request.allowedMethodsNow,
       }).now;
       const usable = now.filter((m) => BATCH_METHODS.includes(m) && (configured.size === 0 || configured.has(m)));
-      return [{ requestId: request.id, documentId: item.documentId, title: item.documentTitle, usable, request }];
+      return [{ requestId: request.id, documentId: item.documentId, title: documentName(item.documentTitle), note: item.expiresAt ? `${item.requestedByName}. Vence el ${dueDate(item.expiresAt)}` : item.requestedByName, usable, request }];
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, details.map((d) => d.dataUpdatedAt).join(","), caps.data, signerId]);
 
-  const chosen = selected ?? new Set(candidates.filter((c) => c.usable.length > 0).map((c) => c.requestId));
-  const chosenList = candidates.filter((c) => chosen.has(c.requestId));
-  const batch = lockedIds ? candidates.filter((c) => lockedIds.includes(c.requestId)) : chosenList;
+  const chosen = candidates.filter((c) => c.usable.length > 0 && stamped.has(c.requestId));
+  const batch = locked ? locked.map((c) => candidates.find((n) => n.requestId === c.requestId) ?? c) : chosen;
+  const lockedIds = locked?.map((c) => c.requestId) ?? [];
+  const sheets = locked ? batch : candidates;
 
   // Métodos que sirven para al menos un documento del lote; los que no lo admiten se firman aparte.
   const methods = BATCH_METHODS.filter((m) => batch.some((c) => c.usable.includes(m)));
@@ -105,8 +129,8 @@ export default function FirmarVariosPage() {
   const sessionApi = useMemo(() => internalSigningSessionApi(), []);
   const signingSession = useSigningSession({
     api: sessionApi,
-    enabled: Boolean(lockedIds?.length),
-    requestIds: lockedIds ?? [],
+    enabled: lockedIds.length > 0,
+    requestIds: lockedIds,
   });
   const session = signingSession.session;
 
@@ -120,16 +144,39 @@ export default function FirmarVariosPage() {
   const targets = coveredBy(method).filter((c) => outcomes[c.requestId]?.state !== "ok");
   const canSign = verified && !!method && consent && targets.length > 0 && (method !== "AUTOGRAFA" || !!stroke) && !running;
 
-  function toggle(id: string) {
-    const next = new Set(chosen);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setSelected(next);
+  // Al quedar verificada la identidad, la barra pasa sola a la firma.
+  const [wasVerified, setWasVerified] = useState(false);
+  if (wasVerified !== verified) {
+    setWasVerified(verified);
+    if (verified && panel === "identidad") setPanel("firma");
+  }
+
+  function stamp(id: string, on = !stamped.has(id)) {
+    const next = new Set(stamped);
+    if (on) next.add(id);
+    else next.delete(id);
+    setStamped(next);
+  }
+
+  function start() {
+    setLocked(chosen);
+    setPanel("identidad");
+  }
+
+  function changeSelection() {
+    if (session) void sessionApi.close(session.id).catch(() => undefined);
+    setLocked(null);
+    setPanel(null);
+    setMethod(null);
+    setStroke(null);
+    setDynamicStroke(null);
+    setConsent(false);
   }
 
   async function signAll() {
     if (!method || !session) return;
     setRunning(true);
+    setPanel(null);
     for (const c of targets) {
       try {
         const result = await signRequest(
@@ -160,146 +207,180 @@ export default function FirmarVariosPage() {
   }
 
   const signedCount = Object.values(outcomes).filter((o) => o.state === "ok").length;
+  const done = Boolean(locked) && batch.every((c) => outcomes[c.requestId]?.state === "ok");
+  const loading = inbox.isLoading || loadingDetails;
+
+  /** Lo único que falta, dicho en el botón; tocarlo lleva a donde se resuelve. */
+  const next: { text: string; go: () => void; ready?: boolean; disabled?: boolean } = running
+    ? { text: "Firmando…", go: () => undefined, disabled: true }
+    : !locked
+      ? chosen.length === 0
+        ? { text: "Revisa una hoja", go: () => undefined, disabled: true }
+        : { text: `Continuar con ${chosen.length}`, go: start, ready: true }
+      : canSign
+        ? { text: `Firmar ${count(targets.length)}`, go: () => void signAll(), ready: true }
+        : !verified
+          ? { text: "Verifica tu identidad", go: () => setPanel("identidad") }
+          : !method
+            ? { text: "Elige cómo firmar", go: () => setPanel("firma") }
+            : targets.length === 0
+              ? { text: "Elige otro tipo de firma", go: () => setPanel("firma") }
+              : method === "AUTOGRAFA" && !stroke
+                ? { text: "Traza tu firma", go: () => setPanel("firma") }
+                : { text: "Falta tu consentimiento", go: () => setPanel("firma") };
+
+  const heading = loading
+    ? "Tus documentos por firmar"
+    : done
+      ? `Firmaste ${count(signedCount)}`
+      : sheets.length === 0
+        ? "No tienes documentos por firmar"
+        : `${count(sheets.length)} ${sheets.length === 1 ? "espera" : "esperan"} tu firma`;
+  const lead = loading
+    ? "Estamos abriendo cada hoja."
+    : done
+      ? "Cada firma quedó en el expediente de su documento, con la prueba de tu verificación."
+      : inbox.isError
+        ? "No pudimos cargar tu Bandeja. Vuelve a intentarlo en un momento."
+        : sheets.length === 0
+          ? "Cuando algo espere tu firma, aparecerá aquí."
+          : locked
+            ? "Verifica tu identidad una vez y firma todos con el mismo tipo de firma."
+            : "Toca cada hoja cuando la hayas revisado.";
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-3xl flex-col gap-6 px-4 py-6 sm:px-6">
-      <header className="flex items-center justify-between gap-3 border-b border-border pb-3">
-        <Button asChild variant="ghost" size="sm" className="-ml-2">
-          <Link href="/inbox">
-            <ArrowLeft /> Bandeja
+    <AppShell title="Firmar varios documentos" wide tone="sage">
+      <div className="mx-auto max-w-[1432px] pb-40">
+        <header className="mx-auto max-w-[760px] text-center">
+          <Link
+            href="/inbox"
+            className="inline-flex min-h-11 items-center gap-2 rounded-md px-2 text-sm font-medium text-[#3d474e] outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink"
+          >
+            <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden /> Bandeja
           </Link>
-        </Button>
-        <span className="text-sm text-muted-foreground">Prestige · Firmar varios documentos</span>
-      </header>
+          <h1 className="mt-1 text-balance text-[34px] font-medium leading-[1.06] tracking-[-0.045em] sm:text-[52px]">{heading}</h1>
+          <p className="mx-auto mt-3 max-w-[54ch] text-pretty text-lg leading-snug text-[#3d474e]" role="status">
+            {lead}
+          </p>
+          {locked && signedCount === 0 && !running ? (
+            <button
+              type="button"
+              onClick={changeSelection}
+              className="mt-3 inline-flex min-h-11 items-center rounded-full px-4 text-[15px] font-medium underline decoration-foreground/30 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink"
+            >
+              Cambiar la selección
+            </button>
+          ) : null}
+        </header>
 
-      <section>
-        <h1 className="text-2xl font-semibold tracking-tight">Firmar varios documentos juntos</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Revisa los documentos, verifica tu identidad una sola vez y fírmalos con el mismo método. Cada firma queda en el
-          expediente de su documento, con la prueba de tu verificación.
-        </p>
-      </section>
-
-      {inbox.isLoading || loadingDetails ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-          <Loader2 className="size-4 animate-spin" aria-hidden /> Cargando tus documentos pendientes…
-        </p>
-      ) : candidates.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No tienes documentos pendientes de firma en tu turno.</p>
-      ) : (
-        <>
-          <section aria-labelledby="docs" className="space-y-2">
-            <h2 id="docs" className="text-base font-semibold">
-              1. Documentos {lockedIds ? `(${batch.length})` : `(${chosenList.length} de ${candidates.length})`}
-            </h2>
-            <ul className="divide-y divide-border rounded-lg border border-border">
-              {(lockedIds ? batch : candidates).map((c) => {
-                const outcome = outcomes[c.requestId];
-                const batchable = c.usable.length > 0;
-                return (
-                  <li key={c.requestId} className="flex items-start gap-3 p-3">
-                    {lockedIds ? (
-                      outcome?.state === "ok" ? (
-                        <CircleCheck className="mt-0.5 size-5 shrink-0 text-[var(--brand-green-deep)]" aria-label="Firmado" />
-                      ) : outcome?.state === "error" ? (
-                        <CircleX className="mt-0.5 size-5 shrink-0 text-destructive" aria-label="Con error" />
-                      ) : (
-                        <span className="mt-0.5 size-5 shrink-0" aria-hidden />
-                      )
-                    ) : (
-                      <input
-                        type="checkbox"
-                        className="mt-1 size-4 shrink-0"
-                        aria-label={`Incluir ${c.title}`}
-                        checked={chosen.has(c.requestId)}
-                        disabled={!batchable}
-                        onChange={() => toggle(c.requestId)}
-                      />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="break-words text-sm font-medium">{c.title}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {batchable
-                          ? `Admite: ${c.usable.map((m) => SIGNING_METHOD_TEXT[m].label).join(", ")}`
-                          : "Su tipo de firma se hace en la pantalla del documento"}
-                      </p>
-                      {outcome ? (
-                        <p className={outcome.state === "error" ? "text-xs text-destructive" : "text-xs text-muted-foreground"} role="status">
-                          {outcome.text}
-                        </p>
-                      ) : null}
-                    </div>
-                    <Link
-                      href={batchable ? `/documents/${c.documentId}` : `/documents/${c.documentId}/firmar`}
-                      target="_blank"
-                      className="flex shrink-0 items-center gap-1 text-xs font-medium underline-offset-4 hover:underline"
-                    >
-                      {batchable ? "Ver" : "Firmar aparte"} <ExternalLink className="size-3" aria-hidden />
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-            {!lockedIds ? (
-              <div className="space-y-3 pt-2">
-                <ConsentCheck checked={reviewed} onChange={setReviewed}>
-                  Revisé el contenido de los {chosenList.length} documentos seleccionados.
-                </ConsentCheck>
-                <Button
-                  size="lg"
-                  className="w-full"
-                  disabled={!reviewed || chosenList.length === 0}
-                  onClick={() => setLockedIds(chosenList.map((c) => c.requestId))}
+        {loading ? (
+          <Loader2 className="mx-auto mt-16 size-6 animate-spin text-[#3d474e]" aria-hidden />
+        ) : (
+          <ul className="mt-12 flex flex-wrap items-start justify-center gap-x-[18px] gap-y-10 lg:gap-x-9">
+            {sheets.map((c, i) => {
+              const outcome = outcomes[c.requestId];
+              const batchable = c.usable.length > 0 || Boolean(locked);
+              const on = locked ? outcome?.state !== "error" : stamped.has(c.requestId);
+              return (
+                <motion.li
+                  key={c.requestId}
+                  initial={{ opacity: 0, y: 32 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.7, ease: EASE_OUT, delay: Math.min(i, 8) * 0.07 }}
+                  className="w-[calc(50%-9px)] max-w-[331px] md:w-[calc((100%-36px)/3)] lg:w-[calc((100%-108px)/4)]"
                 >
-                  Continuar con {chosenList.length} {chosenList.length === 1 ? "documento" : "documentos"}
-                </Button>
-              </div>
-            ) : signedCount === 0 && !running ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  if (session) void sessionApi.close(session.id).catch(() => undefined);
-                  setLockedIds(null);
-                  setReviewed(false);
-                }}
-              >
-                Cambiar la selección
-              </Button>
-            ) : null}
-          </section>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      aria-pressed={on}
+                      aria-label={batchable ? `Revisé ${c.title}` : `${c.title} se firma aparte`}
+                      disabled={!batchable || Boolean(locked)}
+                      onClick={() => stamp(c.requestId)}
+                      className="group block w-full rounded-[2px] text-left outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-4 focus-visible:ring-offset-[#dfe4d8]"
+                    >
+                      <span
+                        className={cn(
+                          "block transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
+                          batchable && !locked && "group-hover:-translate-y-2.5 group-hover:-rotate-[0.6deg] group-active:translate-y-0",
+                          !batchable && "opacity-60",
+                        )}
+                      >
+                        <BatchSheet url={documentContentUrl(c.documentId)} />
+                      </span>
+                    </button>
+                    <AnimatePresence initial={false}>
+                      {batchable && on ? (
+                        <motion.span
+                          aria-hidden
+                          initial={{ scale: 0, rotate: -40 }}
+                          animate={{ scale: 1, rotate: 0 }}
+                          exit={{ scale: 0, rotate: -20, transition: { duration: 0.16 } }}
+                          transition={{ type: "spring", stiffness: 420, damping: 22 }}
+                          className="pointer-events-none absolute -right-2 -top-2 grid size-11 place-items-center rounded-full bg-primary text-foreground ring-[5px] ring-[#dfe4d8] lg:-right-3.5 lg:-top-3.5 lg:size-16"
+                        >
+                          {outcome?.state === "ok" ? <PenLine className="size-5 lg:size-7" strokeWidth={2} /> : <Check className="size-5 lg:size-[30px]" strokeWidth={2.6} />}
+                        </motion.span>
+                      ) : null}
+                    </AnimatePresence>
+                  </div>
+                  <h2 className="mt-5 break-words text-pretty text-[17px] font-medium leading-tight tracking-[-0.015em] lg:text-[19px]">{c.title}</h2>
+                  {outcome ? (
+                    <p role="status" className={cn("mt-1 text-sm font-medium", outcome.state === "error" ? "text-destructive" : "text-foreground")}>
+                      {outcome.text}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-sm text-[#3d474e]">{batchable ? c.note : "Su tipo de firma se hace en su propia pantalla."}</p>
+                  )}
+                  {batchable ? (
+                    <button type="button" onClick={() => setReading(c)} className={sheetLink}>
+                      <BookOpen className="size-4" strokeWidth={1.75} aria-hidden /> Leer
+                      <span className="sr-only">{c.title}</span>
+                    </button>
+                  ) : (
+                    <Link href={`/documents/${c.documentId}/firmar`} className={sheetLink}>
+                      <PenLine className="size-4" strokeWidth={1.75} aria-hidden /> Firmar aparte
+                      <span className="sr-only">{c.title}</span>
+                    </Link>
+                  )}
+                </motion.li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
 
-          {lockedIds ? (
+      {!loading && sheets.length > 0 ? (
+        <div className="pointer-events-none fixed inset-x-3 bottom-3 z-[45] flex flex-col items-center gap-3.5 sm:bottom-6">
+          {locked && !done ? (
             <>
-              <section aria-labelledby="verify" className="space-y-3">
-                <h2 id="verify" className="text-base font-semibold">
-                  2. Verifica tu identidad una vez
-                </h2>
-                {session?.requireIdScan && session.live ? (
-                  <IdScanStep
-                    capture={(front, back) => sessionApi.captureId!(session.id, front, back)}
-                    captured={session.idScanCaptured}
-                    onCaptured={() => void signingSession.refresh()}
-                    note="Se guarda cifrada como evidencia en cada documento que la pide."
+              <DockPanel open={panel === "identidad"} label="Verifica tu identidad">
+                <h2 className="text-[22px] font-medium tracking-[-0.02em]">Verifica tu identidad</h2>
+                <p className="mb-4 mt-1 text-sm text-muted-foreground">Una vez para {batch.length === 1 ? "tu documento" : `los ${batch.length} documentos`}.</p>
+                <div className="space-y-3">
+                  {session?.requireIdScan && session.live ? (
+                    <IdScanStep
+                      capture={(front, back) => sessionApi.captureId!(session.id, front, back)}
+                      captured={session.idScanCaptured}
+                      onCaptured={() => void signingSession.refresh()}
+                      note="Se guarda cifrada como evidencia en cada documento que la pide."
+                    />
+                  ) : null}
+                  <SessionChecks
+                    handle={signingSession}
+                    needsPasskey={needsPasskey}
+                    passkeyRequired={Boolean(session?.requirePasskey)}
+                    otpChannels={otpChannels}
                   />
-                ) : null}
-                <SessionChecks
-                  handle={signingSession}
-                  needsPasskey={needsPasskey}
-                  passkeyRequired={Boolean(session?.requirePasskey)}
-                  otpChannels={otpChannels}
-                />
-                {session?.live && !needsPasskey && otpChannels.length === 0 && !session.requireIdScan ? (
-                  <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <ShieldCheck className="size-4" aria-hidden /> Estos documentos no piden verificación adicional.
-                  </p>
-                ) : null}
-              </section>
+                  {session?.live && !needsPasskey && otpChannels.length === 0 && !session.requireIdScan ? (
+                    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <ShieldCheck className="size-4" aria-hidden /> Estos documentos no piden verificación adicional.
+                    </p>
+                  ) : null}
+                </div>
+              </DockPanel>
 
-              <section aria-labelledby="method" className="space-y-3">
-                <h2 id="method" className="text-base font-semibold">
-                  3. Cómo vas a firmar
-                </h2>
+              <DockPanel open={panel === "firma"} label="Cómo firmas">
+                <h2 className="mb-4 text-[22px] font-medium tracking-[-0.02em]">Cómo firmas</h2>
                 <div className="space-y-2.5">
                   {methods.map((m) => {
                     const covered = coveredBy(m).length;
@@ -309,7 +390,7 @@ export default function FirmarVariosPage() {
                         selected={method === m}
                         onSelect={() => setMethod(m)}
                         label={SIGNING_METHOD_TEXT[m].label}
-                        hint={`${SIGNING_METHOD_TEXT[m].hint} ${covered === batch.length ? "Sirve para todos." : `Sirve para ${covered} de ${batch.length}.`}`}
+                        hint={covered === batch.length ? SIGNING_METHOD_TEXT[m].hint : `${SIGNING_METHOD_TEXT[m].hint} Sirve para ${covered} de ${batch.length}.`}
                       >
                         {m === "AUTOGRAFA" && method === "AUTOGRAFA" ? (
                           <div className="mt-3">
@@ -320,48 +401,158 @@ export default function FirmarVariosPage() {
                     );
                   })}
                 </div>
-              </section>
-
-              <section className="space-y-2">
-                <p className="text-sm font-medium">Consentimiento</p>
-                <div className="max-h-40 overflow-y-auto rounded-lg border border-border bg-muted/40 p-3 text-xs leading-relaxed">
+                <div className="mt-6 max-h-32 overflow-y-auto text-sm leading-relaxed text-muted-foreground" tabIndex={0} role="region" aria-label="Texto del consentimiento">
                   {consentText.data?.text ?? "Cargando el consentimiento…"}
                 </div>
-                <ConsentCheck checked={consent} onChange={setConsent}>
-                  Acepto firmar electrónicamente {targets.length === 1 ? "el documento" : `los ${targets.length} documentos`} y que se
-                  registren fecha, hora y datos técnicos como evidencia (versión {consentText.data?.version ?? "—"}).
-                </ConsentCheck>
-              </section>
-
-              <div className="space-y-2 pb-8">
-                <Button size="lg" className="h-14 w-full text-base" disabled={!canSign} onClick={signAll}>
-                  <ShieldCheck />
-                  {running
-                    ? "Firmando…"
-                    : method
-                      ? `Firmar ${targets.length} ${targets.length === 1 ? "documento" : "documentos"} con ${SIGNING_METHOD_TEXT[method].label}`
-                      : "Firmar documentos"}
-                </Button>
-                {!running && !canSign ? (
-                  <p className="text-center text-sm text-muted-foreground" role="status">
-                    {!verified
-                      ? "Verifica tu identidad para continuar."
-                      : !method
-                        ? "Elige cómo firmar."
-                        : targets.length === 0
-                          ? signedCount > 0
-                            ? `Listo: firmaste ${signedCount} ${signedCount === 1 ? "documento" : "documentos"}.`
-                            : "Ningún documento del lote admite este tipo de firma."
-                          : method === "AUTOGRAFA" && !stroke
-                            ? "Traza tu firma para continuar."
-                            : "Marca el consentimiento para poder firmar."}
-                  </p>
-                ) : null}
-              </div>
+                <div className="mt-3">
+                  <ConsentCheck checked={consent} onChange={setConsent}>
+                    Acepto firmar electrónicamente {(targets.length || batch.length) === 1 ? "el documento" : `los ${targets.length || batch.length} documentos`} y que se
+                    registren fecha, hora y datos técnicos como evidencia (versión {consentText.data?.version ?? "sin cargar"}).
+                  </ConsentCheck>
+                </div>
+              </DockPanel>
             </>
           ) : null}
-        </>
-      )}
-    </main>
+
+          <div
+            role="toolbar"
+            aria-label="Pasos para firmar"
+            className="pointer-events-auto flex max-w-full items-center gap-1 rounded-full bg-foreground p-2 text-background shadow-[0_30px_60px_-20px_rgb(25_25_25/0.6)] max-sm:w-full max-sm:justify-between"
+          >
+            <DockTab on={panel === null} onClick={() => setPanel(null)} label={`${locked ? batch.length : chosen.length} de ${sheets.length} revisados`}>
+              <Files className="size-[18px] md:hidden" strokeWidth={1.6} aria-hidden />
+              <span className="tabular-nums">
+                {done || signedCount ? signedCount : locked ? batch.length : chosen.length}/{sheets.length}
+              </span>
+              <span className="hidden md:inline">{done || signedCount ? "Firmados" : "Revisados"}</span>
+            </DockTab>
+            {done ? null : (
+              <>
+                <DockTab on={panel === "identidad"} disabled={!locked || running} onClick={() => setPanel(panel === "identidad" ? null : "identidad")} label={verified ? "Identidad verificada" : "Identidad"}>
+                  {verified ? <Check className="size-[18px] text-primary" strokeWidth={2.4} aria-hidden /> : <ShieldCheck className="size-[18px]" strokeWidth={1.6} aria-hidden />}
+                  <span className="hidden md:inline">Identidad</span>
+                </DockTab>
+                <DockTab on={panel === "firma"} disabled={!locked || running} onClick={() => setPanel(panel === "firma" ? null : "firma")} label="Firma">
+                  <PenLine className="size-[18px]" strokeWidth={1.6} aria-hidden />
+                  <span className="hidden md:inline">Firma</span>
+                </DockTab>
+              </>
+            )}
+            {done ? (
+              <Link href="/inbox" className={cn(dockCta, dockReady)}>
+                Volver a la Bandeja
+                <span className={cn(dockDot, "bg-foreground text-background")}>
+                  <ArrowRight className="size-[17px]" strokeWidth={2} aria-hidden />
+                </span>
+              </Link>
+            ) : (
+              <button type="button" onClick={next.go} disabled={next.disabled} className={cn(dockCta, next.ready ? dockReady : "bg-background hover:bg-white")}>
+                <span aria-live="polite">{next.text}</span>
+                <span className={cn(dockDot, next.ready ? "bg-foreground text-background" : "bg-foreground/10 text-foreground")}>
+                  {running ? (
+                    <Loader2 className="size-[17px] animate-spin" aria-hidden />
+                  ) : canSign ? (
+                    <PenLine className="size-[17px]" strokeWidth={1.8} aria-hidden />
+                  ) : (
+                    <ArrowRight className="size-[17px]" strokeWidth={2} aria-hidden />
+                  )}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      <Reader
+        key={reading?.requestId ?? "cerrado"}
+        doc={reading}
+        reviewed={reading ? Boolean(locked) || stamped.has(reading.requestId) : false}
+        onClose={() => setReading(null)}
+        onReviewed={(c) => {
+          stamp(c.requestId, true);
+          setReading(null);
+        }}
+      />
+    </AppShell>
+  );
+}
+
+const sheetLink =
+  "-ml-3 mt-1 inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-[15px] font-medium outline-none transition-colors duration-200 hover:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-brand-green-ink";
+const dockCta =
+  "group/cta ml-1 inline-flex h-[52px] min-w-0 items-center gap-3 rounded-full pl-5 pr-1.5 text-left text-[15px] font-semibold leading-tight text-foreground max-sm:gap-2 max-sm:pl-4 max-sm:text-sm outline-none transition-[background-color,transform] duration-300 focus-visible:ring-2 focus-visible:ring-white active:scale-[0.98] disabled:active:scale-100";
+const dockReady = "bg-primary hover:bg-[#93cc11]";
+const dockDot = "grid size-10 shrink-0 place-items-center rounded-full transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-enabled/cta:group-hover/cta:translate-x-0.5";
+
+function DockTab({ on, disabled, label, onClick, children }: { on: boolean; disabled?: boolean; label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="relative flex h-[52px] shrink-0 items-center rounded-full px-3 text-[15px] font-medium outline-none transition-colors duration-200 enabled:hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-primary disabled:text-white/60 md:px-[18px]"
+    >
+      {on ? <motion.span layoutId="lote-panel" aria-hidden transition={SPRING} className="absolute inset-0 rounded-full bg-white/15" /> : null}
+      <span className="relative flex items-center gap-2.5">{children}</span>
+    </button>
+  );
+}
+
+/** Panel sobre la barra. Cerrado sigue montado: ahí viven el código ya pedido y la firma ya trazada. */
+function DockPanel({ open, label, children }: { open: boolean; label: string; children: React.ReactNode }) {
+  return (
+    <motion.section
+      aria-label={label}
+      hidden={!open}
+      initial={false}
+      animate={open ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 24, scale: 0.97 }}
+      transition={open ? { duration: 0.45, ease: EASE_OUT } : { duration: 0 }}
+      className="pointer-events-auto max-h-[calc(100dvh-190px)] w-full max-w-[500px] overflow-y-auto rounded-[28px] bg-background p-6 shadow-[0_40px_80px_-30px_rgb(25_25_25/0.55)] sm:p-7"
+    >
+      {children}
+    </motion.section>
+  );
+}
+
+/** El documento completo, para leerlo sin salir del lote. */
+function Reader({ doc, reviewed, onClose, onReviewed }: { doc: Candidate | null; reviewed: boolean; onClose: () => void; onReviewed: (c: Candidate) => void }) {
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  return (
+    <Dialog open={Boolean(doc)} onOpenChange={(open) => (open ? undefined : onClose())}>
+      {doc ? (
+        <DialogContent showClose={false} className="flex max-h-[calc(100dvh-24px)] max-w-[min(860px,calc(100vw-24px))] flex-col gap-0 overflow-hidden rounded-[28px] border-0 bg-[#dfe4d8] p-0">
+          <div className="flex items-center justify-between gap-4 px-5 py-4 sm:px-7">
+            <div className="min-w-0">
+              <DialogTitle className="truncate text-lg font-medium">{doc.title}</DialogTitle>
+              <DialogDescription className="truncate text-sm text-[#3d474e]">{doc.note}</DialogDescription>
+            </div>
+            <DialogClose aria-label="Cerrar" className="grid size-11 shrink-0 place-items-center rounded-full bg-foreground/[0.07] outline-none transition-colors hover:bg-foreground/[0.12] focus-visible:ring-2 focus-visible:ring-brand-green-ink">
+              <X className="size-5" strokeWidth={1.75} aria-hidden />
+            </DialogClose>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-7">
+            <PdfSheet url={documentContentUrl(doc.documentId)} title={doc.title} page={page} max={800} onPdf={(pdf) => setTotal(pdf.numPages)} />
+          </div>
+          <div className="flex items-center justify-between gap-3 bg-background px-4 py-3 sm:px-7">
+            {total > 1 ? <Pager page={page} total={total} onGo={(n) => setPage(Math.min(Math.max(n, 1), total))} /> : <span />}
+            {reviewed ? (
+              <span className="inline-flex h-[52px] items-center gap-2 text-[15px] font-medium">
+                <Check className="size-5 text-brand-green-ink" strokeWidth={2.4} aria-hidden /> Revisado
+              </span>
+            ) : (
+              <button type="button" onClick={() => onReviewed(doc)} className={cn(dockCta, dockReady, "focus-visible:ring-foreground")}>
+                Ya lo revisé
+                <span className={cn(dockDot, "bg-foreground text-background")}>
+                  <Check className="size-[17px]" strokeWidth={2.4} aria-hidden />
+                </span>
+              </button>
+            )}
+          </div>
+        </DialogContent>
+      ) : null}
+    </Dialog>
   );
 }

@@ -202,7 +202,7 @@ export function ChatPanel({ canDraft = false }: { canDraft?: boolean }) {
   };
 
   // La página del documento trae su propia barra abajo: en pantallas angostas el botón sube para no taparla.
-  const raised = /^\/documents\/[^/]+$/.test(usePathname() ?? "");
+  const raised = /^\/(documents\/[^/]+|inbox\/firmar)$/.test(usePathname() ?? "");
 
   const submit = () => {
     const message = text.trim();
