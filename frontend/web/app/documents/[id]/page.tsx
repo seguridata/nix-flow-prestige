@@ -255,7 +255,7 @@ export default function DocumentDetailPage({
         </aside>
       </div>
 
-      <div className="pointer-events-none fixed inset-x-3 bottom-3 z-20 flex justify-center sm:bottom-6">
+      <div className="pointer-events-none fixed bottom-3 left-3 right-[calc(0.75rem+var(--companion,0px))] z-20 flex justify-center sm:bottom-6">
         <div role="toolbar" aria-label="Acciones del documento" className="pointer-events-auto flex max-w-full items-center gap-1 rounded-full bg-foreground p-2 text-background shadow-[0_30px_60px_-20px_rgb(25_25_25/0.6)] max-sm:w-full max-sm:justify-between">
           {tabs.map((t) => {
             const on = panel === t.id;

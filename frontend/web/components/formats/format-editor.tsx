@@ -652,7 +652,7 @@ export function FormatEditor({ initial, mode = "PDF", proposal, notice }: { init
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 40 }}
             transition={{ duration: 0.45, ease: EASE_OUT }}
-            className="pointer-events-none fixed inset-x-3 bottom-3 z-30 flex justify-center max-sm:justify-start sm:bottom-6"
+            className="pointer-events-none fixed bottom-3 left-3 right-[calc(0.75rem+var(--companion,0px))] z-30 flex justify-center max-sm:justify-start sm:bottom-6"
           >
             <button type="button" onClick={() => save.mutate()} className={cn(CTA, "pointer-events-auto shadow-[0_30px_60px_-20px_rgb(25_25_25/0.6)]")}>
               {saved ? "Guardar cambios" : "Guardar borrador"}

@@ -17,7 +17,7 @@ import {
   visibleGroups,
   type NavGroup,
 } from "@/components/layout/nav-config";
-import { ProductTourButton } from "@/components/tour/product-tour";
+import { ProductTour } from "@/components/tour/product-tour";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { SeguriDataLogo } from "@/components/brand/logo";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -26,8 +26,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/libs/utils";
 import { fetchInbox } from "@/services/inbox-service";
 import { useSession } from "@/store/session-store";
-import { ChatPanel } from "@/components/chat/chat-panel";
-import { CommandPalette, useCommandPalette } from "@/components/command/command-palette";
+import { Companion } from "@/components/companion/companion";
+import { useMediaQuery } from "@/hooks/use-media-query";
+import { useCompanion } from "@/store/companion-store";
 
 /** Curva de la casa: sale rápido y se asienta suave (ease-out exponencial). */
 import { EASE_OUT } from "@/libs/motion";
@@ -196,9 +197,13 @@ export function AppShell({
   const { name, email, roles } = useSession();
   const groups = visibleGroups(roles);
   const taller = filterByRoles([{ id: "taller", label: "Taller", items: PROCESS_ITEMS }], roles)[0]?.items ?? [];
-  const palette = useCommandPalette();
+  const companionOpen = useCompanion((s) => s.open);
+  const showCompanion = useCompanion((s) => s.show);
+  // En el teléfono el panel cubre toda la pantalla: lo de atrás no debe recibir foco.
+  const phone = useMediaQuery("(max-width: 39.99rem)");
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const places = [...groups.flatMap((g) => g.items), ...taller];
   const canSend = roles.includes("sender") || roles.includes("admin");
   const actionCount = useActionCount(roles.length > 0);
   const initials = name
@@ -210,7 +215,8 @@ export function AppShell({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className={cn("min-h-screen bg-canvas", tone === "sage" && "[--canvas:#dfe4d8]")}>
+      <div className={cn("min-h-screen bg-canvas pr-[var(--companion)] [--companion:0px]", companionOpen && "min-[90rem]:[--companion:min(36rem,calc(100vw-64rem))]", tone === "sage" && "[--canvas:#dfe4d8]")}>
+        <div inert={companionOpen && phone}>
         <a
           href="#contenido"
           className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
@@ -218,7 +224,7 @@ export function AppShell({
           Saltar al contenido
         </a>
 
-        <header className="sticky top-0 z-30 bg-canvas/80 px-4 py-3 backdrop-blur-md supports-[backdrop-filter]:bg-canvas/70 sm:px-6 lg:px-10 lg:py-4">
+        <header className="@container/top sticky top-0 z-30 bg-canvas/80 px-4 py-3 backdrop-blur-md supports-[backdrop-filter]:bg-canvas/70 sm:px-6 lg:px-10 lg:py-4">
           <div className={cn("mx-auto flex max-w-[1280px] items-center justify-between gap-3", wide && "min-[1700px]:max-w-[1432px]")}>
             <div className="flex min-w-0 items-center gap-2">
               <div className="lg:hidden">
@@ -247,18 +253,20 @@ export function AppShell({
               {actions}
               <button
                 type="button"
-                onClick={() => palette.setOpen(true)}
+                onClick={() => showCompanion("buscar")}
+                data-tour="buscar"
                 aria-label="Buscar o preguntar"
                 title="Buscar documentos, solicitudes y personas"
-                className="flex h-10 items-center gap-2.5 rounded-full px-3 text-sm text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-ring xl:bg-foreground/[0.05] xl:px-4"
+                className="flex h-10 items-center gap-2.5 rounded-full px-3 text-sm text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-ring @min-[70rem]/top:bg-foreground/[0.05] @min-[70rem]/top:px-4"
               >
                 <Search className="size-4" strokeWidth={1.5} aria-hidden />
-                <span className="hidden xl:inline">Buscar o preguntar</span>
-                <kbd className="hidden font-mono text-[10px] text-muted-foreground/80 xl:inline">Ctrl K</kbd>
+                <span className="hidden @min-[70rem]/top:inline">Buscar o preguntar</span>
+                <kbd className="hidden font-mono text-[10px] text-muted-foreground/80 @min-[70rem]/top:inline">Ctrl K</kbd>
               </button>
               {canSend ? (
                 <Link
                   href="/new"
+                  data-tour="enviar"
                   className="group flex h-10 items-center gap-2.5 rounded-full bg-foreground pl-1.5 pr-1.5 text-sm font-medium text-background outline-none transition-[background-color,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-[#2a2a2a] focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] sm:pl-4"
                 >
                   <span className="sr-only sm:not-sr-only">Enviar a firma</span>
@@ -267,9 +275,6 @@ export function AppShell({
                   </span>
                 </Link>
               ) : null}
-              <div className="hidden 2xl:block">
-                <ProductTourButton />
-              </div>
               <div data-tour="notify">
                 <NotificationsBell />
               </div>
@@ -334,9 +339,10 @@ export function AppShell({
         >
           {children}
         </motion.main>
+        </div>
         {/* El asistente consulta con los permisos de la sesión; solo admin puede guardar borradores. */}
-        {roles.length ? <ChatPanel canDraft={roles.includes("admin")} /> : null}
-        <CommandPalette open={palette.open} onOpenChange={palette.setOpen} />
+        <Companion places={places} canAsk={roles.length > 0} canDraft={roles.includes("admin")} />
+        <ProductTour />
       </div>
     </MotionConfig>
   );

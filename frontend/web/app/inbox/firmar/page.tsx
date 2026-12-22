@@ -350,7 +350,7 @@ export default function FirmarVariosPage() {
       </div>
 
       {!loading && sheets.length > 0 ? (
-        <div className="pointer-events-none fixed inset-x-3 bottom-3 z-[45] flex flex-col items-center gap-3.5 sm:bottom-6">
+        <div className="pointer-events-none fixed bottom-3 left-3 right-[calc(0.75rem+var(--companion,0px))] z-[45] flex flex-col items-center gap-3.5 sm:bottom-6">
           {locked && !done ? (
             <>
               <DockPanel open={panel === "identidad"} label="Verifica tu identidad">
