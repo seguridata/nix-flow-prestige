@@ -132,13 +132,24 @@ export class JwtAuthGuard implements CanActivate {
   }
 }
 
+/** Cliente OAuth y scope del MCP (deploy/keycloak/provision-mcp.mjs). */
+const MCP_CLIENT_ID = 'prestige-mcp-client';
+const MCP_SCOPE = 'prestige:read';
+
 /**
- * Validación opcional de audiencia: si `KEYCLOAK_AUDIENCE` está definida, el
- * token debe traerla en `aud` o como `azp` (Keycloak suele emitir el
+ * Validación de audiencia, compartida con el gateway realtime.
+ *
+ * Los tokens del MCP se rechazan SIEMPRE: los emite el mismo realm con los roles de la persona, pero ella solo consintió
+ * lectura en `/mcp`. Aceptarlos aquí dejaría a un asistente enviar, firmar o administrar con ese permiso de lectura.
+ *
+ * Además, si `KEYCLOAK_AUDIENCE` está definida, el token debe traerla en `aud` o como `azp` (Keycloak suele emitir el
  * client id como `azp` y solo agrega `aud` con un audience mapper).
- * Compartido con el gateway realtime.
  */
-export function assertAudience(payload: { aud?: string | string[]; azp?: string }): void {
+export function assertAudience(payload: { aud?: string | string[]; azp?: string; scope?: unknown }): void {
+  const scopes = typeof payload.scope === 'string' ? payload.scope.split(/\s+/) : [];
+  if (payload.azp === MCP_CLIENT_ID || scopes.includes(MCP_SCOPE)) {
+    throw new UnauthorizedException('Token emitido solo para el MCP de lectura');
+  }
   const expected = process.env.KEYCLOAK_AUDIENCE?.trim();
   if (!expected) return;
   const aud = Array.isArray(payload.aud) ? payload.aud : payload.aud ? [payload.aud] : [];
