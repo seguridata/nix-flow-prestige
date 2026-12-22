@@ -21,7 +21,7 @@ export function PlanTracker({ plan, className }: { plan: SigningPlan; className?
   if (visible.length < 2) return null;
   const position = plan.current === null ? visible.length : visible.indexOf(plan.steps[plan.current]!) + 1;
   return (
-    <section aria-label="Partes de tu firma" className={cn("rounded-xl bg-muted/70 p-4", className)}>
+    <section aria-label="Partes de tu firma" className={cn("rounded-[20px] bg-background p-5 shadow-[inset_0_0_0_1px_#dfe3da]", className)}>
       <p className="text-sm font-medium">
         Tu firma tiene {visible.length} partes
         <span className="font-normal text-muted-foreground">

@@ -4,7 +4,8 @@ import { use, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CircleCheck, CircleX, Clock, FileText, Link2Off, Lock, WifiOff } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Clock, FileText, Link2Off, Lock, PenLine, WifiOff, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -18,8 +19,11 @@ import {
   ConsentCheck,
   MethodOption,
   SIGNING_METHOD_TEXT,
-  SigningSteps,
 } from "@/components/signature/signing-parts";
+import { CTA, CTA_DOT, PersonDot } from "@/components/new/ficha";
+import { documentName } from "@/libs/document-desk";
+import { EASE_OUT } from "@/libs/motion";
+import { cn } from "@/libs/utils";
 import { METHOD_ORDER, planSigning, type SigningPlan } from "@/libs/signing-plan";
 import { METHOD_ICONS } from "@/libs/method-icons";
 import { BiometricSignature, PlanTracker, biometricMissing } from "@/components/signature/signing-plan";
@@ -207,11 +211,11 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
   const rejectedAlready = link.data?.myStatus === "RECHAZADO";
 
   let body: React.ReactNode;
-  let stepIndex: 0 | 1 | 2 = step === "revisar" ? 0 : 1;
+  // La hoja solo acompaña mientras se puede firmar; al terminar, el enlace ya no la entrega.
+  let sheet: { url: string; title: string } | null = null;
 
   if (rejected || done) {
     // El enlace ya se cerró: el resultado se queda en pantalla aunque una recarga del enlace responda 410.
-    stepIndex = 2;
     body = done ? <SignedOutcome /> : <RejectedOutcome />;
   } else if (link.isLoading) {
     body = (
@@ -224,7 +228,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     if (status === 410 && link.error instanceof PublicLinkError && link.error.code === "LINK_USED") {
       body = (
         <Outcome
-          icon={<Lock className="size-6" aria-hidden />}
+          icon={<Lock aria-hidden />}
           title="Este enlace ya se cerró"
           body="Ya se usó para firmar o rechazar el documento, por eso no vuelve a abrirse."
           next="Si ya firmaste, no tienes que hacer nada más."
@@ -233,7 +237,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     } else if (status === 410) {
       body = (
         <Outcome
-          icon={<Clock className="size-6" aria-hidden />}
+          icon={<Clock aria-hidden />}
           title="Este enlace venció"
           body="Llegó a su fecha límite sin que se firmara el documento."
           next="Pide al remitente que te envíe un enlace nuevo."
@@ -242,7 +246,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     } else if (status === 404) {
       body = (
         <Outcome
-          icon={<Link2Off className="size-6" aria-hidden />}
+          icon={<Link2Off aria-hidden />}
           title="No encontramos este enlace"
           body="Puede que esté incompleto o que se haya copiado mal."
           next="Abre de nuevo el enlace desde el correo original o pide uno nuevo al remitente."
@@ -251,33 +255,33 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     } else if (status >= 500 || status === 0) {
       body = (
         <Outcome
-          icon={<WifiOff className="size-6" aria-hidden />}
+          icon={<WifiOff aria-hidden />}
           title="No pudimos cargar el documento"
           body="Hubo un problema de conexión o el servicio no está disponible por el momento."
           next="Tu enlace sigue vigente. Intenta de nuevo en unos minutos."
           action={
-            <Button size="lg" className="w-full sm:w-auto" onClick={() => link.refetch()}>
+            <button type="button" className={cn(CTA, "mt-9")} onClick={() => link.refetch()}>
               Reintentar
-            </Button>
+              <span className={CTA_DOT}>
+                <ArrowRight className="size-[18px]" strokeWidth={2} aria-hidden />
+              </span>
+            </button>
           }
         />
       );
     } else {
       body = (
         <Outcome
-          icon={<CircleX className="size-6" aria-hidden />}
+          icon={<X aria-hidden />}
           title="Este enlace no es válido"
           body={(link.error as Error).message}
           next="Pide al remitente que te envíe un enlace nuevo."
         />
       );
     }
-    stepIndex = 0;
   } else if (rejectedAlready) {
-    stepIndex = 2;
     body = <RejectedOutcome />;
   } else if (signedAlready) {
-    stepIndex = 2;
     body = <SignedOutcome />;
   } else if (requestStatus === "EXPIRADA" || requestStatus === "CANCELADA" || requestStatus === "RECHAZADA") {
     const text = {
@@ -285,10 +289,9 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       CANCELADA: { title: "El remitente canceló esta solicitud", body: "Ya no es necesario que firmes." },
       RECHAZADA: { title: "Esta solicitud fue rechazada", body: "Otra persona rechazó el documento, por eso ya no se puede firmar." },
     }[requestStatus];
-    stepIndex = 0;
     body = (
       <Outcome
-        icon={<CircleX className="size-6" aria-hidden />}
+        icon={<X aria-hidden />}
         title={text.title}
         body={text.body}
         next="Si aún necesitas firmarlo, pide al remitente que envíe una solicitud nueva."
@@ -336,9 +339,10 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       setDynamicStroke,
       refetch: () => void ceremonyQuery.refetch(),
     };
+    sheet = { url: publicDocumentUrl(token), title: ctx.documentTitle ? documentName(ctx.documentTitle) : "Documento por firmar" };
     body =
       step === "revisar" ? (
-        <ReviewStep ctx={ctx} plan={plan!} documentUrl={publicDocumentUrl(token)} onContinue={() => setStep("firmar")} onReject={() => setRejectOpen(true)} />
+        <ReviewStep ctx={ctx} title={sheet.title} plan={plan!} onContinue={() => setStep("firmar")} onReject={() => setRejectOpen(true)} />
       ) : (
         <SignStep
           ctx={ctx}
@@ -366,17 +370,37 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       );
   }
 
-  const showSteps = done || rejected || (!link.isLoading && !link.isError);
+  const ctx = link.data;
+  const who = ctx?.signerName ? `Enlace personal de ${ctx.signerName}` : "Enlace personal";
+  const aside = sheet && ctx ? `${who}${ctx.expiresAt ? `. Vence el ${expiry.format(new Date(ctx.expiresAt))}` : ""}` : null;
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pb-10 pt-5">
-      <BrandHeader branding={link.data?.branding} />
+    <div className="min-h-dvh bg-canvas px-4 pb-14 sm:px-6">
+      <BrandHeader branding={ctx?.branding} aside={aside} />
 
-      {showSteps ? <SigningSteps current={stepIndex} className="mb-6" /> : null}
+      <main className="mx-auto max-w-[1280px] pt-3 min-[106.25rem]:max-w-[1432px] lg:pt-9">
+        <div className={cn(sheet && "grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,760px)] xl:gap-[88px]")}>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={sheet ? step : "resultado"}
+              className={cn("min-w-0 lg:pt-7", !sheet && "max-w-[720px] pt-[6vh]")}
+              initial={{ opacity: 0, y: 22 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, transition: { duration: 0.12 } }}
+              transition={{ duration: 0.55, ease: EASE_OUT }}
+            >
+              {body}
+            </motion.div>
+          </AnimatePresence>
+          {sheet ? (
+            <div id="documento" className="min-w-0 scroll-mt-4">
+              <PublicDocument url={sheet.url} title={sheet.title} />
+            </div>
+          ) : null}
+        </div>
+      </main>
 
-      {body}
-
-      <BrandSupport branding={link.data?.branding} />
+      <BrandSupport branding={ctx?.branding} />
 
       <Dialog open={rejectOpen} onOpenChange={(o) => !reject.isPending && setRejectOpen(o)}>
         <DialogContent>
@@ -404,9 +428,14 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
           </div>
         </DialogContent>
       </Dialog>
-    </main>
+    </div>
   );
 }
+
+const expiry = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const TITLE = "text-balance break-words text-[clamp(34px,3.5vw,64px)] font-medium leading-[1.06] tracking-[-0.045em]";
+const LINK =
+  "inline-flex min-h-11 items-center gap-2 rounded-md text-sm font-medium text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-brand-green-ink disabled:opacity-50";
 
 /** Pantalla terminal: qué pasó, por qué y qué sigue (o que no hay nada más que hacer). */
 function Outcome({
@@ -415,21 +444,29 @@ function Outcome({
   body,
   next,
   action,
+  good = false,
 }: {
   icon: React.ReactNode;
   title: string;
   body: string;
   next: string;
   action?: React.ReactNode;
+  /** Terminó bien: el círculo va en verde. */
+  good?: boolean;
 }) {
   return (
-    <section role="status" className="space-y-4">
-      <span className="flex items-center justify-center text-foreground [&_svg]:size-10 [&_svg]:stroke-[1.5]">
+    <section role="status">
+      <motion.span
+        className={cn("grid size-24 place-items-center rounded-full [&_svg]:size-10 [&_svg]:stroke-[1.6]", good ? "bg-primary [&_svg]:stroke-[2.2]" : "bg-background shadow-[0_0_0_1px_rgb(25_25_25/0.06),0_24px_44px_-28px_rgb(25_25_25/0.5)]")}
+        initial={{ opacity: 0, scale: 0.4, rotate: good ? -40 : 0 }}
+        animate={{ opacity: 1, scale: 1, rotate: 0 }}
+        transition={{ type: "spring", stiffness: 260, damping: 18 }}
+      >
         {icon}
-      </span>
-      <h1 className="text-balance text-2xl font-semibold leading-tight tracking-tight">{title}</h1>
-      <p className="text-base leading-relaxed text-muted-foreground">{body}</p>
-      <p className="rounded-lg bg-muted/60 p-4 text-sm leading-relaxed">{next}</p>
+      </motion.span>
+      <h1 className={cn(TITLE, "mt-8")}>{title}</h1>
+      <p className="mt-4 max-w-[56ch] text-pretty text-lg leading-relaxed text-muted-foreground">{body}</p>
+      <p className="mt-3 max-w-[56ch] text-pretty text-lg leading-relaxed">{next}</p>
       {action}
     </section>
   );
@@ -438,7 +475,8 @@ function Outcome({
 function SignedOutcome() {
   return (
     <Outcome
-      icon={<CircleCheck className="size-6" aria-hidden />}
+      good
+      icon={<Check aria-hidden />}
       title="Listo, ya firmaste"
       body="Tu firma quedó registrada con fecha y hora. Este enlace ya se cerró y no vuelve a abrirse."
       next="No tienes que hacer nada más. Puedes cerrar esta ventana."
@@ -449,7 +487,7 @@ function SignedOutcome() {
 function RejectedOutcome() {
   return (
     <Outcome
-      icon={<CircleX className="size-6" aria-hidden />}
+      icon={<X aria-hidden />}
       title="Rechazaste este documento"
       body="Se avisó al remitente. Este enlace ya se cerró y no vuelve a abrirse."
       next="No tienes que hacer nada más. Puedes cerrar esta ventana."
@@ -457,64 +495,37 @@ function RejectedOutcome() {
   );
 }
 
-function ReviewStep({
-  ctx,
-  plan,
-  documentUrl,
-  onContinue,
-  onReject,
-}: {
-  ctx: PublicLinkContext;
-  plan: SigningPlan;
-  documentUrl: string;
-  onContinue: () => void;
-  onReject: () => void;
-}) {
-  const expires = ctx.expiresAt
-    ? new Date(ctx.expiresAt).toLocaleDateString("es-MX", { day: "numeric", month: "long" })
-    : null;
-
+function ReviewStep({ ctx, title, plan, onContinue, onReject }: { ctx: PublicLinkContext; title: string; plan: SigningPlan; onContinue: () => void; onReject: () => void }) {
+  const from = ctx.requestedByName;
   return (
-    <div className="space-y-6">
-      <section>
-        <h1 className="text-balance text-2xl font-semibold leading-tight tracking-tight">
-          {ctx.requestedByName ? `${ctx.requestedByName} te pidió firmar` : "Te pidieron firmar un documento"}
-        </h1>
-        <p className="mt-2 text-base text-muted-foreground">Lee el documento, revisa cómo vas a firmar y continúa.</p>
-      </section>
-
-      <section className="rounded-lg border border-border p-4">
-        <div className="flex items-start gap-3">
-          <span className="flex shrink-0 items-center justify-center text-muted-foreground">
-            <FileText className="size-5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="break-words text-base font-medium">{ctx.documentTitle ?? "Documento por firmar"}</p>
-            {ctx.signerName ? <p className="mt-0.5 text-sm text-muted-foreground">Firmas como {ctx.signerName}</p> : null}
-          </div>
+    <div>
+      <div className="mb-7 flex items-center gap-3.5">
+        <PersonDot index={0} name={from ?? ""} className="size-[52px] text-lg" />
+        <div className="min-w-0">
+          <p className="break-words text-base font-semibold leading-snug">{title}</p>
+          <p className="text-sm text-muted-foreground">{ctx.signerName ? `Firmas como ${ctx.signerName}` : "Documento por firmar"}</p>
         </div>
-        <p className="mt-4 border-t border-border pt-3 text-sm leading-relaxed text-muted-foreground">
-          El documento original quedó congelado: tu firma se registra sobre su huella y cualquier cambio posterior se
-          detecta.
-        </p>
-      </section>
-
-      <PublicDocument url={documentUrl} title={ctx.documentTitle ?? "Documento por firmar"} />
-
-      <HowToSign plan={plan} ctx={ctx} />
-
-      <div className="space-y-3">
-        <Button size="lg" className="h-14 w-full text-base" onClick={onContinue}>
-          Continuar a firmar
-        </Button>
-        <Button type="button" variant="ghost" size="lg" className="h-12 w-full text-muted-foreground" onClick={onReject}>
-          Rechazar este documento
-        </Button>
       </div>
-
-      <p className="text-center text-sm text-muted-foreground">
-        Este enlace es solo para ti y se cierra al firmar{expires ? `. Vence el ${expires}` : ""}.
+      <h1 className={TITLE}>{from ? `${from} te pidió firmar un documento` : "Te pidieron firmar un documento"}</h1>
+      <p className="mb-10 mt-[18px] max-w-[46ch] text-pretty text-lg leading-relaxed text-muted-foreground">
+        Léelo con calma. No necesitas crear una cuenta, y el original quedó congelado: cualquier cambio posterior se detecta.
       </p>
+      {/* En el teléfono la hoja queda debajo: se ofrece ir a leerla antes de continuar. */}
+      <a href="#documento" className="mb-10 flex h-14 items-center justify-center gap-2.5 rounded-full bg-foreground/[0.07] text-[15px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-brand-green-ink lg:hidden">
+        <FileText className="size-[18px]" strokeWidth={1.6} aria-hidden /> Leer el documento
+      </a>
+      <HowToSign plan={plan} ctx={ctx} />
+      <button type="button" className={cn(CTA, "mt-11 h-[60px] max-sm:w-full max-sm:justify-between")} onClick={onContinue}>
+        Continuar para firmar
+        <span className={cn(CTA_DOT, "mr-1")}>
+          <ArrowRight className="size-[18px]" strokeWidth={2} aria-hidden />
+        </span>
+      </button>
+      <div className="mt-3">
+        <button type="button" className={cn(LINK, "underline")} onClick={onReject}>
+          No quiero firmar
+        </button>
+      </div>
     </div>
   );
 }
@@ -581,10 +592,12 @@ function SignStep({
             : null;
 
   return (
-    <div className="space-y-6">
+    <div className="max-w-[560px] space-y-6">
       <section>
-        <h1 className="text-balance text-2xl font-semibold leading-tight tracking-tight">Firma el documento</h1>
-        <p className="mt-2 break-words text-base text-muted-foreground">{ctx.documentTitle ?? "Documento por firmar"}</p>
+        <button type="button" className={LINK} disabled={pending} onClick={onBack}>
+          <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden /> Volver al documento
+        </button>
+        <h1 className={cn(TITLE, "mt-2")}>Firma el documento</h1>
       </section>
 
       <PlanTracker plan={plan} />
@@ -670,22 +683,22 @@ function SignStep({
         firma como evidencia.
       </ConsentCheck>
 
-      <div className="space-y-3">
-        <Button size="lg" className="h-14 w-full text-base" disabled={!canSubmit} onClick={onSubmit}>
+      <div>
+        <button type="button" className={cn(CTA, "h-[60px] max-sm:w-full max-sm:justify-between")} disabled={!canSubmit} onClick={onSubmit}>
           {pending ? "Firmando…" : method ? `Firmar con ${SIGNING_METHOD_TEXT[method].label}` : "Firmar documento"}
-        </Button>
+          <span className={cn(CTA_DOT, "mr-1")}>
+            <PenLine className="size-[18px]" strokeWidth={1.8} aria-hidden />
+          </span>
+        </button>
         {missing && !pending ? (
-          <p className="text-center text-sm text-muted-foreground" role="status">
+          <p className="mt-3 text-[15px] text-muted-foreground" role="status">
             {missing}
           </p>
         ) : null}
-        <div className="flex gap-2">
-          <Button type="button" variant="outline" size="lg" className="h-12 flex-1" disabled={pending} onClick={onBack}>
-            Volver
-          </Button>
-          <Button type="button" variant="ghost" size="lg" className="h-12 flex-1 text-muted-foreground" disabled={pending} onClick={onReject}>
-            Rechazar
-          </Button>
+        <div className="mt-2">
+          <button type="button" className={cn(LINK, "underline")} disabled={pending} onClick={onReject}>
+            No quiero firmar
+          </button>
         </div>
       </div>
     </div>

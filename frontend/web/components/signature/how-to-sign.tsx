@@ -1,8 +1,12 @@
+"use client";
+
 import type { ComponentType } from "react";
-import { IdCard, Mail, ScanFace, ShieldCheck, Smartphone } from "lucide-react";
+import { Check, IdCard, ListChecks, Mail, ScanFace, ShieldCheck, Smartphone } from "lucide-react";
+import { motion } from "motion/react";
 
 import { SIGNING_METHOD_TEXT } from "@/components/signature/signing-parts";
 import { METHOD_ICONS } from "@/libs/method-icons";
+import { EASE_OUT } from "@/libs/motion";
 import type { SigningPlan } from "@/libs/signing-plan";
 import type { SignatureMethod } from "@/libs/types";
 import type { PublicLinkContext } from "@/services/public-sign-service";
@@ -19,6 +23,8 @@ const HOW: Record<SignatureMethod, string> = {
   SSH: "Firmas con tu llave SSH desde la terminal y pegas aquí el resultado.",
   MULTILATERAL: "Ten a la mano tu e.firma: el certificado (.cer), la llave (.key) y su contraseña.",
 };
+
+const BUBBLE = "grid size-12 shrink-0 place-items-center rounded-full bg-background shadow-[0_0_0_1px_rgb(25_25_25/0.06),0_14px_26px_-18px_rgb(25_25_25/0.5)]";
 
 interface Item {
   key: string;
@@ -48,36 +54,42 @@ export function HowToSign({ plan, ctx }: { plan: SigningPlan; ctx: PublicLinkCon
     ...steps.map((s) => s.methods.map((m): Item => ({ key: m, icon: METHOD_ICONS[m], title: SIGNING_METHOD_TEXT[m].label, text: HOW[m] }))),
   ];
   return (
-    <section aria-labelledby="como-firmar" className="rounded-lg border border-border p-4">
-      <h2 id="como-firmar" className="text-base font-semibold">
+    <section aria-labelledby="como-firmar">
+      <h2 id="como-firmar" className="sr-only">
         Cómo vas a firmar
       </h2>
-      <ol className="mt-4 space-y-4">
+      <ol className="space-y-[22px]">
         {items.map((item, i) => {
           const options = Array.isArray(item) ? item : [item];
+          const choose = options.length > 1;
+          const Icon = choose ? ListChecks : options[0]?.icon;
           return (
-            <li key={options.map((o) => o.key).join("-")} className="flex gap-3">
-              {items.length > 1 ? (
-                <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-xs font-medium text-background">
-                  {i + 1}
-                </span>
-              ) : null}
+            <motion.li key={options.map((o) => o.key).join("-")} className="flex gap-[18px]" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.2 + i * 0.08, ease: EASE_OUT }}>
+              <span aria-hidden className={BUBBLE}>
+                {Icon ? <Icon className="size-5" strokeWidth={1.6} /> : null}
+              </span>
               <div className="min-w-0 flex-1 space-y-3">
-                {options.length > 1 ? <p className="text-sm font-medium">Elige una de estas formas:</p> : null}
-                {options.map(({ key, icon: Icon, title, text }) => (
+                {choose ? <p className="text-lg font-semibold leading-snug tracking-[-0.01em]">Elige una de estas formas:</p> : null}
+                {options.map(({ key, title, text }) => (
                   <div key={key}>
-                    <p className="flex items-center gap-2 text-base font-medium leading-6">
-                      {Icon ? <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden /> : null}
-                      {title}
-                    </p>
-                    <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{text}</p>
+                    <p className={choose ? "text-[15px] font-semibold leading-snug" : "text-lg font-semibold leading-snug tracking-[-0.01em]"}>{title}</p>
+                    <p className="mt-0.5 text-[15px] leading-snug text-muted-foreground">{text}</p>
                   </div>
                 ))}
               </div>
-            </li>
+            </motion.li>
           );
         })}
       </ol>
+      <div className="mt-[22px] flex gap-[18px]">
+        <span aria-hidden className={BUBBLE}>
+          <Check className="size-5" strokeWidth={1.8} />
+        </span>
+        <div className="min-w-0">
+          <p className="text-lg font-semibold leading-snug tracking-[-0.01em]">Listo</p>
+          <p className="mt-0.5 text-[15px] leading-snug text-muted-foreground">Tu firma queda con fecha y hora, y este enlace se cierra.</p>
+        </div>
+      </div>
     </section>
   );
 }
