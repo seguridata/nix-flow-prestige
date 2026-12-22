@@ -94,16 +94,16 @@ export function SignersPanel({
           <Delegate requestId={request.id} documentId={documentId} />
         </Accordion>
       ) : null}
-      <div className="flex flex-wrap gap-2 border-t border-[#e3e6e0] pt-5">
-        <Link href={`/documents/${documentId}/fields`} className={softButton}>
-          <PenTool strokeWidth={1.75} aria-hidden /> Colocar campos
-        </Link>
-        {open ? (
+      {open ? (
+        <div className="flex flex-wrap gap-2 border-t border-[#e3e6e0] pt-5">
+          <Link href={`/documents/${documentId}/fields`} className={softButton}>
+            <PenTool strokeWidth={1.75} aria-hidden /> Colocar campos
+          </Link>
           <button type="button" className={softButton} onClick={onCancel} disabled={cancelling}>
             <X strokeWidth={1.75} aria-hidden /> Cancelar solicitud
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </>
   );
 }

@@ -130,6 +130,14 @@ const AUDIT_LABELS: Record<string, string> = {
   SIGNED_COPY_DOWNLOADED: "Copia firmada descargada",
   SIGNING_SESSION_OPENED: "Sesión de firma iniciada",
   SIGNING_SESSION_PASSKEY_VERIFIED: "Passkey verificada en la sesión",
+  SIGNATURE_REMINDER: "Recordatorio enviado",
+  SIGNATURE_ESCALATED: "Aviso por falta de respuesta",
+  SEALED: "Expediente sellado",
+  BIOMETRIC_CONSENT_ACCEPTED: "Aceptó el uso de sus datos biométricos",
+  INE_CAPTURED: "INE capturada",
+  LIVENESS_CAPTURED: "Prueba de vida capturada",
+  IDENTITY_VERIFICATION_SUBMITTED: "Identidad enviada a comprobar",
+  IDENTITY_VERIFIED: "Identidad comprobada",
 };
 
 /** Etiqueta en español de un evento de auditoría; si no la conocemos, se humaniza el código. */
