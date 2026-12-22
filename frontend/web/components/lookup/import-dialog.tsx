@@ -7,7 +7,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { lookupCsvTemplate, parseLookupImport, type LookupTable } from "@/libs/lookup";
 import { importLookupRows } from "@/services/lookup-tables-service";
 
@@ -87,7 +87,7 @@ export function ImportDialog({ table, onClose, onDone }: { table: LookupTable; o
                 type="file"
                 accept=".csv,.tsv,.txt,text/csv,text/plain"
                 onChange={(e) => void onFile(e.target.files?.[0])}
-                className="block w-full text-sm file:mr-3 file:h-10 file:cursor-pointer file:rounded-md file:border file:border-input file:bg-background file:px-3 file:text-sm file:font-medium"
+                className="block w-full text-sm file:mr-3 file:h-10 file:cursor-pointer file:rounded-full file:px-4 file:border file:border-input file:bg-background file:text-sm file:font-medium"
               />
             </div>
 
@@ -105,13 +105,13 @@ export function ImportDialog({ table, onClose, onDone }: { table: LookupTable; o
                   setFileName("");
                 }}
                 placeholder={`${table.columns.map((c) => c.label).join("\t")}\n…`}
-                className="w-full rounded-md border border-input bg-background p-3 font-mono text-xs outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="w-full rounded-[14px] border border-input bg-background p-3 font-mono text-xs outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
               />
             </div>
 
             {result ? (
               ok ? (
-                <div role="status" className="space-y-1 rounded-md bg-[#eaf3d6] p-3 text-sm text-[#3f5900]">
+                <div role="status" className="space-y-1 rounded-[14px] bg-[#eaf3d6] p-3 text-sm text-[#3f5900]">
                   <p className="flex items-start gap-2">
                     <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
                     {result.rows.length} {result.rows.length === 1 ? "fila válida" : "filas válidas"}, listas para importar (separador: {DELIMITER_NAME[result.delimiter]}).
@@ -123,7 +123,7 @@ export function ImportDialog({ table, onClose, onDone }: { table: LookupTable; o
                   ) : null}
                 </div>
               ) : (
-                <div role="alert" className="space-y-2 rounded-md border border-destructive/40 bg-[#fbe9e7] p-3 text-sm text-[#8c2018]">
+                <div role="alert" className="space-y-2 rounded-[14px] border border-destructive/40 bg-[#fbe9e7] p-3 text-sm text-[#8c2018]">
                   <p className="flex items-start gap-2 font-medium">
                     <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
                     {result.errors.length} {result.errors.length === 1 ? "error" : "errores"}. No se envió nada; corrige el texto o el archivo y vuelve a intentar.
@@ -154,14 +154,14 @@ export function ImportDialog({ table, onClose, onDone }: { table: LookupTable; o
             </label>
           </div>
 
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
               Cancelar
             </Button>
             <Button type="button" disabled={!ok || send.isPending} onClick={() => (replace ? setConfirming(true) : send.mutate())}>
               {send.isPending ? "Importando…" : replace ? "Reemplazar e importar…" : "Importar"}
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

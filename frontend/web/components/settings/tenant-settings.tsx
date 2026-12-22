@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { BrandHeader } from "@/components/signature/brand-header";
+import { control } from "@/components/new/ficha";
+import { cn } from "@/libs/utils";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -21,6 +23,8 @@ export function BrandingForm({ tenant, current }: { tenant: string; current: Ten
   const qc = useQueryClient();
   const [form, setForm] = useState<BrandingInput>(() => toInput(current));
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [logoName, setLogoName] = useState<string | null>(null);
+  const logoInput = useRef<HTMLInputElement>(null);
 
   const save = useMutation({
     mutationFn: () => saveBranding(tenant, clean(form)),
@@ -42,12 +46,13 @@ export function BrandingForm({ tenant, current }: { tenant: string; current: Ten
     if (!LOGO_TYPES.includes(file.type)) return setLogoError("Usa una imagen PNG, JPEG o WebP.");
     if (file.size > MAX_LOGO_BYTES) return setLogoError("El logo debe pesar 100 KB o menos.");
     set("logoDataUrl", await readAsDataUrl(file));
+    setLogoName(file.name);
   }
 
   return (
-    <section aria-labelledby="marca-title" className="space-y-6 rounded-lg border border-border p-5">
+    <section aria-labelledby="marca-title" className="space-y-6 rounded-[22px] p-5 shadow-[inset_0_0_0_1px_#e3e6e0] sm:p-7">
       <div>
-        <h2 id="marca-title" className="text-lg font-semibold">
+        <h2 id="marca-title" className="text-xl font-medium tracking-[-0.015em]">
           Marca
         </h2>
         <p className="text-sm text-muted-foreground">
@@ -55,7 +60,7 @@ export function BrandingForm({ tenant, current }: { tenant: string; current: Ten
         </p>
       </div>
 
-      <div className="rounded-md border border-border bg-muted/30 px-4 pt-4" aria-label="Vista previa">
+      <div className="rounded-[18px] bg-[#f4f5f2] px-5 pt-5" aria-label="Vista previa">
         <BrandHeader branding={{ ...clean(form), source: "tenant" }} />
       </div>
 
@@ -66,13 +71,36 @@ export function BrandingForm({ tenant, current }: { tenant: string; current: Ten
         <ColorField id="brand-primary" label="Color principal" hint="Encabezado del correo y botones." value={form.primaryColor} error={colorError(form.primaryColor)} onChange={(v) => set("primaryColor", v)} />
         <ColorField id="brand-accent" label="Color de acento" hint="Detalles del correo." value={form.accentColor} error={colorError(form.accentColor)} onChange={(v) => set("accentColor", v)} />
         <Field label="Logo" htmlFor="brand-logo" optional hint="PNG, JPEG o WebP de hasta 100 KB. Solo en el portal: los correos no cargan imágenes." error={logoError}>
-          <div className="flex items-center gap-3">
-            <Input id="brand-logo" type="file" accept={LOGO_TYPES.join(",")} onChange={(e) => void onLogo(e.target.files?.[0])} />
+          <div className={cn(control, "h-12 gap-3 pl-4 pr-1 focus-within:shadow-[inset_0_0_0_2px_var(--brand-green-ink)]")}>
+            <span className={cn("min-w-0 flex-1 truncate", !form.logoDataUrl && "text-muted-foreground")}>{form.logoDataUrl ? (logoName ?? "Logo guardado") : "Aún no hay logo"}</span>
             {form.logoDataUrl ? (
-              <Button type="button" variant="ghost" size="sm" onClick={() => set("logoDataUrl", undefined)}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  set("logoDataUrl", undefined);
+                  setLogoName(null);
+                }}
+              >
                 Quitar
               </Button>
             ) : null}
+            <input
+              ref={logoInput}
+              id="brand-logo"
+              type="file"
+              className="sr-only"
+              tabIndex={-1}
+              accept={LOGO_TYPES.join(",")}
+              onChange={(e) => {
+                void onLogo(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <Button type="button" variant="ghost" className="h-10 bg-foreground/[0.06] px-4 hover:bg-foreground/[0.12]" onClick={() => logoInput.current?.click()}>
+              {form.logoDataUrl ? "Cambiar" : "Elegir imagen"}
+            </Button>
           </div>
         </Field>
         <Field label="Correo de contacto" htmlFor="brand-support" optional hint="Se muestra al firmante para dudas sobre el documento.">
@@ -96,7 +124,7 @@ function ColorField(props: { id: string; label: string; hint: string; value: str
         <input
           type="color"
           aria-label={`${props.label}: selector`}
-          className="h-9 w-11 shrink-0 cursor-pointer rounded-md border border-border bg-background p-1"
+          className="size-12 shrink-0 cursor-pointer rounded-[14px] bg-background p-1.5 shadow-[inset_0_0_0_1px_#858d87] outline-none transition-shadow hover:shadow-[inset_0_0_0_1px_var(--foreground)] focus-visible:shadow-[inset_0_0_0_2px_var(--brand-green-ink)] [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-[9px] [&::-webkit-color-swatch]:border-0"
           value={HEX.test(props.value) ? props.value : "#000000"}
           onChange={(e) => props.onChange(e.target.value.toUpperCase())}
         />
@@ -107,7 +135,7 @@ function ColorField(props: { id: string; label: string; hint: string; value: str
 }
 
 export function PlanUsage({ query }: { query: { isLoading: boolean; isError: boolean; data?: TenantQuotaSummary; error: unknown } }) {
-  if (query.isLoading) return <Skeleton className="h-40 rounded-lg" />;
+  if (query.isLoading) return <Skeleton className="h-40 rounded-[22px]" />;
   if (query.isError || !query.data) {
     return (
       <p role="alert" className="text-sm text-destructive">
@@ -122,9 +150,9 @@ export function PlanUsage({ query }: { query: { isLoading: boolean; isError: boo
     { label: "Almacenamiento", used: usage.storageBytes, limit: limits.maxStorageBytes, fmt: formatBytes },
   ];
   return (
-    <section aria-labelledby="plan-title" className="space-y-4 rounded-lg border border-border p-5">
+    <section aria-labelledby="plan-title" className="space-y-4 rounded-[22px] p-5 shadow-[inset_0_0_0_1px_#e3e6e0] sm:p-7">
       <div>
-        <h2 id="plan-title" className="text-lg font-semibold">
+        <h2 id="plan-title" className="text-xl font-medium tracking-[-0.015em]">
           Uso del plan
         </h2>
         <p className="text-sm text-muted-foreground">Los límites los fija SeguriData. Al llegar a uno, la acción se detiene con un aviso.</p>
@@ -176,9 +204,9 @@ function clean(f: BrandingInput): BrandingInput {
 /** Exportar todo: la salida del cliente o un respaldo propio. El ZIP se arma al vuelo; un tenant grande tarda. */
 export function TenantExport({ tenant }: { tenant: string }) {
   return (
-    <section aria-labelledby="exportar-title" className="space-y-4 rounded-lg border border-border p-5">
+    <section aria-labelledby="exportar-title" className="space-y-4 rounded-[22px] p-5 shadow-[inset_0_0_0_1px_#e3e6e0] sm:p-7">
       <div>
-        <h2 id="exportar-title" className="text-lg font-semibold">
+        <h2 id="exportar-title" className="text-xl font-medium tracking-[-0.015em]">
           Exportar tus datos
         </h2>
         <p className="text-sm text-muted-foreground">

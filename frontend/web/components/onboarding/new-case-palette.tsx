@@ -10,7 +10,7 @@ import { toast } from "sonner";
 
 import { ONBOARDING_KIND_TEXT as KIND_TEXT } from "@/components/onboarding/edit-onboarding-dialog";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -304,7 +304,7 @@ function NewCaseForm({ prefill, onBack, onDone }: { prefill: string; onBack: () 
           </Field>
         </div>
 
-        <fieldset className="rounded-lg border border-border bg-muted/40 p-3">
+        <fieldset className="rounded-[14px] border border-border bg-muted/40 p-3">
           <legend className="px-1 text-sm font-medium">Consentimiento, versión {notice.data?.version ?? "…"}</legend>
           <p className="max-h-36 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed">
             {notice.data?.text ?? "Cargando el texto del consentimiento…"}
@@ -320,14 +320,14 @@ function NewCaseForm({ prefill, onBack, onDone }: { prefill: string; onBack: () 
           </label>
         </fieldset>
 
-        <div className="flex justify-end gap-2">
+        <DialogFooter>
           <Button type="button" variant="outline" disabled={create.isPending} onClick={onDone}>
             Cancelar
           </Button>
           <Button type="submit" disabled={!ready || create.isPending}>
             {create.isPending ? "Creando…" : "Iniciar alta"}
           </Button>
-        </div>
+        </DialogFooter>
       </form>
     </DialogContent>
   );

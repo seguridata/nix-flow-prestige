@@ -24,8 +24,8 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
-      <label htmlFor={htmlFor} className="text-sm font-medium text-foreground">
+    <div className={cn("flex flex-col gap-2", className)}>
+      <label htmlFor={htmlFor} className="text-sm font-semibold text-foreground">
         {label}
         {optional ? <span className="ml-1.5 font-normal text-muted-foreground">(opcional)</span> : null}
       </label>
@@ -35,7 +35,7 @@ function Field({
           {error}
         </p>
       ) : hint ? (
-        <p className="text-sm text-muted-foreground">{hint}</p>
+        <p className="text-[13px] leading-snug text-muted-foreground">{hint}</p>
       ) : null}
     </div>
   );

@@ -7,7 +7,7 @@ import { toast } from "sonner";
 
 import { CaseIcon, DocumentIcon } from "@/components/drive/drive-icons";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { caseTitleFromFilename, formatBytes, plural } from "@/libs/drive";
 import { cn } from "@/libs/utils";
@@ -115,7 +115,7 @@ export function UploadDialog({
         <section aria-label="Archivos">
           <ul className="space-y-1.5">
             {files.map((f, i) => (
-              <li key={`${f.name}-${i}`} className="flex items-center gap-3 rounded-lg border border-border px-3 py-2">
+              <li key={`${f.name}-${i}`} className="flex items-center gap-3 rounded-[14px] border border-border px-3 py-2">
                 <DocumentIcon className="size-8" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{f.name}</span>
@@ -125,7 +125,7 @@ export function UploadDialog({
                   type="button"
                   aria-label={`Quitar ${f.name}`}
                   onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
-                  className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"
+                  className="rounded-full p-1.5 text-muted-foreground hover:bg-muted"
                 >
                   <X className="size-4" />
                 </button>
@@ -146,7 +146,7 @@ export function UploadDialog({
                 <label
                   key={m.id}
                   className={cn(
-                    "flex cursor-pointer items-start gap-3 rounded-lg border p-3",
+                    "flex cursor-pointer items-start gap-3 rounded-[14px] border p-3",
                     mode === m.id ? "border-2 border-foreground" : "border-border",
                   )}
                 >
@@ -202,7 +202,7 @@ export function UploadDialog({
                                 aria-selected={pickedCase === c.id}
                                 onClick={() => setPickedCase(c.id)}
                                 className={cn(
-                                  "flex w-full items-center gap-3 rounded-md border px-2.5 py-2 text-left hover:bg-muted",
+                                  "flex w-full items-center gap-3 rounded-[14px] border px-2.5 py-2 text-left hover:bg-muted",
                                   pickedCase === c.id ? "border-2 border-foreground bg-accent/60" : "border-border",
                                 )}
                               >
@@ -231,14 +231,14 @@ export function UploadDialog({
           </fieldset>
         )}
 
-        <div className="flex justify-end gap-2">
+        <DialogFooter>
           <Button variant="outline" disabled={upload.isPending} onClick={() => onOpenChange(false)}>
             Cancelar
           </Button>
           <Button disabled={!ready} onClick={() => upload.mutate()}>
             {upload.isPending ? `Subiendo… ${Math.round(progress * 100)} %` : files.length > 1 ? `Subir ${files.length} documentos` : "Subir documento"}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

@@ -177,7 +177,7 @@ export function SignMethodDialog({
         </DialogHeader>
 
         {hiddenSome ? (
-          <p className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+          <p className="rounded-[14px] border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
             {HIDDEN_VISUAL_METHODS_NOTICE}
           </p>
         ) : null}
@@ -197,7 +197,7 @@ export function SignMethodDialog({
                   setSelected(method);
                 }}
                 className={cn(
-                  "flex flex-col items-center gap-2 rounded-md border p-5 text-center transition-transform duration-150 active:scale-[0.97]",
+                  "flex flex-col items-center gap-2 rounded-[14px] border p-5 text-center transition-transform duration-150 active:scale-[0.97]",
                   isSelected ? "border-primary bg-accent" : "border-border hover:bg-muted",
                 )}
               >
@@ -216,7 +216,7 @@ export function SignMethodDialog({
         {needsMaterial ? <MultilateralFields value={material} onChange={setMaterial} disabled={isSubmitting} /> : null}
 
         {consentText ? (
-          <label className="flex items-start gap-3 rounded-md border border-border bg-muted/40 p-3 text-sm">
+          <label className="flex items-start gap-3 rounded-[14px] border border-border bg-muted/40 p-3 text-sm">
             <input
               type="checkbox"
               className="mt-0.5 size-6 shrink-0 accent-[var(--brand-carbon)]"
@@ -233,7 +233,7 @@ export function SignMethodDialog({
         ) : null}
 
         {needsPasskey ? (
-          <div className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+          <div className="rounded-[14px] border border-border bg-muted/40 p-3 text-sm">
             <p className="font-medium">
               {requirePasskey ? "Esta firma exige verificación con passkey" : "Verifica con tu passkey"}
             </p>
@@ -258,7 +258,7 @@ export function SignMethodDialog({
         ) : null}
 
         {fullscreen ? (
-          <div className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+          <div className="rounded-[14px] border border-border bg-muted/40 p-3 text-sm">
             <p>
               {needsCeremony
                 ? "Esta firma pide verificar tu identidad (passkey, código o INE) antes de firmar; se verifica una sola vez para tus documentos pendientes."

@@ -18,7 +18,7 @@ import {
 import { cn } from "@/libs/utils";
 
 export const selectClass =
-  "h-10 rounded-md border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40 aria-[invalid=true]:border-destructive";
+  "h-12 min-w-0 cursor-pointer rounded-[14px] bg-background px-3.5 text-base text-foreground shadow-[inset_0_0_0_1px_#858d87] outline-none transition-shadow duration-200 hover:shadow-[inset_0_0_0_1px_var(--foreground)] focus-visible:shadow-[inset_0_0_0_2px_var(--brand-green-ink)] disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:shadow-[inset_0_0_0_2px_var(--destructive)] sm:text-[15px]";
 
 /** Condición nueva sobre `column`, con el primer operador que admite su tipo. */
 export function newCondition(column: LookupColumn | undefined, sources: readonly SourceVar[]): LookupCondition {

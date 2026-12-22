@@ -6,7 +6,7 @@ import { ChevronRight, Home } from "lucide-react";
 
 import { FolderIcon } from "@/components/drive/drive-icons";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/libs/utils";
 import { fetchDriveContents } from "@/services/drive-service";
@@ -54,7 +54,7 @@ export function MoveDialog({
             onClick={() => setAt(null)}
             aria-current={at === null ? "location" : undefined}
             className={cn(
-              "inline-flex min-h-11 items-center gap-1.5 rounded-md px-2.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
+              "inline-flex min-h-11 items-center gap-1.5 rounded-[14px] px-2.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
               at === null ? "font-semibold" : "text-muted-foreground",
             )}
           >
@@ -68,7 +68,7 @@ export function MoveDialog({
                 onClick={() => setAt(p.id)}
                 aria-current={i === path.length - 1 ? "location" : undefined}
                 className={cn(
-                  "inline-flex min-h-11 items-center rounded-md px-2.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
+                  "inline-flex min-h-11 items-center rounded-[14px] px-2.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
                   i === path.length - 1 ? "font-semibold" : "text-muted-foreground",
                 )}
               >
@@ -121,16 +121,16 @@ export function MoveDialog({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">{here ? "Ya están en esta carpeta." : null}</p>
-          <div className="flex gap-2">
+          <DialogFooter className="max-sm:w-full">
             <Button variant="outline" disabled={pending} onClick={onCancel}>
               Cancelar
             </Button>
             <Button disabled={pending || here || contents.isLoading || contents.isError} onClick={() => onMove(at)}>
               {pending ? "Moviendo…" : "Mover aquí"}
             </Button>
-          </div>
+          </DialogFooter>
         </div>
       </DialogContent>
     </Dialog>
