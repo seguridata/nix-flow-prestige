@@ -181,6 +181,7 @@ export function AppShell({
   title,
   actions,
   wide = false,
+  tone = "canvas",
 }: {
   children: React.ReactNode;
   /** Nombre de la pantalla: ya no se pinta (la isla marca dónde estás), pero queda para lectores de pantalla. */
@@ -188,6 +189,8 @@ export function AppShell({
   actions?: React.ReactNode;
   /** En pantallas muy anchas el encabezado se alinea con las páginas que pasan de 1280 px. */
   wide?: boolean;
+  /** `sage`: mesa de trabajo en verde grisáceo, para las pantallas donde la hoja es la protagonista. */
+  tone?: "canvas" | "sage";
 }) {
   const pathname = usePathname();
   const { name, email, roles } = useSession();
@@ -207,7 +210,7 @@ export function AppShell({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen bg-canvas">
+      <div className={cn("min-h-screen bg-canvas", tone === "sage" && "[--canvas:#dfe4d8]")}>
         <a
           href="#contenido"
           className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:left-3 focus:top-3"

@@ -4,11 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Route } from "next";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { ArrowUpRight, CheckCircle2, MessageSquareText, Mic, MicOff, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { cn } from "@/libs/utils";
 import { describeWhen, describeWho } from "@/libs/flow";
 import { useDictation } from "@/hooks/use-dictation";
 import { saveChatDraft, sendChatMessage, type ChatAction, type ChatLink, type ChatProposal, type ChatTurn, type SavedDraft } from "@/services/chat-service";
@@ -199,6 +201,9 @@ export function ChatPanel({ canDraft = false }: { canDraft?: boolean }) {
     if (spoken) setText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}${spoken}`.slice(0, MAX));
   };
 
+  // La página del documento trae su propia barra abajo: en pantallas angostas el botón sube para no taparla.
+  const raised = /^\/documents\/[^/]+$/.test(usePathname() ?? "");
+
   const submit = () => {
     const message = text.trim();
     if (!message || send.isPending) return;
@@ -212,7 +217,7 @@ export function ChatPanel({ canDraft = false }: { canDraft?: boolean }) {
       <SheetTrigger asChild>
         <Button
           type="button"
-          className="fixed bottom-5 right-5 z-40 h-12 rounded-full bg-primary px-5 text-brand-carbon shadow-elevated hover:bg-primary/90"
+          className={cn("fixed bottom-5 right-5 z-40 h-12 rounded-full bg-primary px-5 text-brand-carbon shadow-elevated hover:bg-primary/90", raised && "max-xl:bottom-[104px]")}
           aria-label="Abrir el asistente de IA"
         >
           <MessageSquareText aria-hidden /> Asistente
