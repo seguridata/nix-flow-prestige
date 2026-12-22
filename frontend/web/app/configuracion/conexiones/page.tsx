@@ -32,11 +32,21 @@ const toolLabels: Record<string, [string, string]> = {
 };
 
 const STEPS: [string, string][] = [
-  ["Agrega un servidor en tu asistente", "Pega la URL de Prestige en la sección de conectores o servidores MCP."],
-  ["Autoriza con tu cuenta corporativa", "Se abrirá Keycloak. Inicia sesión y revisa el permiso de lectura antes de continuar."],
   [
-    "Consulta tus procesos y pendientes",
-    "El asistente consulta información autorizada. La publicación, las firmas y los envíos se realizan desde Prestige.",
+    "Agrega un conector personalizado en Claude",
+    "En Conectores, elige Agregar y luego Agregar conector personalizado. En un plan Team o Enterprise lo agrega quien administra Claude.",
+  ],
+  [
+    "Pega la URL y el ID de cliente",
+    "Elige OAuth con tu propio cliente (Your own OAuth client), pega el ID de cliente y deja vacío el secreto.",
+  ],
+  [
+    "Autoriza con tu cuenta corporativa",
+    "Presiona Conectar, inicia sesión como en Prestige y acepta el permiso de lectura.",
+  ],
+  [
+    "Pregunta por tus procesos y pendientes",
+    "Claude solo consulta lo que tu cuenta puede ver. La publicación, las firmas y los envíos se hacen desde Prestige.",
   ],
 ];
 
@@ -105,21 +115,19 @@ export default function ConexionesPage() {
               </p>
             ) : (
               <>
-                <section aria-labelledby="mcp-url">
-                  <h2 id="mcp-url" className="text-xl font-medium tracking-[-0.015em]">
-                    URL del servidor MCP
+                <section aria-labelledby="mcp-datos">
+                  <h2 id="mcp-datos" className="text-xl font-medium tracking-[-0.015em]">
+                    Datos de conexión
                   </h2>
-                  <div className="mt-3 flex flex-wrap items-center gap-3 rounded-[18px] bg-muted p-4">
-                    <code className="min-w-0 flex-1 break-all font-mono text-sm">{info.data.resource}</code>
-                    <Button onClick={() => copy(info.data!.resource!)}>
-                      <Copy /> Copiar URL
-                    </Button>
+                  <div className="mt-3 space-y-3">
+                    <CopyRow label="URL del servidor" value={info.data.resource ?? ""} copyLabel="Copiar URL" onCopy={copy} />
+                    <CopyRow label="ID de cliente" value={info.data.clientId ?? ""} copyLabel="Copiar ID" onCopy={copy} />
                   </div>
                 </section>
 
                 <section aria-labelledby="mcp-steps">
                   <h2 id="mcp-steps" className="text-xl font-medium tracking-[-0.015em]">
-                    Cómo conectar un asistente
+                    Cómo conectar Claude
                   </h2>
                   <ol className="mt-3 space-y-4">
                     {STEPS.map(([title, text], i) => (
@@ -149,8 +157,6 @@ export default function ConexionesPage() {
 
                 <Collapsible title="Configuración para equipos técnicos">
                   <dl className="grid gap-2 break-all text-sm sm:grid-cols-[10rem_1fr]">
-                    <dt className="text-muted-foreground">Cliente OAuth</dt>
-                    <dd>{info.data.clientId}</dd>
                     <dt className="text-muted-foreground">Permiso</dt>
                     <dd>{info.data.scope}</dd>
                     <dt className="text-muted-foreground">Autorización</dt>
@@ -167,13 +173,14 @@ export default function ConexionesPage() {
                       </a>
                     </dd>
                   </dl>
-                  <Button
-                    className="mt-4"
-                    variant="outline"
-                    onClick={() => copy(JSON.stringify({ mcpServers: { prestige: { url: info.data!.resource } } }, null, 2))}
-                  >
-                    <Copy /> Copiar configuración JSON
-                  </Button>
+                  <div className="mt-5">
+                    <CopyRow
+                      label="Claude Code"
+                      value={`claude mcp add --transport http --client-id ${info.data.clientId} prestige ${info.data.resource}`}
+                      copyLabel="Copiar comando"
+                      onCopy={copy}
+                    />
+                  </div>
                 </Collapsible>
               </>
             )}
@@ -181,6 +188,20 @@ export default function ConexionesPage() {
         )}
       </div>
     </ConfigShell>
+  );
+}
+
+function CopyRow({ label, value, copyLabel, onCopy }: { label: string; value: string; copyLabel: string; onCopy: (text: string) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-[18px] bg-muted p-4">
+      <span className="min-w-0 flex-1 basis-56">
+        <span className="block text-sm text-muted-foreground">{label}</span>
+        <code className="mt-0.5 block break-all font-mono text-sm">{value}</code>
+      </span>
+      <Button onClick={() => onCopy(value)}>
+        <Copy /> {copyLabel}
+      </Button>
+    </div>
   );
 }
 

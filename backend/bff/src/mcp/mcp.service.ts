@@ -9,8 +9,10 @@ import { ProcessService } from '../process/process.service';
 
 const names = ['prestige_list_processes', 'prestige_list_formats', 'prestige_my_requests', 'prestige_my_tasks', 'prestige_request_status'] as const;
 type ToolName = typeof names[number];
+const titles = ['Procesos publicados', 'Formatos', 'Mis solicitudes', 'Mis tareas', 'Estado de una solicitud'];
 export const MCP_TOOLS = names.map((name, index) => ({
   name,
+  title: titles[index],
   description: [
     'Procesos publicados del tenant; devuelve solo la última versión de cada proceso.',
     'Formatos publicados disponibles para solicitudes del tenant.',
@@ -19,7 +21,7 @@ export const MCP_TOOLS = names.map((name, index) => ({
     'Estado de una solicitud propia o en la que participa el usuario; incluye ejecución y sus tareas pendientes.',
   ][index],
   inputSchema: { type: 'object' as const, properties: index === 4 ? { requestId: { type: 'string', minLength: 1, maxLength: 100 } } : { limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 } }, required: index === 4 ? ['requestId'] : [], additionalProperties: false },
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { title: titles[index], readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 }));
 
 @Injectable()
