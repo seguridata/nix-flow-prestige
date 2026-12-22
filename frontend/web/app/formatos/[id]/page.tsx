@@ -1,19 +1,19 @@
 "use client";
 
-import { use, useDeferredValue, useMemo, useState } from "react";
+import { use, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Pencil } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
 import { AttachmentRow, useAttachments } from "@/components/formats/attachments-block";
 import { DeleteFormatButton } from "@/components/formats/delete-format-button";
 import { LivePreview } from "@/components/formats/live-preview";
 import { type Person } from "@/components/formats/person-picker";
-import { AskedPeople, RouteAccordion } from "@/components/formats/route-accordion";
+import { AskedPeople, firstSignerNote, RouteAccordion, SignerDots } from "@/components/formats/route-accordion";
 import { VariableRow } from "@/components/formats/variable-row";
 import { AppShell } from "@/components/layout/app-shell";
 import { Accordion, cardClass, CTA, CTA_DOT } from "@/components/new/ficha";
@@ -40,6 +40,9 @@ const today = () => new Date().toISOString().slice(0, 10);
 /** Formulario y hoja, uno junto al otro; en pantallas muy anchas crecen los dos. */
 const LAYOUT =
   "mx-auto grid w-full max-w-[1280px] grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_460px] xl:gap-12 min-[1700px]:max-w-[1432px] min-[1700px]:grid-cols-[minmax(0,1fr)_580px]";
+
+/** Lo que tardan las hojas en guardarse en la carpeta antes de abrir el documento enviado. */
+const SENT_MS = 1300;
 
 /** Cuántos datos pendientes se nombran a la vez; el resto se cuenta. */
 const MAX_CHIPS = 4;
@@ -139,9 +142,8 @@ function UsarForm({ format }: { format: FormatDetail }) {
         ...(specs.length > 0 ? { attachments: att.staged() } : {}),
       }),
     onMutate: () => setAttachmentErrors({}),
-    onSuccess: (r) => {
+    onSuccess: () => {
       toast.success("Enviado a firma.");
-      router.push(`/documents/${r.documentId}` as never);
     },
     onError: (e: Error) => {
       // El servidor valida los anexos antes de crear nada: se muestra el error en el anexo que corresponde.
@@ -153,6 +155,15 @@ function UsarForm({ format }: { format: FormatDetail }) {
       } else toast.error(e.message || "No se pudo enviar.");
     },
   });
+
+  // Ya enviado: se deja ver cómo se guarda en la carpeta y se abre el documento.
+  const reduce = useReducedMotion();
+  const sentId = send.data?.documentId;
+  useEffect(() => {
+    if (!sentId) return;
+    const t = setTimeout(() => router.push(`/documents/${sentId}` as never), reduce ? 0 : SENT_MS);
+    return () => clearTimeout(t);
+  }, [sentId, reduce, router]);
 
   // Dato con el foco: resalta su lugar en la hoja.
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -224,7 +235,7 @@ function UsarForm({ format }: { format: FormatDetail }) {
         className={cardClass}
         onSubmit={(e) => {
           e.preventDefault();
-          if (send.isPending || att.uploading) return;
+          if (send.isPending || send.isSuccess || att.uploading) return;
           if (ready) send.mutate();
           else if (pending[0]) goTo(pending[0].target);
         }}
@@ -317,10 +328,10 @@ function UsarForm({ format }: { format: FormatDetail }) {
         <div className="flex justify-end border-t border-[#e3e6e0] pt-6">
           <button
             type="submit"
-            disabled={send.isPending || att.uploading}
+            disabled={send.isPending || send.isSuccess || att.uploading}
             className={cn(CTA, !ready && !att.uploading && "bg-[#e3e6e0] text-foreground hover:bg-[#d6dad1]")}
           >
-            {send.isPending ? "Enviando…" : att.uploading ? "Subiendo archivos…" : ready ? "Enviar a firma" : pendingText}
+            {send.isSuccess ? "Enviado" : send.isPending ? "Enviando…" : att.uploading ? "Subiendo archivos…" : ready ? "Enviar a firma" : pendingText}
             <span aria-hidden className={cn(CTA_DOT, !ready && !att.uploading && "bg-background", send.isPending && "animate-pulse")}>
               <ArrowRight className="size-[17px]" />
             </span>
@@ -328,8 +339,21 @@ function UsarForm({ format }: { format: FormatDetail }) {
         </div>
       </form>
 
-      <aside aria-label="Documento" className="min-w-0 lg:sticky lg:top-24 lg:self-start">
-        <LivePreview format={format} values={values} activeKey={activeKey} onPick={(key) => goTo(`dato:${key}`)} />
+      <aside aria-label="Documento" className="min-w-0 max-lg:-mx-3 max-lg:overflow-x-clip max-lg:px-3 lg:sticky lg:top-24 lg:self-start">
+        <LivePreview
+          format={format}
+          values={values}
+          activeKey={activeKey}
+          onPick={(key) => goTo(`dato:${key}`)}
+          progress={{
+            total,
+            done: total - pending.length,
+            text: send.isSuccess ? "Enviado a firma" : send.isPending ? "Enviando…" : pending.length > 0 ? pendingText : "Todo listo",
+            signers: (max) => <SignerDots steps={steps} asked={asked} max={max} ring="ring-[#2c312d]" className="flex" />,
+            sent: send.isSuccess,
+            sentNote: firstSignerNote(steps, asked),
+          }}
+        />
       </aside>
     </div>
   );

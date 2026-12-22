@@ -57,6 +57,7 @@ export function PdfSurface({
   width,
   onPages,
   onDraw,
+  onPainted,
   readOnly = false,
   children,
   className,
@@ -67,15 +68,20 @@ export function PdfSurface({
   width: number;
   onPages?: (n: number) => void;
   onDraw?: (r: Rect) => void;
+  /** La página ya se dibujó; recibe su lienzo. */
+  onPainted?: (canvas: HTMLCanvasElement) => void;
   /** Solo se mira: en pantallas táctiles la página se puede desplazar con el dedo encima de la hoja. */
   readOnly?: boolean;
   children?: React.ReactNode;
   className?: string;
 }) {
   const layer = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "slow" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
+  // Al pasar de página la hoja conserva su alto mientras se dibuja la nueva.
+  const [ratio, setRatio] = useState(1.3);
 
   // Otro archivo empieza de cero (se ajusta durante el render, sin efecto).
   const [shownFile, setShownFile] = useState(file);
@@ -145,7 +151,16 @@ export function PdfSurface({
         loading={state === "slow" ? problem("El documento está tardando más de lo normal.") : <div className="grid place-items-center text-sm text-muted-foreground" style={{ width, height: width * 1.3 }}>Cargando el documento…</div>}
         error={problem("No se pudo mostrar el PDF.")}
       >
-        <Page pageNumber={page} width={width} renderAnnotationLayer={false} renderTextLayer={false} />
+        <Page
+          pageNumber={page}
+          canvasRef={canvas}
+          onRenderSuccess={() => canvas.current && onPainted?.(canvas.current)}
+          width={width}
+          renderAnnotationLayer={false}
+          renderTextLayer={false}
+          onLoadSuccess={(p) => setRatio(p.originalHeight / p.originalWidth)}
+          loading={<div style={{ width, height: width * ratio }} />}
+        />
       </Document>
       {state === "slow" || state === "error" ? null : (
         <div

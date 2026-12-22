@@ -276,3 +276,15 @@
   height: 44px;
   font-size: 22px;
 }
+
+/* Hoja del formato que se va: sale por encima y, a la mitad, se acomoda detrás de la nueva. */
+@keyframes sheet-behind {
+  0%,
+  45% {
+    z-index: 4;
+  }
+  46%,
+  100% {
+    z-index: 0;
+  }
+}
