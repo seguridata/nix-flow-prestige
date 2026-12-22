@@ -25,6 +25,7 @@ import {
   type OnboardingCaseView,
 } from "@/libs/onboarding-flow";
 import { cn } from "@/libs/utils";
+import { useSession } from "@/store/session-store";
 import { apiClient } from "@/services/api-client";
 
 const dayTime = new Intl.DateTimeFormat("es-MX", {
@@ -50,11 +51,12 @@ export function Dossier({
   onDelete: (row: OnboardingCaseView) => void;
 }) {
   const reduce = useReducedMotion();
+  const { roles } = useSession();
   const next = nextAction(row);
   const closed = isClosed(row);
   const tag = queueTag(row);
   const href = `/onboarding/${row.id}`;
-  const deletable = canDeleteOnboarding(row);
+  const deletable = canDeleteOnboarding(row, roles);
   const revocable = row.status === "HABILITADO";
   const router = useRouter();
 

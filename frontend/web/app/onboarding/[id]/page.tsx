@@ -44,7 +44,7 @@ const KIND_TEXT: Record<string, string> = { EMPLEADO: "Empleado", PROVEEDOR: "Pr
 export default function OnboardingDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const queryClient = useQueryClient();
-  const { name: myName } = useSession();
+  const { name: myName, roles } = useSession();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -260,7 +260,7 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
                   <Pencil /> Editar datos
                 </Button>
               ) : null}
-              {canDeleteOnboarding(row) ? (
+              {canDeleteOnboarding(row, roles) ? (
                 <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting(true)}>
                   <Trash2 /> Eliminar
                 </Button>
