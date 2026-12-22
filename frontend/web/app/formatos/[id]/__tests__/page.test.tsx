@@ -127,7 +127,9 @@ describe("Llenar un formato", () => {
     expect(screen.getByRole("status").textContent).toBe("Todo listo para enviarse");
     const enviar = screen.getByRole("button", { name: "Enviar a firma" });
     await act(async () => fireEvent.click(enviar));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/documents/d1"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/documents/d1"), { timeout: 2500 });
+    // Mientras se guarda en la carpeta no se puede enviar otra vez.
+    fireEvent.click(screen.getByRole("button", { name: "Enviado" }));
     expect(instantiateFormat).toHaveBeenCalledTimes(1);
   });
 });
