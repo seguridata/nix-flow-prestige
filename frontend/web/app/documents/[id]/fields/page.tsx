@@ -2,55 +2,36 @@
 
 import { use, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion } from "motion/react";
-import {
-  CalendarDays,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  CircleDot,
-  PenTool,
-  Save,
-  Type,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { ArrowLeft, Check, Trash2 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 
-import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
-import { cn } from "@/libs/utils";
-
-import { fetchDocument, documentContentUrl } from "@/services/documents-service";
-import { fetchSignatureRequestsForDocument } from "@/services/signature-requests-service";
-import { bulkCreateFields, fetchFields } from "@/services/signature-fields-service";
 import type { DraftField, SignerColor } from "@/components/documents/field-editor-types";
+import type { FieldRect } from "@/components/documents/signature-field-canvas";
+import { AppShell } from "@/components/layout/app-shell";
+import { CTA, CTA_DOT, PersonDot, Segmented, SPRING, SwapText } from "@/components/new/ficha";
+import { Pager } from "@/components/new/pdf-preview";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { SignatureFieldType } from "@/libs/types";
+import { EASE_OUT } from "@/libs/motion";
+import { cn } from "@/libs/utils";
+import { documentContentUrl, fetchDocument } from "@/services/documents-service";
+import { bulkCreateFields, fetchFields } from "@/services/signature-fields-service";
+import { fetchSignatureRequestsForDocument } from "@/services/signature-requests-service";
 
-const SignatureFieldCanvas = dynamic(
-  () => import("@/components/documents/signature-field-canvas").then((m) => m.SignatureFieldCanvas),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex h-[70vh] items-center justify-center text-sm text-muted-foreground">
-        Preparando el visor de PDF…
-      </div>
-    ),
-  },
-);
+const SignatureFieldCanvas = dynamic(() => import("@/components/documents/signature-field-canvas").then((m) => m.SignatureFieldCanvas), {
+  ssr: false,
+  loading: () => <div className="aspect-[612/792] animate-pulse bg-white" />,
+});
 
-const BASE_WIDTH = 680;
-
-const FIELD_TYPE_OPTIONS: { value: SignatureFieldType; label: string; icon: typeof PenTool }[] = [
-  { value: "SIGNATURE", label: "Firma", icon: PenTool },
-  { value: "INITIALS", label: "Iniciales", icon: Type },
-  { value: "DATE", label: "Fecha", icon: CalendarDays },
-];
+const TYPES = [
+  { value: "SIGNATURE", label: "Firma" },
+  { value: "INITIALS", label: "Iniciales" },
+  { value: "DATE", label: "Fecha" },
+] as const satisfies readonly { value: SignatureFieldType; label: string }[];
 
 const DEFAULT_SIZE: Record<SignatureFieldType, { w: number; h: number }> = {
   SIGNATURE: { w: 0.2, h: 0.055 },
@@ -66,25 +47,15 @@ const LABELS: Record<SignatureFieldType, string> = {
   TEXT: "Texto",
 };
 
-// Paleta desaturada consistente con los tokens de badge.tsx (success/warning/
-// destructive) más dos tonos adicionales para diferenciar más firmantes sin
-// recurrir a colores saturados o neón.
-const SIGNER_PALETTE: SignerColor[] = [
-  { border: "#84bd00", bg: "#eaf3d6", text: "#3f5900" },
-  { border: "#3d6fa0", bg: "#e6eef5", text: "#274a66" },
-  { border: "#a15c00", bg: "#fdf1e0", text: "#a15c00" },
-  { border: "#7c5cbf", bg: "#efe9f7", text: "#4f3785" },
-  { border: "#b3261e", bg: "#fbe9e7", text: "#8c2018" },
+/** Color de cada persona en la hoja; es el mismo de su círculo con iniciales. */
+const PALETTE: SignerColor[] = [
+  { border: "#84bd00", bg: "rgb(132 189 0 / 0.2)" },
+  { border: "#6f61cc", bg: "rgb(111 97 204 / 0.17)" },
+  { border: "#e08a3c", bg: "rgb(224 138 60 / 0.18)" },
+  { border: "#2f7fb5", bg: "rgb(47 127 181 / 0.17)" },
 ];
 
-function initialsOf(name: string) {
-  return name
-    .split(" ")
-    .map((part) => part[0] ?? "")
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-}
+const countText = (n: number) => (n === 0 ? "Sin campos" : n === 1 ? "1 campo" : `${n} campos`);
 
 export default function SignatureFieldsPage({
   params,
@@ -114,9 +85,6 @@ export default function SignatureFieldsPage({
   const request = requestsQuery.data?.[0];
   const signers = useMemo(() => request?.signers ?? [], [request]);
 
-  // pdf.js recibe una URL same-origin (usa PDFFetchStream). Ver SignatureFieldCanvas.
-  const pdfUrl = documentContentUrl(documentId);
-
   const [draftFields, setDraftFields] = useState<DraftField[]>([]);
   const [seeded, setSeeded] = useState(false);
   const [pickedSignerId, setSelectedSignerId] = useState<string | null>(null);
@@ -124,8 +92,7 @@ export default function SignatureFieldsPage({
   const selectedSignerId = pickedSignerId ?? signers[0]?.signerId ?? null;
   const [selectedType, setSelectedType] = useState<SignatureFieldType>("SIGNATURE");
   const [pageNumber, setPageNumber] = useState(1);
-  const [numPages, setNumPages] = useState<number | null>(null);
-  const [zoom, setZoom] = useState(1);
+  const [numPages, setNumPages] = useState(0);
 
   if (!seeded && fieldsQuery.data) {
     // Siembra única de los borradores desde el servidor (en render, sin efecto).
@@ -145,23 +112,11 @@ export default function SignatureFieldsPage({
     );
   }
 
-  const colorFor = (signerId: string): SignerColor => {
-    const index = signers.findIndex((s) => s.signerId === signerId);
-    return SIGNER_PALETTE[(index < 0 ? 0 : index) % SIGNER_PALETTE.length] ?? SIGNER_PALETTE[0]!;
-  };
+  const colorFor = (signerId: string): SignerColor => PALETTE[Math.max(0, signers.findIndex((s) => s.signerId === signerId)) % PALETTE.length]!;
+  const nameFor = (signerId: string) => signers.find((s) => s.signerId === signerId)?.name ?? "Persona sin nombre";
 
-  const initialsFor = (signerId: string) => {
-    const signer = signers.find((s) => s.signerId === signerId);
-    return initialsOf(signer?.name ?? signerId);
-  };
-
-  const nameFor = (signerId: string) => signers.find((s) => s.signerId === signerId)?.name ?? signerId;
-
-  function handlePlaceField(rect: { xPct: number; yPct: number; widthPct: number; heightPct: number }) {
-    if (!selectedSignerId) {
-      toast.error("Selecciona primero a qué firmante pertenece el campo.");
-      return;
-    }
+  function handlePlaceField(rect: FieldRect) {
+    if (!selectedSignerId) return;
     setDraftFields((prev) => [
       ...prev,
       {
@@ -195,7 +150,7 @@ export default function SignatureFieldsPage({
         })),
       ),
     onSuccess: () => {
-      toast.success("Campos de firma guardados.");
+      toast.success("Campos guardados");
       queryClient.invalidateQueries({ queryKey: ["signature-fields", documentId] });
       router.push(`/documents/${documentId}`);
     },
@@ -203,9 +158,6 @@ export default function SignatureFieldsPage({
       toast.error(error instanceof Error ? error.message : "No se pudieron guardar los campos.");
     },
   });
-
-  const fieldsOnPage = draftFields.filter((f) => f.page === pageNumber);
-  const canPlace = Boolean(selectedSignerId && documentQuery.data);
 
   // ¿Lo que se ve coincide con lo guardado en el servidor? (comparación visual, no cambia lo que se envía)
   const dirty = useMemo(() => {
@@ -225,285 +177,163 @@ export default function SignatureFieldsPage({
     return a !== b;
   }, [draftFields, fieldsQuery.data, seeded]);
 
-  const saveState = saveMutation.isPending ? "saving" : dirty ? "dirty" : "saved";
+  const title = (documentQuery.data?.filename ?? "Documento").replace(/\.pdf$/i, "");
+  const problem = documentQuery.isError ? "No encontramos este documento. Puede que ya no exista o que no tengas acceso." : requestsQuery.isError || fieldsQuery.isError ? "No pudimos cargar las personas y los campos de este documento." : null;
+  const loading = !problem && (requestsQuery.isPending || fieldsQuery.isPending);
+  const saving = saveMutation.isPending;
+  const typeText = LABELS[selectedType].toLowerCase();
 
   return (
-    <AppShell title={`Campos · ${documentQuery.data?.filename ?? "Documento"}`}>
-      <div className="mx-auto max-w-6xl">
-        <PageHeader
-          back={{ href: `/documents/${documentId}`, label: "Volver al documento" }}
-          title="Campos de firma"
-          description="Marca en el documento dónde firma cada persona. Los campos no se aplican hasta que los guardes."
-          meta={
-            seeded ? (
-              <span role="status" className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                {saveState === "saved" ? (
-                  <>
-                    <Check className="size-4" aria-hidden /> Todo guardado
-                  </>
-                ) : saveState === "saving" ? (
-                  <>Guardando…</>
-                ) : (
-                  <>
-                    <CircleDot className="size-4" aria-hidden /> Cambios sin guardar
-                  </>
-                )}
-              </span>
-            ) : null
-          }
-          actions={
-            request ? (
-              <Button size="lg" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
-                <Save className="size-4" strokeWidth={1.75} />
-                {saveMutation.isPending ? "Guardando…" : "Guardar campos"}
-              </Button>
-            ) : null
-          }
-        />
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35 }}
+    <AppShell title={`Campos de ${title}`} wide>
+      <div className="mx-auto max-w-[1280px] pb-20 min-[106.25rem]:max-w-[1432px]">
+        <Link
+          href={`/documents/${documentId}`}
+          className="-ml-1 inline-flex min-h-11 max-w-full items-center gap-2 rounded-md px-1 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink"
         >
-          <Card className="flex h-[80vh] flex-col overflow-hidden p-0">
-            <div
-              role="toolbar"
-              aria-label="Herramientas del visor"
-              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-3"
-            >
-              <p className="min-w-0 text-sm text-muted-foreground">
-                {canPlace && selectedSignerId ? (
-                  <>
-                    Colocando <span className="font-medium text-foreground">{LABELS[selectedType].toLowerCase()}</span> para{" "}
-                    <span className="font-medium text-foreground">{nameFor(selectedSignerId)}</span>
-                  </>
-                ) : (
-                  "Elige un firmante para empezar a colocar campos"
-                )}
-              </p>
+          <ArrowLeft className="size-4 shrink-0" strokeWidth={1.75} aria-hidden /> <span className="truncate">{title}</span>
+        </Link>
 
-              <div className="flex items-center gap-3">
-                {numPages ? (
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={pageNumber <= 1}
-                      onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
-                      aria-label="Página anterior"
-                    >
-                      <ChevronLeft className="size-4" />
-                    </Button>
-                    <span className="min-w-20 text-center text-xs text-muted-foreground">
-                      Página {pageNumber} de {numPages}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={pageNumber >= numPages}
-                      onClick={() => setPageNumber((p) => Math.min(numPages, p + 1))}
-                      aria-label="Página siguiente"
-                    >
-                      <ChevronRight className="size-4" />
-                    </Button>
-                  </div>
-                ) : null}
+        <div className="mt-2 grid grid-cols-[minmax(0,1fr)] items-start gap-9 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] lg:gap-12 min-[106.25rem]:grid-cols-[minmax(0,1fr)_800px] min-[106.25rem]:gap-[72px]">
+          <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: EASE_OUT }} className="min-w-0 lg:sticky lg:top-24">
+            <h1 className="text-balance text-[34px] font-medium leading-[1.06] tracking-[-0.045em] sm:text-[52px]">¿Dónde firma cada quien?</h1>
 
-                <div className="flex items-center gap-1 border-l border-border pl-3">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    disabled={zoom <= 0.7}
-                    onClick={() => setZoom((z) => Math.max(0.7, +(z - 0.15).toFixed(2)))}
-                    aria-label="Alejar"
-                  >
-                    <ZoomOut className="size-4" />
-                  </Button>
-                  <span className="min-w-10 text-center text-xs text-muted-foreground">
-                    {Math.round(zoom * 100)}%
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    disabled={zoom >= 1.6}
-                    onClick={() => setZoom((z) => Math.min(1.6, +(z + 0.15).toFixed(2)))}
-                    aria-label="Acercar"
-                  >
-                    <ZoomIn className="size-4" />
-                  </Button>
-                </div>
+            {problem ? (
+              <div role="alert" className="mt-4 text-lg text-muted-foreground">
+                <p>{problem}</p>
+                <button
+                  type="button"
+                  onClick={() => void Promise.all([documentQuery.refetch(), requestsQuery.refetch(), fieldsQuery.refetch()])}
+                  className="mt-5 h-11 rounded-full bg-foreground/[0.07] px-5 text-sm font-semibold text-foreground outline-none hover:bg-foreground/[0.11] focus-visible:ring-2 focus-visible:ring-brand-green-ink"
+                >
+                  Reintentar
+                </button>
               </div>
-            </div>
+            ) : loading ? (
+              <div role="status" aria-label="Cargando" className="mt-8 grid gap-3">
+                <Skeleton className="h-[72px] rounded-[20px]" />
+                <Skeleton className="h-[72px] rounded-[20px]" />
+                <Skeleton className="mt-6 h-14 rounded-[14px]" />
+              </div>
+            ) : !request ? (
+              <div className="mt-4">
+                <p className="text-pretty text-lg text-muted-foreground">Este documento todavía no se envía a firma. Primero elige quién firma y después coloca sus campos.</p>
+                <Link href="/new" className={cn(CTA, "mt-7")}>
+                  Enviar a firma
+                  <span className={CTA_DOT}>
+                    <ArrowLeft className="size-4 rotate-[135deg]" aria-hidden />
+                  </span>
+                </Link>
+              </div>
+            ) : (
+              <>
+                <p className="mt-3 text-pretty text-lg text-muted-foreground">Elige a la persona, elige qué debe poner y toca la hoja.</p>
 
-            <div className="flex flex-1 items-start justify-center overflow-auto bg-muted p-6">
-              {documentQuery.isError ? (
-                <div className="flex h-[70vh] items-center justify-center text-sm text-muted-foreground">
-                  No se encontró el documento. Puede que haya sido eliminado.
-                </div>
-              ) : documentQuery.data ? (
-                <SignatureFieldCanvas
-                  fileUrl={pdfUrl}
-                  pageNumber={pageNumber}
-                  pageWidth={Math.round(BASE_WIDTH * zoom)}
-                  onNumPages={setNumPages}
-                  fieldsOnPage={fieldsOnPage}
-                  colorFor={colorFor}
-                  defaultSize={(type) => DEFAULT_SIZE[type]}
-                  activeSignerId={selectedSignerId}
-                  activeType={selectedType}
-                  canPlace={canPlace}
-                  onPlaceField={handlePlaceField}
-                  onRemoveField={handleRemoveField}
-                  labelFor={(type) => LABELS[type]}
-                  initialsFor={initialsFor}
-                />
-              ) : (
-                <div className="h-full w-full animate-pulse rounded-md bg-border/40" />
-              )}
-            </div>
-          </Card>
-        </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.08 }}
-          className="flex flex-col gap-6"
-        >
-          {!requestsQuery.isLoading && !request ? (
-            <Card className="p-6">
-              <p className="text-sm font-medium text-foreground">
-                Este documento todavía no tiene una solicitud de firma.
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Crea la solicitud primero para poder asignar campos a cada firmante.
-              </p>
-            </Card>
-          ) : (
-            <>
-              <Card className="p-6">
-                <h2 className="text-base font-semibold text-foreground">1. Firmante</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Elige a quién le pertenece el siguiente campo que coloques.
-                </p>
-                <div className="mt-4 flex flex-col gap-2">
-                  {signers.map((signer) => {
-                    const color = colorFor(signer.signerId);
-                    const active = signer.signerId === selectedSignerId;
+                <h2 id="persona" className="mb-2.5 mt-8 text-sm font-semibold">Persona</h2>
+                <div role="radiogroup" aria-labelledby="persona" className="grid gap-2">
+                  {signers.map((s, i) => {
+                    const on = s.signerId === selectedSignerId;
                     return (
-                      <button
-                        key={signer.signerId}
-                        type="button"
-                        onClick={() => setSelectedSignerId(signer.signerId)}
-                        className={cn(
-                          "flex items-center gap-3 rounded-md border p-3 text-left transition-colors",
-                          active ? "border-primary bg-accent" : "border-border hover:bg-muted",
-                        )}
+                      <label
+                        key={s.signerId}
+                        className="relative flex min-h-[72px] cursor-pointer items-center gap-3.5 rounded-[20px] py-3 pl-3.5 pr-5 transition-colors duration-300 hover:bg-foreground/[0.04] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-green-ink has-[:focus-visible]:ring-offset-2"
                       >
-                        <span
-                          className="size-3 shrink-0 rounded-full"
-                          style={{ backgroundColor: color.border }}
-                          aria-hidden
-                        />
-                        <span className="flex-1">
-                          <span className="block text-sm font-medium text-foreground">
-                            {signer.name ?? signer.signerId}
-                          </span>
-                          <span className="block text-xs text-muted-foreground">
-                            {signer.role === "REVISOR" ? "Revisor" : "Firmante"}
+                        {on ? <motion.span layoutId="persona-elegida" aria-hidden transition={SPRING} className="absolute inset-0 rounded-[20px] bg-background shadow-[0_0_0_2px_var(--foreground),0_24px_40px_-30px_rgb(25_25_25/0.6)]" /> : null}
+                        <input type="radio" name="persona" className="sr-only" checked={on} onChange={() => setSelectedSignerId(s.signerId)} />
+                        <PersonDot index={i} name={nameFor(s.signerId)} className="relative size-11 text-sm" />
+                        <span className="relative min-w-0 flex-1">
+                          <span className="block truncate text-base font-semibold">{nameFor(s.signerId)}</span>
+                          <span className="block text-sm text-muted-foreground">
+                            {s.role === "REVISOR" ? "Revisa" : "Firma"}. {countText(draftFields.filter((f) => f.signerId === s.signerId).length)}
                           </span>
                         </span>
-                      </button>
+                        <span aria-hidden className="relative size-3.5 shrink-0 rounded-full" style={{ backgroundColor: colorFor(s.signerId).border }} />
+                      </label>
                     );
                   })}
                 </div>
-              </Card>
 
-              <Card className="p-6">
-                <h2 className="text-base font-semibold text-foreground">2. Tipo de campo</h2>
-                <div className="mt-4 grid grid-cols-3 gap-2">
-                  {FIELD_TYPE_OPTIONS.map(({ value, label, icon: Icon }) => {
-                    const active = value === selectedType;
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        onClick={() => setSelectedType(value)}
-                        className={cn(
-                          "flex flex-col items-center gap-1.5 rounded-md border p-3 text-center transition-colors",
-                          active ? "border-primary bg-accent" : "border-border hover:bg-muted",
-                        )}
-                      >
-                        <Icon className="size-4 text-primary" strokeWidth={1.75} />
-                        <span className="text-xs font-medium text-foreground">{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-4 text-xs text-muted-foreground">
-                  Haz clic y arrastra sobre el documento para dibujar el campo. Un clic simple coloca
-                  un campo de tamaño estándar.
-                </p>
-              </Card>
+                <h2 className="mb-2.5 mt-7 text-sm font-semibold">Qué debe poner</h2>
+                <Segmented label="Qué debe poner" value={selectedType} options={TYPES} onChange={setSelectedType} />
 
-              <Card className="flex-1 p-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-foreground">Campos colocados</h2>
-                  <span className="text-xs text-muted-foreground">{draftFields.length} en total</span>
-                </div>
-                <Separator className="my-4" />
-                {draftFields.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    Todavía no colocas ningún campo. Selecciona un firmante y un tipo, y márcalos
-                    directamente sobre el documento.
-                  </p>
-                ) : (
-                  <div className="flex max-h-64 flex-col gap-2 overflow-y-auto">
-                    {draftFields.map((field) => {
-                      const color = colorFor(field.signerId);
-                      return (
-                        <div
-                          key={field.key}
-                          className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
+                <ul aria-label="Campos colocados" className="mt-7 max-h-[280px] overflow-y-auto border-t border-foreground/10 pt-1.5">
+                  <AnimatePresence initial={false}>
+                    {draftFields.map((f) => (
+                      <motion.li key={f.key} layout="position" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -16 }} transition={SPRING} className="flex min-h-[52px] items-center gap-3.5">
+                        <span aria-hidden className="size-3.5 shrink-0 rounded-full" style={{ backgroundColor: colorFor(f.signerId).border }} />
+                        <button
+                          type="button"
+                          onClick={() => setPageNumber(f.page)}
+                          className="min-h-11 min-w-0 flex-1 truncate rounded-md text-left text-[15px] outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-brand-green-ink"
                         >
-                          <span
-                            className="size-2.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: color.border }}
-                            aria-hidden
-                          />
-                          <span className="flex-1 truncate text-foreground">
-                            {LABELS[field.type]} · {nameFor(field.signerId)}
-                          </span>
-                          <span className="shrink-0 text-xs text-muted-foreground">
-                            pág. {field.page}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveField(field.key)}
-                            aria-label={`Quitar ${LABELS[field.type].toLowerCase()} de ${nameFor(field.signerId)}, página ${field.page}`}
-                            className="-my-1 shrink-0 rounded px-2 py-2 text-sm text-muted-foreground outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            Quitar
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                          <span className="font-semibold">{LABELS[f.type]}</span> de {nameFor(f.signerId)}
+                        </button>
+                        <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">Página {f.page}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveField(f.key)}
+                          aria-label={`Quitar ${LABELS[f.type].toLowerCase()} de ${nameFor(f.signerId)}, página ${f.page}`}
+                          className="grid size-11 shrink-0 place-items-center rounded-full outline-none hover:bg-foreground/[0.06] hover:text-destructive focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-green-ink"
+                        >
+                          <Trash2 className="size-[17px]" strokeWidth={1.75} aria-hidden />
+                        </button>
+                      </motion.li>
+                    ))}
+                  </AnimatePresence>
+                  {draftFields.length === 0 ? <li className="py-3.5 text-[15px] text-muted-foreground">Aún no colocas ningún campo.</li> : null}
+                </ul>
 
-                <p className="mt-4 text-xs text-muted-foreground">
-                  {saveState === "dirty"
-                    ? "Tienes cambios sin guardar. Usa «Guardar campos» arriba para aplicarlos."
-                    : saveState === "saving"
-                      ? "Guardando los campos…"
-                      : "Los campos coinciden con lo guardado."}
-                </p>
-              </Card>
-            </>
-          )}
-        </motion.div>
-      </div>
+                <div className="mt-6 flex flex-wrap items-center gap-x-[18px] gap-y-3">
+                  <button type="button" onClick={() => saveMutation.mutate()} disabled={saving || !dirty} className={cn(CTA, "h-[60px] pl-7 pr-2.5")}>
+                    {saving ? "Guardando" : "Guardar campos"}
+                    <span className={CTA_DOT}>
+                      <Check className="size-[18px]" strokeWidth={2.4} aria-hidden />
+                    </span>
+                  </button>
+                  <div role="status" className="text-[15px] text-muted-foreground">
+                    <SwapText text={saving ? "Un momento" : dirty ? "Aún no se guardan" : "Todo al día"} />
+                  </div>
+                </div>
+              </>
+            )}
+          </motion.section>
+
+          <motion.section
+            aria-label="Documento"
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.1, ease: EASE_OUT }}
+            className="min-w-0 rounded-[22px] bg-[#e1e6da] p-3.5 sm:rounded-[32px] sm:p-8 sm:pb-4"
+          >
+            {documentQuery.data ? (
+              <SignatureFieldCanvas
+                url={documentContentUrl(documentId)}
+                title={title}
+                page={pageNumber}
+                onPdf={(pdf) => setNumPages(pdf.numPages)}
+                fields={draftFields.filter((f) => f.page === pageNumber)}
+                colorFor={colorFor}
+                size={DEFAULT_SIZE[selectedType]}
+                activeSignerId={request ? selectedSignerId : null}
+                onPlace={handlePlaceField}
+                onRemove={handleRemoveField}
+                labelFor={(type) => LABELS[type]}
+                nameFor={nameFor}
+              />
+            ) : (
+              <div className={cn("aspect-[612/792] bg-white", !problem && "animate-pulse")} />
+            )}
+            <div className="mt-3 flex min-h-10 items-center justify-between gap-4">
+              <p className="min-w-0 text-[15px]">
+                {request && selectedSignerId ? (
+                  <>
+                    Colocas <b className="font-semibold">{typeText}</b> de <b className="font-semibold">{nameFor(selectedSignerId)}</b>
+                  </>
+                ) : null}
+              </p>
+              {numPages > 1 ? <Pager page={pageNumber} total={numPages} onGo={setPageNumber} /> : null}
+            </div>
+          </motion.section>
+        </div>
       </div>
     </AppShell>
   );

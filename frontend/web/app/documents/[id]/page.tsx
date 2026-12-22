@@ -1,27 +1,28 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion } from "motion/react";
-import { CheckCircle2, Circle, Clock, FileText, PenTool, ShieldCheck } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowLeft, ArrowRight, Download, History, MessageSquare, Paperclip, PenLine, Users } from "lucide-react";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/layout/app-shell";
-import { StatusBadge } from "@/components/documents/status-badge";
 import { PresenceIndicator } from "@/components/documents/presence-indicator";
-import { CaseAttachments } from "@/components/documents/case-attachments";
-import { CommentThread } from "@/components/documents/comment-thread";
+import { CaseAttachments, useCaseAttachments } from "@/components/documents/case-attachments";
+import { CommentThread, useComments } from "@/components/documents/comment-thread";
+import { HistoryPanel, PanelTitle, SignersPanel, softButton, type AuditEvent } from "@/components/documents/desk-panels";
+import type { Pdf } from "@/components/documents/pdf-sheet";
+import { SPRING } from "@/components/new/ficha";
 import { SignMethodDialog } from "@/components/signature/sign-method-dialog";
 import { planSigning } from "@/libs/signing-plan";
 import type { MultilateralMaterial } from "@/libs/multilateral-material";
 import { useOneShot } from "@/libs/use-one-shot";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { useSession } from "@/store/session-store";
-import { buildDelegatePayload } from "@/services/payloads";
+import { deskSummary, documentName, mySigner } from "@/libs/document-desk";
+import { EASE_OUT } from "@/libs/motion";
+import { cn } from "@/libs/utils";
 import { signerBlockedBy } from "@/libs/signing-turn";
 import { useDocumentRealtime } from "@/hooks/use-document-realtime";
 import { fetchDocument, documentContentUrl } from "@/services/documents-service";
@@ -30,26 +31,26 @@ import { describeRule, remainingAfterSign } from "@/libs/method-rule";
 import {
   beginMultilateral,
   cancelRequest,
-  delegateRequest,
   fetchConsentText,
   fetchSignatureRequestsForDocument,
   fetchSigningCapabilities,
   signRequest,
   verifyInternalPasskey,
 } from "@/services/signature-requests-service";
-import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { apiClient } from "@/services/api-client";
 import type { SignatureMethod } from "@/libs/types";
 
-function initialsOf(name: string) {
-  return name
-    .split(" ")
-    .map((part) => part[0] ?? "")
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-}
+// react-pdf solo existe en el navegador.
+const PdfSheet = dynamic(() => import("@/components/documents/pdf-sheet").then((m) => m.PdfSheet), { ssr: false });
+const PdfThumbs = dynamic(() => import("@/components/documents/pdf-sheet").then((m) => m.PdfThumbs), { ssr: false });
+const Pager = dynamic(() => import("@/components/new/pdf-preview").then((m) => m.Pager), { ssr: false });
+
+const dockCta =
+  "group/cta ml-1 inline-flex h-[52px] shrink-0 items-center gap-3 rounded-full bg-primary pl-5 pr-1.5 text-[15px] font-semibold text-foreground outline-none transition-[background-color,transform] duration-300 hover:bg-[#93cc11] focus-visible:ring-2 focus-visible:ring-white active:scale-[0.98] disabled:opacity-60";
+const dockDot = "grid size-10 place-items-center rounded-full bg-foreground text-background transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/cta:translate-x-0.5";
+
+type Panel = "firmas" | "comentarios" | "anexos" | "historia";
 
 export default function DocumentDetailPage({
   params,
@@ -73,17 +74,20 @@ export default function DocumentDetailPage({
   const { presentActors } = useDocumentRealtime(documentId);
 
   const request = requestsQuery.data?.[0];
-  const me = request?.signers.find((s) => s.signerId === signerId);
+  const me = request ? mySigner(request.signers, signerId) : undefined;
   // Secuencial: firmante anterior aún pendiente que bloquea mi turno (o null).
   const blockedBy = request ? signerBlockedBy(request, signerId) : null;
-  const canSignNow = me?.status === "PENDIENTE" && !blockedBy;
+  const open = request?.status === "PENDIENTE" || request?.status === "EN_FIRMA";
+  const canSignNow = open && me?.status === "PENDIENTE" && !blockedBy;
 
-  // URL same-origin al PDF; el navegador la abre con su visor nativo.
-  const pdfDataUrl = documentContentUrl(documentId);
+  // URL same-origin al PDF.
+  const pdfUrl = documentContentUrl(documentId);
+  const [pdf, setPdf] = useState<Pdf | null>(null);
+  const [page, setPage] = useState(1);
+  const [panel, setPanel] = useState<Panel>("firmas");
+  const panelRef = useRef<HTMLElement>(null);
 
   const [methodDialogOpen, setMethodDialogOpen] = useState(false);
-  const [delegateTo, setDelegateTo] = useState("");
-  const [delegateName, setDelegateName] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
 
   const consentQuery = useQuery({
@@ -164,223 +168,132 @@ export default function DocumentDetailPage({
     queryKey: ["audit", request?.id],
     enabled: Boolean(request?.id),
     queryFn: () =>
-      apiClient.get<{ action: string; actorId: string; createdAt: string }[]>(
-        `/signature-requests/${request!.id}/audit`,
-      ),
+      apiClient.get<AuditEvent[]>(`/signature-requests/${request!.id}/audit`),
   });
 
-  const delegateMutation = useMutation({
-    mutationFn: () => {
-      if (!request) throw new Error("No hay solicitud");
-      return delegateRequest(request.id, buildDelegatePayload(delegateTo, delegateName));
-    },
-    onSuccess: () => {
-      toast.success("Firma delegada.");
-      setDelegateTo("");
-      setDelegateName("");
-      queryClient.invalidateQueries({ queryKey: ["signature-requests", "document", documentId] });
-      queryClient.invalidateQueries({ queryKey: ["inbox", signerId] });
-    },
-    onError: (error) => toast.error(error instanceof Error ? error.message : "No se pudo delegar"),
-  });
+  const comments = useComments(documentId);
+  const attachments = useCaseAttachments(documentQuery.data?.caseId);
+  const files = attachments.data ?? [];
 
-  function handleSignClick() {
-    if (!request) return;
-    setMethodDialogOpen(true);
+  const filename = documentQuery.data?.filename;
+  const title = filename ? documentName(filename) : "Documento";
+  const signed = request?.signers.filter((s) => s.status === "FIRMADO").length ?? 0;
+  const tabs: { id: Panel; label: string; icon: typeof Users; count?: string }[] = [
+    { id: "firmas", label: "Firmas", icon: Users, count: request ? `${signed} de ${request.signers.length}` : undefined },
+    { id: "comentarios", label: "Comentarios", icon: MessageSquare, count: comments.data?.length ? String(comments.data.length) : undefined },
+    { id: "anexos", label: "Anexos", icon: Paperclip, count: files.length ? String(files.length) : undefined },
+    { id: "historia", label: "Historia", icon: History },
+  ];
+
+  function show(id: Panel) {
+    setPanel(id);
+    // En pantallas angostas el panel queda debajo de la hoja: se baja hasta él.
+    if (window.matchMedia("(max-width: 1023px)").matches) requestAnimationFrame(() => panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
 
   return (
-    <AppShell title={documentQuery.data?.filename ?? "Documento"}>
-      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35 }}
-        >
-          <Card className="flex h-[75vh] flex-col overflow-hidden p-0">
-            <div className="flex items-center gap-2 border-b border-border px-4 py-3 text-sm text-muted-foreground">
-              <FileText className="size-4" strokeWidth={1.75} />
-              {documentQuery.data?.filename ?? "Cargando documento…"}
-            </div>
-            <div className="flex-1 bg-muted">
-              {pdfDataUrl ? (
-                <object
-                  data={pdfDataUrl}
-                  type="application/pdf"
-                  className="h-full w-full"
-                  aria-label="Vista previa del documento"
-                >
-                  <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
-                    Tu navegador no puede previsualizar este PDF. Descárgalo para revisarlo.
-                  </div>
-                </object>
-              ) : (
-                <div className="h-full animate-pulse bg-muted" />
-              )}
-            </div>
-          </Card>
-          <div className="mt-6">
-            <CaseAttachments caseId={documentQuery.data?.caseId} />
+    <AppShell title={title} wide tone="sage">
+      <div className="mx-auto grid max-w-[1656px] grid-cols-[minmax(0,1fr)] items-start gap-x-10 gap-y-7 pb-16 lg:grid-cols-[minmax(0,1fr)_360px] min-[93.75rem]:grid-cols-[280px_minmax(0,900px)_400px] min-[93.75rem]:justify-between">
+        <div className="lg:col-span-2 min-[93.75rem]:sticky min-[93.75rem]:top-24 min-[93.75rem]:col-span-1">
+          <Link
+            href="/documentos"
+            className="inline-flex min-h-11 items-center gap-2 rounded-md text-sm font-medium text-[#3d474e] outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink"
+          >
+            <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden /> Mis documentos
+          </Link>
+          <h1 className="mt-1 text-pretty break-words text-[30px] font-medium leading-[1.12] tracking-[-0.03em]">{title}</h1>
+          <p className="mt-2.5 max-w-[60ch] text-pretty text-base leading-normal text-[#3d474e]">
+            {requestsQuery.isLoading ? "Abriendo el expediente…" : requestsQuery.isError ? "No pudimos cargar las firmas de este documento." : deskSummary(request, me, blockedBy)}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <a href={pdfUrl} download={filename} className={softButton}>
+              <Download strokeWidth={1.75} aria-hidden /> Descargar
+            </a>
+            <PresenceIndicator actors={presentActors} />
           </div>
-        </motion.div>
+          {pdf ? <PdfThumbs pdf={pdf} page={page} onPage={setPage} className="mt-9 hidden pl-1.5 min-[93.75rem]:flex" /> : null}
+        </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.08 }}
-        >
-          <Card className="p-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-foreground">Detalles del flujo</h2>
-              {request ? <StatusBadge status={request.status} /> : null}
+        <section aria-label="Documento" className="min-w-0">
+          <PdfSheet url={pdfUrl} title={title} page={page} max={900} onPdf={setPdf} />
+          {pdf && pdf.numPages > 1 ? (
+            <div className="mt-3 flex justify-center">
+              <Pager page={page} total={pdf.numPages} onGo={(n) => setPage(Math.min(Math.max(n, 1), pdf.numPages))} />
             </div>
+          ) : null}
+        </section>
 
-            {request ? (
-              <Button asChild variant="outline" size="sm" className="mt-3 w-full">
-                <Link href={`/documents/${documentId}/fields`}>
-                  <PenTool className="size-4" strokeWidth={1.75} />
-                  Colocar campos de firma
-                </Link>
-              </Button>
-            ) : null}
-
-            {request?.status === "COMPLETADA" ? (
-              <Button asChild variant="outline" size="sm" className="mt-3 w-full">
-                <Link href={`/documents/${documentId}/evidence`}>
-                  <ShieldCheck className="size-4" strokeWidth={1.75} />
-                  Ver evidencia
-                </Link>
-              </Button>
-            ) : null}
-
-            <PresenceIndicator actors={presentActors} className="mt-3" />
-
-            <Separator className="my-5" />
-
-            {request ? (
-              <p className="text-xs text-muted-foreground">
-                {request.signers.filter((s) => s.status === "PENDIENTE").length === 0
-                  ? "Todos firmaron."
-                  : `Faltan: ${request.signers
-                      .filter((s) => s.status === "PENDIENTE")
-                      .map((s) => s.name ?? s.signerId)
-                      .join(", ")}`}
-              </p>
-            ) : null}
-
-            <div className="flex flex-col gap-4">
-              {request?.signers.map((signer) => (
-                <div key={signer.signerId} className="flex items-start gap-3">
-                  <div className="mt-0.5">
-                    {signer.status === "FIRMADO" ? (
-                      <CheckCircle2 className="size-5 text-success" strokeWidth={2} />
-                    ) : signer.status === "RECHAZADO" ? (
-                      <Circle className="size-5 text-destructive" strokeWidth={2} />
-                    ) : (
-                      <Clock className="size-5 text-muted-foreground" strokeWidth={2} />
-                    )}
+        <aside ref={panelRef} aria-label="Detalle del documento" className="min-w-0 scroll-mt-24 lg:sticky lg:top-24">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={panel}
+              initial={{ opacity: 0, y: 22, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, transition: { duration: 0.12 } }}
+              transition={{ duration: 0.45, ease: EASE_OUT }}
+              className="rounded-[28px] bg-background p-6 shadow-[0_0_0_1px_rgb(25_25_25/0.04),0_32px_64px_-40px_rgb(25_25_25/0.45)] sm:p-7 lg:max-h-[calc(100dvh-220px)] lg:overflow-y-auto"
+            >
+              {panel === "firmas" ? (
+                <SignersPanel request={request} documentId={documentId} me={me} onCancel={() => setConfirmCancel(true)} cancelling={cancelMutation.isPending} />
+              ) : panel === "comentarios" ? (
+                <>
+                  <PanelTitle>Comentarios</PanelTitle>
+                  <div className="mt-4">
+                    <CommentThread documentId={documentId} />
                   </div>
-                  <div className="flex flex-1 items-center justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-medium text-foreground">
-                        {signer.name ?? signer.signerId}
-                        {signer.signerId === signerId ? " (Tú)" : ""}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {signer.role === "REVISOR" ? "Revisor" : "Firmante"}
-                        {signer.delegatedToName || signer.delegatedTo
-                          ? ` · delegado a ${signer.delegatedToName ?? signer.delegatedTo}`
-                          : ""}
-                        {signer.signedAt
-                          ? ` · firmó ${new Date(signer.signedAt).toLocaleString("es-MX")}`
-                          : ""}
-                      </p>
-                    </div>
-                    <Avatar className="size-8">
-                      <AvatarFallback>{initialsOf(signer.name ?? signer.signerId)}</AvatarFallback>
-                    </Avatar>
-                  </div>
-                </div>
-              ))}
-            </div>
+                </>
+              ) : panel === "anexos" ? (
+                <>
+                  <PanelTitle>Anexos</PanelTitle>
+                  <div className="mt-4">{attachments.isLoading ? <p className="text-[15px] text-muted-foreground">Cargando anexos…</p> : <CaseAttachments items={files} />}</div>
+                </>
+              ) : (
+                <HistoryPanel events={auditQuery.data ?? []} loading={auditQuery.isLoading} failed={auditQuery.isError} signers={request?.signers ?? []} />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </aside>
+      </div>
 
-            {canSignNow ? (
-              <Button
-                className="mt-6 w-full"
-                size="lg"
-                onClick={handleSignClick}
-                disabled={signMutation.isPending}
+      <div className="pointer-events-none fixed bottom-3 left-3 right-[calc(0.75rem+var(--companion,0px))] z-20 flex justify-center sm:bottom-6">
+        <div role="toolbar" aria-label="Acciones del documento" className="pointer-events-auto flex max-w-full items-center gap-1 rounded-full bg-foreground p-2 text-background shadow-[0_30px_60px_-20px_rgb(25_25_25/0.6)] max-sm:w-full max-sm:justify-between">
+          {tabs.map((t) => {
+            const on = panel === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={on}
+                aria-label={t.count ? `${t.label}, ${t.count}` : t.label}
+                onClick={() => show(t.id)}
+                className="relative flex h-[52px] items-center gap-2.5 rounded-full px-3 text-[15px] font-medium outline-none transition-colors duration-200 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-primary md:px-[18px]"
               >
-                {signMutation.isPending ? "Firmando…" : "Firmar documento ahora"}
-              </Button>
-            ) : blockedBy ? (
-              <p className="mt-6 text-center text-sm text-muted-foreground">
-                Orden secuencial: te toca cuando firme{" "}
-                <span className="font-medium text-foreground">
-                  {blockedBy.name ?? blockedBy.signerId}
-                </span>
-                .
-              </p>
-            ) : me?.status === "FIRMADO" ? (
-              <p className="mt-6 text-center text-sm font-medium text-foreground">
-                Ya firmaste este documento
-                {me.usedMethod ? ` · tipo de firma: ${me.usedMethod.toLowerCase()}` : ""}.
-              </p>
-            ) : null}
-
-            {me?.status === "PENDIENTE" ? (
-              <div className="mt-4 space-y-2">
-                <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">Delegar</p>
-                <Input
-                  placeholder="ID del suplente"
-                  value={delegateTo}
-                  onChange={(e) => setDelegateTo(e.target.value)}
-                />
-                <Input
-                  placeholder="Nombre del suplente"
-                  value={delegateName}
-                  onChange={(e) => setDelegateName(e.target.value)}
-                />
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  disabled={!delegateTo.trim() || delegateMutation.isPending}
-                  onClick={() => delegateMutation.mutate()}
-                >
-                  {delegateMutation.isPending ? "Delegando…" : "Delegar firma"}
-                </Button>
-              </div>
-            ) : null}
-
-            {request && (request.status === "PENDIENTE" || request.status === "EN_FIRMA") ? (
-              <Button
-                variant="outline"
-                className="mt-3 w-full"
-                onClick={() => setConfirmCancel(true)}
-                disabled={cancelMutation.isPending}
-              >
-                Cancelar solicitud
-              </Button>
-            ) : null}
-
-            {(auditQuery.data ?? []).length > 0 ? (
-              <div className="mt-6">
-                <h3 className="text-sm font-semibold">Bitácora del proceso</h3>
-                <ul className="mt-2 space-y-1.5 text-xs text-muted-foreground">
-                  {auditQuery.data?.map((event, i) => (
-                    <li key={`${event.action}-${i}`}>
-                      <span className="font-medium text-foreground">{event.action}</span>
-                      {" · "}
-                      {new Date(event.createdAt).toLocaleString("es-MX")}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            <CommentThread documentId={documentId} />
-          </Card>
-        </motion.div>
+                {on ? <motion.span layoutId="mesa-panel" aria-hidden transition={SPRING} className="absolute inset-0 rounded-full bg-white/15" /> : null}
+                <t.icon className="relative size-[18px]" strokeWidth={1.6} aria-hidden />
+                <span className="relative hidden md:inline">{t.label}</span>
+                {t.count ? <span className={cn("relative whitespace-nowrap text-sm tabular-nums text-[#c9cfc6]", t.id === "firmas" ? "hidden md:inline" : "hidden sm:inline")}>{t.count}</span> : null}
+              </button>
+            );
+          })}
+          {canSignNow ? (
+            <button type="button" onClick={() => setMethodDialogOpen(true)} disabled={signMutation.isPending} className={dockCta}>
+              {signMutation.isPending ? "Firmando…" : "Firmar"}
+              <span className={dockDot}>
+                <PenLine className="size-[17px]" strokeWidth={1.8} aria-hidden />
+              </span>
+            </button>
+          ) : request?.status === "COMPLETADA" ? (
+            <Link href={`/documents/${documentId}/evidence`} className={dockCta}>
+              <span>
+                <span className="max-sm:sr-only">Ver </span>
+                <span className="max-sm:capitalize">evidencia</span>
+              </span>
+              <span className={dockDot}>
+                <ArrowRight className="size-[17px]" strokeWidth={2} aria-hidden />
+              </span>
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       <ConfirmDialog

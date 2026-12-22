@@ -67,10 +67,12 @@ const GRID = "grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-[repeat(auto-fill,mi
 
 export default function DocumentosPage() {
   return (
-    <AppShell title="Mis documentos">
+    <AppShell title="Mis documentos" wide>
+      <div className="mx-auto max-w-[1280px] min-[106.25rem]:max-w-[1432px]">
       <Suspense>
         <Drive />
       </Suspense>
+      </div>
     </AppShell>
   );
 }

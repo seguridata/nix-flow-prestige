@@ -86,12 +86,12 @@ export function AutographPad({
   }, []);
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-primary/40 bg-white p-3">
+    <div className="flex flex-col gap-2">
       <p className="text-sm font-medium text-foreground">Traza tu firma en el recuadro</p>
       <p className="text-xs text-muted-foreground">Usa el mouse o el dedo. El trazo se incrusta en el PDF.</p>
       <canvas
         ref={canvasRef}
-        className="h-40 w-full cursor-crosshair touch-none rounded-md border border-border bg-[#fafafa]"
+        className="h-44 w-full cursor-crosshair touch-none rounded-[14px] bg-[#f5f6f3] shadow-[inset_0_0_0_1px_#858d87]"
         aria-label="Lienzo para trazar la firma autógrafa"
       />
       <Button

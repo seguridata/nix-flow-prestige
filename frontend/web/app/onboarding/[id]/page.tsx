@@ -1,15 +1,16 @@
 "use client";
 
-import { use, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Camera, Check, CircleDashed, FileImage, Pencil, Trash2, UserCheck, X } from "lucide-react";
+import { ArrowLeft, Ban, Camera, Check, Pencil, Trash2, X } from "lucide-react";
+import { motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
-import { StatusBadge } from "@/components/documents/status-badge";
+import { HashChip } from "@/components/evidence/hash-chip";
 import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
-import { StepRail } from "@/components/onboarding/step-rail";
+import { IneSlot, StationButton, StationCta, Stations } from "@/components/onboarding/stations";
 import { DeleteOnboardingDialog, EditOnboardingDialog, canDeleteOnboarding } from "@/components/onboarding/edit-onboarding-dialog";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -17,13 +18,14 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { shortHash } from "@/libs/envelope-status";
+import { EASE_OUT } from "@/libs/motion";
 import {
   REVIEW_MODE_TEXT,
   biometricOutcome,
   enableBlockers,
   enabledReviewMode,
   hasConsent,
+  initials,
   isClosed,
   joinEs,
   nextAction,
@@ -32,13 +34,18 @@ import {
   predictReviewMode,
   type OnboardingAuditEvent,
   type OnboardingCaseView,
+  type OnboardingStep,
 } from "@/libs/onboarding-flow";
 import { cn } from "@/libs/utils";
 import { ApiError, apiClient } from "@/services/api-client";
 import { buildOnboardingActionPayload, buildOnboardingEnablePayload } from "@/services/payloads";
 import { useSession } from "@/store/session-store";
 
-const when = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const when = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const day = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short" });
+const soft =
+  "inline-flex min-h-[52px] items-center justify-center gap-2.5 rounded-full bg-foreground/[0.06] px-6 text-[15px] font-semibold outline-none transition-[background-color,transform] duration-200 hover:bg-foreground/[0.11] focus-visible:ring-2 focus-visible:ring-brand-green-ink active:scale-[0.98] [&_svg]:size-[17px]";
+const card = "min-w-0 rounded-[28px] bg-background px-5 py-7 shadow-[0_0_0_1px_rgb(25_25_25/0.04),0_32px_64px_-44px_rgb(25_25_25/0.35)] sm:px-9";
 const KIND_TEXT: Record<string, string> = { EMPLEADO: "Empleado", PROVEEDOR: "Proveedor", CLIENTE: "Cliente" };
 
 export default function OnboardingDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -56,7 +63,11 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
   const [consentChecked, setConsentChecked] = useState(false);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [picked, setPicked] = useState<OnboardingStep["id"] | null>(null);
   const router = useRouter();
+
+  // Al salir de la página la cámara no se queda encendida.
+  useEffect(() => () => stream?.getTracks().forEach((t) => t.stop()), [stream]);
 
   const notice = useQuery({
     queryKey: ["biometric-consent"],
@@ -192,16 +203,22 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
   const row = query.data;
   const events = audit.data ?? [];
 
+  const back = (
+    <Link href="/onboarding" className="inline-flex min-h-11 items-center gap-2 rounded-md text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand-green-ink">
+      <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden /> Altas de identidad
+    </Link>
+  );
+
   if (query.isError) {
     return (
-      <AppShell title="Alta de identidad">
-        <div className="mx-auto max-w-5xl">
-          <PageHeader title="Alta de identidad" back={{ href: "/onboarding", label: "Altas de identidad" }} />
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-5 text-sm">
-            <span>No se pudo cargar esta alta.</span>
-            <Button size="sm" variant="outline" onClick={() => query.refetch()}>
+      <AppShell title="Alta de identidad" wide>
+        <div className={WRAP}>
+          {back}
+          <div role="alert" className={cn(card, "mt-4")}>
+            <p className="text-xl font-medium tracking-[-0.02em]">No pudimos cargar esta alta.</p>
+            <button type="button" className={cn(soft, "mt-5")} onClick={() => query.refetch()}>
               Reintentar
-            </Button>
+            </button>
           </div>
         </div>
       </AppShell>
@@ -209,14 +226,11 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
   }
   if (!row) {
     return (
-      <AppShell title="Alta de identidad">
-        <div className="mx-auto max-w-5xl" aria-busy aria-label="Cargando el alta">
-          <PageHeader title={<Skeleton className="h-9 w-80 max-w-full" />} back={{ href: "/onboarding", label: "Altas de identidad" }} />
-          <Skeleton className="h-24" />
-          <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_340px]">
-            <Skeleton className="h-72" />
-            <Skeleton className="h-72" />
-          </div>
+      <AppShell title="Alta de identidad" wide>
+        <div className={WRAP} aria-busy aria-label="Cargando el alta">
+          {back}
+          <Skeleton className="mb-9 mt-4 h-[84px] w-96 max-w-full rounded-full" />
+          <Skeleton className="h-[470px] rounded-[30px]" />
         </div>
       </AppShell>
     );
@@ -232,248 +246,259 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
   const decided = enabledReviewMode(events);
   const canCapture = !closed && consented;
 
+  const current: OnboardingStep["id"] = row.status === "HABILITADO" ? "enabled" : row.status === "RECHAZADO" ? "review" : (steps.find((s) => s.state === "current")?.id ?? "review");
+  const openId = picked ?? current;
+  const dark = steps.find((s) => s.id === openId)?.state === "current";
+  const lastOf = (action: string) => {
+    const at = events.filter((e) => e.action === action).map((e) => e.createdAt).sort().at(-1);
+    return at ? day.format(new Date(at)) : undefined;
+  };
+  const doneAt: Partial<Record<OnboardingStep["id"], string | undefined>> = {
+    consent: row.biometricConsentAt ? day.format(new Date(row.biometricConsentAt)) : undefined,
+    ine: lastOf("INE_CAPTURED"),
+    liveness: lastOf("LIVENESS_CAPTURED"),
+    review: lastOf("SIGNER_ENABLED"),
+    enabled: lastOf("SIGNER_ENABLED"),
+  };
+  const dates = Object.fromEntries(steps.filter((s) => s.state === "done" && doneAt[s.id]).map((s) => [s.id, doneAt[s.id]!]));
+
+  const content: Record<OnboardingStep["id"], React.ReactNode> = {
+    consent: consented ? (
+      <>
+        <p>
+          El titular aceptó el tratamiento de su INE y su biometría el {when.format(new Date(row.biometricConsentAt!))}
+          {row.biometricConsentVersion ? `, versión ${row.biometricConsentVersion}` : ""}.
+        </p>
+        <p className="mt-3 text-[15px] opacity-75">Sin esta constancia no se guarda la INE ni la captura facial.</p>
+      </>
+    ) : closed ? (
+      <p>Esta alta se cerró sin una constancia de consentimiento registrada en el sistema.</p>
+    ) : (
+      <>
+        <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-[15px] leading-relaxed opacity-90">{notice.data?.text ?? "Cargando el texto del consentimiento…"}</p>
+        <label className="my-6 flex cursor-pointer items-start gap-3.5 text-[15px] leading-snug">
+          <input type="checkbox" className="size-6 shrink-0 accent-primary" checked={consentChecked} onChange={(e) => setConsentChecked(e.target.checked)} />
+          <span>El titular acepta por escrito el tratamiento de su biometría y de su INE (versión {notice.data?.version ?? "…"}).</span>
+        </label>
+        <StationCta dark={dark} disabled={!consentChecked || !notice.data || acceptConsent.isPending} onClick={() => acceptConsent.mutate()}>
+          {acceptConsent.isPending ? "Registrando…" : "Registrar consentimiento"}
+        </StationCta>
+      </>
+    ),
+    ine: (
+      <>
+        <p>{row.ineVerified ? "Frente y reverso guardados y verificados por RH." : steps[1]?.detail}</p>
+        <div className="mt-5 grid gap-2">
+          <IneSlot label="frente" loaded={row.hasIneFront} dark={dark} locked={closed} disabled={!canCapture || ine.isPending} onPick={(file) => ine.mutate({ part: "front", file })} />
+          <IneSlot label="reverso" loaded={row.hasIneBack} dark={dark} locked={closed} disabled={!canCapture || ine.isPending} onPick={(file) => ine.mutate({ part: "back", file })} />
+        </div>
+        {!consented && !closed ? <p className="mt-4 text-[15px]">Registra el consentimiento para poder cargar la INE.</p> : null}
+        <p className="mt-4 text-[13px] leading-snug opacity-75">Cada imagen se guarda cifrada y Prestige no la vuelve a mostrar en pantalla. La revisión contra INE o RENAPO la hace RH.</p>
+        {row.ineHash ? <HashChip value={row.ineHash} label="la huella de la INE" className="mt-4" /> : null}
+      </>
+    ),
+    liveness: (
+      <>
+        <p>
+          {outcome.title}. {outcome.detail}
+        </p>
+        <video ref={videoRef} autoPlay playsInline muted aria-label="Vista de la cámara" className={cn("mt-5 aspect-[4/3] w-full rounded-[20px] bg-black object-cover", !cameraOn && "hidden")} />
+        {closed ? null : (
+          <div className="mt-6 flex flex-wrap gap-2.5">
+            {cameraOn ? (
+              <>
+                <StationCta dark={dark} icon={Camera} onClick={captureFrame} disabled={liveness.isPending}>
+                  {liveness.isPending ? "Enviando…" : "Capturar"}
+                </StationCta>
+                <StationButton dark={dark} onClick={stopCamera}>
+                  Apagar la cámara
+                </StationButton>
+              </>
+            ) : row.hasSelfie ? (
+              <StationButton dark={dark} disabled={!canCapture} onClick={() => startCamera().catch(() => toast.error("No se pudo abrir la cámara."))}>
+                <Camera strokeWidth={1.7} aria-hidden /> Capturar otra selfie
+              </StationButton>
+            ) : (
+              <StationCta dark={dark} icon={Camera} disabled={!canCapture} onClick={() => startCamera().catch(() => toast.error("No se pudo abrir la cámara."))}>
+                Encender la cámara
+              </StationCta>
+            )}
+          </div>
+        )}
+        {!consented && !closed ? <p className="mt-4 text-[15px]">Registra el consentimiento para poder usar la cámara.</p> : null}
+        {row.livenessHash ? <HashChip value={row.livenessHash} label="la huella de la selfie" className="mt-5" /> : null}
+      </>
+    ),
+    review:
+      row.status === "RECHAZADO" ? (
+        <p>RH rechazó esta alta. Lo capturado se conserva como evidencia.</p>
+      ) : row.status === "HABILITADO" ? (
+        decided ? (
+          <>
+            <p>
+              {REVIEW_MODE_TEXT[decided.mode].label}. Decidió {decided.actor}.
+            </p>
+            <p className="mt-3 text-[15px] opacity-75">{REVIEW_MODE_TEXT[decided.mode].detail}</p>
+            {decided.notes ? (
+              <p className="mt-4 rounded-[18px] bg-background/80 p-4 text-[15px]">
+                <span className="font-semibold">Motivo de la anulación: </span>
+                {decided.notes}
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <p>RH habilitó la firma de esta persona.</p>
+        )
+      ) : (
+        <>
+          <ul className="space-y-2.5">
+            <Proof ok={consented} text={consented ? "Consentimiento registrado" : "Falta el consentimiento del titular"} />
+            <Proof ok={row.ineVerified} text={row.ineVerified ? "INE verificada por RH" : row.hasIneFront && row.hasIneBack ? "INE cargada, falta que la verifiques" : "Falta cargar la INE"} />
+            <Proof ok={row.livenessOk && row.faceMatchOk} text={outcome.title} />
+          </ul>
+          <div className="mt-7 grid gap-2.5">
+            {!row.ineVerified ? (
+              <StationCta dark={dark} onClick={() => verify.mutate()} disabled={verify.isPending || !row.hasIneFront || !row.hasIneBack}>
+                {verify.isPending ? "Verificando…" : "Verificar INE"}
+              </StationCta>
+            ) : mode === "needs-override" ? (
+              <StationCta
+                dark={dark}
+                disabled={blockers.length > 0 || enable.isPending}
+                onClick={() => setOverrideMessage("El motor biométrico no confirmó la identidad. Puedes habilitar de todos modos si justificas tu decisión.")}
+              >
+                Anular resultado y habilitar…
+              </StationCta>
+            ) : (
+              <StationCta dark={dark} disabled={blockers.length > 0 || enable.isPending} onClick={() => setConfirmEnable(true)}>
+                Habilitar firma
+              </StationCta>
+            )}
+            <StationButton dark={dark} disabled={reject.isPending} onClick={() => setConfirmReject(true)}>
+              Rechazar alta
+            </StationButton>
+          </div>
+          {blockers.length > 0 ? <p className="mt-4 text-[15px]">Para habilitar falta {joinEs(blockers)}.</p> : null}
+          <p className="mt-4 text-[13px] leading-snug opacity-75">
+            Tu decisión queda en la historia con tu nombre{myName ? ` (${myName})` : ""}, como {mode === "needs-override" ? "anulación manual con motivo" : REVIEW_MODE_TEXT[mode].label.toLowerCase()}.
+          </p>
+        </>
+      ),
+    enabled:
+      row.status === "HABILITADO" ? (
+        <>
+          <p>
+            Ya puede firmar documentos{row.enabledSignerId ? " como " : "."}
+            {row.enabledSignerId ? <span className="break-all font-mono text-[15px]">{row.enabledSignerId}</span> : null}
+          </p>
+          <StationButton dark={dark} className="mt-6 text-destructive" disabled={reject.isPending} onClick={() => setConfirmReject(true)}>
+            <Ban strokeWidth={1.7} aria-hidden /> Revocar firma
+          </StationButton>
+          <p className="mt-4 text-[13px] leading-snug opacity-75">Si ya no debe firmar, revócala: pierde el acceso y su alta se conserva como evidencia.</p>
+        </>
+      ) : (
+        <p>{row.status === "RECHAZADO" ? "No puede firmar con esta alta." : "Cuando la habilites, podrá firmar documentos con su cuenta."}</p>
+      ),
+  };
+
+  const facts: [string, string][] = [
+    ["Correo", row.email],
+    ["Usuario", row.username ?? ""],
+    ["Tipo", KIND_TEXT[row.kind] ?? row.kind],
+    ["CURP", row.curp ?? ""],
+    ["RFC", row.rfc ?? ""],
+    ["Pidió el alta", row.requestedByName ?? ""],
+    ["Se inició", when.format(new Date(row.createdAt))],
+  ];
+
   return (
-    <AppShell title={row.fullName}>
-      <div className="mx-auto max-w-5xl">
-        <PageHeader
-          back={{ href: "/onboarding", label: "Altas de identidad" }}
-          title={`Alta de identidad: ${row.fullName}`}
-          description={<span className={cn(next.needsRh && "font-medium text-foreground")}>{next.sentence}</span>}
-          meta={
-            <>
-              {KIND_TEXT[row.kind] ?? row.kind} · {row.email}
-              {row.username ? (
-                <>
-                  {" · Usuario "}
-                  <span className="font-mono">{row.username}</span>
-                </>
-              ) : null}
-              {row.curp ? ` · CURP ${row.curp}` : ""}
-              {row.rfc ? ` · RFC ${row.rfc}` : ""}
-            </>
-          }
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge status={row.status} />
-              {!closed ? (
-                <Button variant="outline" onClick={() => setEditing(true)}>
-                  <Pencil /> Editar datos
-                </Button>
-              ) : null}
-              {canDeleteOnboarding(row, roles) ? (
-                <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting(true)}>
-                  <Trash2 /> Eliminar
-                </Button>
-              ) : null}
+    <AppShell title={row.fullName} wide>
+      <div className={WRAP}>
+        {back}
+        <motion.header className="mb-9 mt-3 flex flex-wrap items-end justify-between gap-6" initial={{ opacity: 0, y: 22 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: EASE_OUT }}>
+          <div className="flex min-w-0 items-center gap-4 sm:gap-6">
+            <span aria-hidden className="grid size-16 shrink-0 place-items-center rounded-full bg-[#2f7f86] text-2xl font-medium text-white sm:size-[84px] sm:text-3xl">
+              {initials(row.fullName)}
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-balance break-words text-[clamp(32px,2.8vw,52px)] font-medium leading-[1.06] tracking-[-0.045em]">{row.fullName}</h1>
+              <p className="mt-1.5 text-lg text-muted-foreground">{next.sentence}</p>
             </div>
-          }
-          className="mb-6"
-        />
-
-        <div className="mt-7 rounded-lg border border-border px-3 py-4 sm:px-6">
-          <StepRail steps={steps} />
-        </div>
-
-        <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_340px]">
-          <div className="space-y-5">
-            <Panel title="Consentimiento del titular">
-              {consented ? (
-                <p className="flex items-start gap-2 text-sm">
-                  <Check className="mt-0.5 size-4 shrink-0" aria-hidden />
-                  <span>
-                    Aceptado el {when.format(new Date(row.biometricConsentAt!))}
-                    {row.biometricConsentVersion ? `, versión ${row.biometricConsentVersion}` : ""}.
-                    <span className="block text-muted-foreground">
-                      Sin esta constancia no se guarda la INE ni la captura facial.
-                    </span>
-                  </span>
-                </p>
-              ) : closed ? (
-                <p className="text-sm text-muted-foreground">
-                  Esta alta se cerró sin una constancia de consentimiento registrada en el sistema.
-                </p>
-              ) : (
-                <>
-                  <p className="max-h-44 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed">
-                    {notice.data?.text ?? "Cargando el texto del consentimiento…"}
-                  </p>
-                  <label className="mt-3 flex cursor-pointer items-start gap-3 text-sm leading-snug">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 size-5 shrink-0 accent-[var(--brand-carbon)]"
-                      checked={consentChecked}
-                      onChange={(e) => setConsentChecked(e.target.checked)}
-                    />
-                    <span>
-                      El titular acepta por escrito el tratamiento de su biometría y de su INE (versión{" "}
-                      {notice.data?.version ?? "…"}).
-                    </span>
-                  </label>
-                  <Button className="mt-3" disabled={!consentChecked || !notice.data || acceptConsent.isPending} onClick={() => acceptConsent.mutate()}>
-                    {acceptConsent.isPending ? "Registrando…" : "Registrar consentimiento"}
-                  </Button>
-                </>
-              )}
-            </Panel>
-
-            <Panel
-              title="INE"
-              aside={row.ineHash ? <HashChip value={row.ineHash} label="hash" /> : null}
-              note="Cada imagen se guarda cifrada en el expediente y solo se conserva su hash; Prestige no la vuelve a mostrar en pantalla. La validación contra INE/RENAPO es revisión de RH."
-            >
-              <div className="grid gap-3 sm:grid-cols-2">
-                <IneSlot label="Frente" loaded={row.hasIneFront} disabled={!canCapture || ine.isPending} onPick={(file) => ine.mutate({ part: "front", file })} />
-                <IneSlot label="Reverso" loaded={row.hasIneBack} disabled={!canCapture || ine.isPending} onPick={(file) => ine.mutate({ part: "back", file })} />
-              </div>
-              {!consented && !closed ? <p className="mt-3 text-sm text-muted-foreground">Registra el consentimiento para poder cargar la INE.</p> : null}
-            </Panel>
-
-            <Panel
-              title="Prueba de vida"
-              aside={row.livenessHash ? <HashChip value={row.livenessHash} label="hash" /> : null}
-              note="Se usa la cámara del navegador. Si hay motor biométrico se consulta; si no, decide RH."
-            >
-              <div className="flex h-56 items-center justify-center overflow-hidden rounded-lg bg-secondary">
-                <video ref={videoRef} autoPlay playsInline muted className={cn("size-full object-cover", !cameraOn && "hidden")} />
-                {!cameraOn ? (
-                  <p className="flex flex-col items-center gap-2 px-4 text-center text-sm text-secondary-foreground/80">
-                    <Camera className="size-6" aria-hidden />
-                    {row.hasSelfie ? "Selfie guardada en el expediente. Puedes capturar otra." : "La cámara está apagada."}
-                  </p>
-                ) : null}
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {!cameraOn ? (
-                  <Button variant="outline" disabled={!canCapture} onClick={() => startCamera().catch(() => toast.error("No se pudo abrir la cámara."))}>
-                    <Camera /> Encender cámara
-                  </Button>
-                ) : (
-                  <>
-                    <Button onClick={captureFrame} disabled={liveness.isPending}>
-                      {liveness.isPending ? "Enviando…" : "Capturar"}
-                    </Button>
-                    <Button variant="outline" onClick={stopCamera}>
-                      Apagar
-                    </Button>
-                  </>
-                )}
-              </div>
-            </Panel>
           </div>
+          <div className="flex flex-wrap gap-2">
+            {!closed ? (
+              <button type="button" className={soft} onClick={() => setEditing(true)}>
+                <Pencil strokeWidth={1.7} aria-hidden /> Editar datos
+              </button>
+            ) : null}
+            {canDeleteOnboarding(row, roles) ? (
+              <button type="button" className={soft} onClick={() => setDeleting(true)}>
+                <Trash2 strokeWidth={1.7} aria-hidden /> Eliminar
+              </button>
+            ) : null}
+          </div>
+        </motion.header>
 
-          <div className="space-y-5 lg:sticky lg:top-6 lg:self-start">
-            <Panel title="Resultado biométrico">
-              <div className="rounded-lg bg-muted/60 p-4 text-center">
-                <p className="text-base font-medium">{outcome.title}</p>
-                {outcome.detail ? <p className="mt-1 text-sm text-muted-foreground">{outcome.detail}</p> : null}
-              </div>
-              <ul className="mt-4 divide-y divide-border text-sm">
-                <Check3 ok={row.ineVerified} text={row.ineVerified ? "INE verificada por RH" : "INE sin verificar por RH"} />
-                <Check3
-                  ok={row.hasSelfie ? row.livenessOk || undefined : false}
-                  text={row.livenessOk ? "Prueba de vida registrada como correcta" : row.hasSelfie ? "Prueba de vida: pendiente de tu criterio" : "Prueba de vida: sin capturar"}
-                />
-                <Check3
-                  ok={row.hasSelfie ? row.faceMatchOk || undefined : false}
-                  text={row.faceMatchOk ? "Rostro coincide con la INE" : row.hasSelfie ? "Coincidencia del rostro: pendiente de tu criterio" : "Coincidencia del rostro: sin capturar"}
-                />
-              </ul>
-            </Panel>
+        <Stations
+          steps={steps}
+          dates={dates}
+          open={openId}
+          onOpen={(id) => {
+            if (id !== openId && cameraOn) stopCamera();
+            setPicked(id);
+          }}
+        >
+          {content[openId]}
+        </Stations>
 
-            <Panel id="decision" title="Decisión de RH" emphasis note="Esta decisión la toma una persona y queda en la auditoría con su nombre.">
-              {row.status === "HABILITADO" ? (
-                <div className="space-y-2 text-sm">
-                  <p className="flex items-start gap-2 font-medium">
-                    <UserCheck className="mt-0.5 size-4 shrink-0" aria-hidden /> Firma habilitada
-                    {row.enabledSignerId ? <span className="font-mono text-xs font-normal text-muted-foreground">({row.enabledSignerId})</span> : null}
-                  </p>
-                  {decided ? (
-                    <>
-                      <p>
-                        {REVIEW_MODE_TEXT[decided.mode].label} · {decided.actor}
-                      </p>
-                      <p className="text-muted-foreground">{REVIEW_MODE_TEXT[decided.mode].detail}</p>
-                      {decided.notes ? (
-                        <p className="rounded-md border border-border bg-muted/40 p-2.5">
-                          <span className="font-medium">Motivo de la anulación: </span>
-                          {decided.notes}
+        <div className="mt-5 grid items-start gap-5 lg:grid-cols-2">
+          <section aria-labelledby="datos" className={card}>
+            <h2 id="datos" className="mb-3 text-[22px] font-semibold tracking-[-0.02em]">
+              Sus datos
+            </h2>
+            <dl className="divide-y divide-[#e3e6e0] border-t border-[#e3e6e0] text-[15px]">
+              {facts
+                .filter(([, v]) => v)
+                .map(([k, v]) => (
+                  <div key={k} className="flex justify-between gap-4 py-3">
+                    <dt className="shrink-0 text-muted-foreground">{k}</dt>
+                    <dd className="min-w-0 text-right [overflow-wrap:anywhere]">{v}</dd>
+                  </div>
+                ))}
+            </dl>
+          </section>
+
+          <section aria-labelledby="historia" className={card}>
+            <h2 id="historia" className="mb-2 text-[22px] font-semibold tracking-[-0.02em]">
+              Historia
+            </h2>
+            {events.length === 0 ? (
+              <p className="py-2 text-[15px] text-muted-foreground">{audit.isLoading ? "Cargando la historia…" : audit.isError ? "No pudimos cargar la historia." : "Todavía no hay movimientos."}</p>
+            ) : (
+              <ol>
+                {events.map((e, i) => {
+                  const line = onboardingAuditLine(e);
+                  return (
+                    <li key={`${e.action}-${e.createdAt}-${i}`} className="grid grid-cols-[9px_minmax(0,1fr)] gap-x-4 py-2.5 sm:grid-cols-[9px_minmax(0,1fr)_auto]">
+                      <span aria-hidden className="mt-[7px] size-[9px] rounded-full bg-primary" />
+                      <div className="min-w-0">
+                        <p className={cn("text-[15px] leading-snug", line.human && "font-semibold")}>
+                          {line.title}
+                          {line.human ? <span className="sr-only"> (decisión de una persona)</span> : null}
                         </p>
-                      ) : null}
-                    </>
-                  ) : null}
-                  <Button variant="outline" className="mt-2 w-full text-destructive hover:text-destructive" disabled={reject.isPending} onClick={() => setConfirmReject(true)}>
-                    <Ban /> Revocar firma
-                  </Button>
-                  <p className="text-muted-foreground">Si ya no debe firmar, revócala: pierde el acceso y su alta se conserva como evidencia.</p>
-                </div>
-              ) : row.status === "RECHAZADO" ? (
-                <p className="flex items-start gap-2 text-sm font-medium">
-                  <X className="mt-0.5 size-4 shrink-0" aria-hidden /> Alta rechazada por RH.
-                </p>
-              ) : (
-                <div className="space-y-2.5">
-                  {!row.ineVerified ? (
-                    <Button variant="outline" className="w-full" onClick={() => verify.mutate()} disabled={verify.isPending || !row.hasIneFront || !row.hasIneBack}>
-                      {verify.isPending ? "Verificando…" : "Verificar INE"}
-                    </Button>
-                  ) : null}
-                  {mode === "needs-override" ? (
-                    <Button
-                      className="w-full"
-                      disabled={blockers.length > 0 || enable.isPending}
-                      onClick={() => setOverrideMessage("El motor biométrico no confirmó la identidad. Puedes habilitar de todos modos si justificas tu decisión.")}
-                    >
-                      Anular resultado y habilitar…
-                    </Button>
-                  ) : (
-                    <Button className="w-full" disabled={blockers.length > 0 || enable.isPending} onClick={() => setConfirmEnable(true)}>
-                      Habilitar firma
-                    </Button>
-                  )}
-                  {blockers.length > 0 ? <p className="text-sm text-muted-foreground">Falta {joinEs(blockers)}.</p> : null}
-                  <Button variant="outline" className="w-full text-destructive hover:text-destructive" disabled={reject.isPending} onClick={() => setConfirmReject(true)}>
-                    <Ban /> Rechazar alta
-                  </Button>
-                  <p className="flex items-start gap-2 border-t border-border pt-3 text-sm text-muted-foreground">
-                    <UserCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
-                    <span>
-                      Tu decisión queda en la auditoría con tu nombre{myName ? ` (${myName})` : ""} y el modo de revisión:{" "}
-                      <span className="font-medium text-foreground">
-                        {mode === "needs-override" ? "anulación manual con motivo" : REVIEW_MODE_TEXT[mode].label.toLowerCase()}
-                      </span>
-                      .
-                    </span>
-                  </p>
-                </div>
-              )}
-            </Panel>
-          </div>
+                        <p className="break-words text-[13px] text-muted-foreground">
+                          {line.actor}
+                          {line.detail ? `, ${line.detail}` : ""}
+                        </p>
+                      </div>
+                      <span className="whitespace-nowrap text-[13px] tabular-nums text-muted-foreground max-sm:col-start-2">{when.format(new Date(e.createdAt))}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </section>
         </div>
-
-        <Panel className="mt-5" title="Auditoría">
-          {audit.isLoading ? (
-            <p className="text-sm text-muted-foreground">Cargando eventos…</p>
-          ) : events.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Todavía no hay eventos registrados.</p>
-          ) : (
-            <ol className="divide-y divide-border">
-              {events.map((e, i) => {
-                const line = onboardingAuditLine(e);
-                return (
-                  <li key={`${e.action}-${e.createdAt}-${i}`} className="flex items-start gap-3 py-2.5 text-sm">
-                    <span className="mt-0.5 w-28 shrink-0 text-xs tabular-nums text-muted-foreground">{when.format(new Date(e.createdAt))}</span>
-                    {line.human ? <UserCheck className="mt-0.5 size-4 shrink-0" aria-label="Decisión humana" /> : <CircleDashed className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}
-                    <span className="min-w-0 flex-1">
-                      <span className={cn(line.human && "font-medium")}>{line.title}</span>
-                      {line.detail ? <span className="text-muted-foreground"> · {line.detail}</span> : null}
-                      <span className="block text-xs text-muted-foreground">{line.actor}</span>
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </Panel>
       </div>
 
       {editing ? <EditOnboardingDialog key={row.updatedAt ?? row.id} row={row} open onOpenChange={setEditing} /> : null}
@@ -539,110 +564,15 @@ export default function OnboardingDetailPage({ params }: { params: Promise<{ id:
   );
 }
 
-function Panel({
-  id,
-  title,
-  aside,
-  note,
-  emphasis = false,
-  className,
-  children,
-}: {
-  id?: string;
-  title: string;
-  aside?: React.ReactNode;
-  note?: string;
-  /** Decisión humana: borde grueso y un icono de persona para distinguirla de los datos automáticos. */
-  emphasis?: boolean;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section id={id} className={cn("scroll-mt-28 rounded-lg border bg-background p-5", emphasis ? "border-2 border-foreground" : "border-border", className)}>
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          {emphasis ? <UserCheck className="size-4 shrink-0" aria-hidden /> : null}
-          {title}
-        </h2>
-        {aside}
-      </div>
-      {note ? <p className="-mt-1 mb-3 text-sm text-muted-foreground">{note}</p> : null}
-      {children}
-    </section>
-  );
-}
+const WRAP = "mx-auto max-w-[1280px] pb-16 min-[106.25rem]:max-w-[1432px]";
 
-function HashChip({ value, label }: { value: string; label: string }) {
+/** Una prueba del alta: palomita si está, cruz si falta. */
+function Proof({ ok, text }: { ok: boolean; text: string }) {
+  const Icon = ok ? Check : X;
   return (
-    <code className="rounded bg-muted px-2 py-1 font-mono text-xs tabular-nums text-muted-foreground" title={value}>
-      {label} {shortHash(value)}
-    </code>
-  );
-}
-
-/** Casilla de resultado: check (sí), aro vacío (pendiente de criterio) o cruz (falta). */
-function Check3({ ok, text }: { ok: boolean | undefined; text: string }) {
-  return (
-    <li className="flex items-center gap-3 py-2.5">
-      <span
-        aria-hidden
-        className={cn(
-          "flex size-5 shrink-0 items-center justify-center rounded-full border",
-          ok === true && "border-primary bg-primary text-primary-foreground",
-          ok === undefined && "border-2 border-foreground",
-          ok === false && "border-border text-muted-foreground",
-        )}
-      >
-        {ok === true ? <Check className="size-3.5" strokeWidth={3} /> : null}
-        {ok === false ? <X className="size-3" strokeWidth={3} /> : null}
-      </span>
+    <li className="flex items-start gap-3">
+      <Icon className={cn("mt-[3px] size-[18px] shrink-0", ok ? "text-primary" : "opacity-60")} strokeWidth={2.4} aria-hidden />
       <span>{text}</span>
     </li>
-  );
-}
-
-function IneSlot({
-  label,
-  loaded,
-  disabled,
-  onPick,
-}: {
-  label: string;
-  loaded: boolean;
-  disabled: boolean;
-  onPick: (file: File) => void;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <div className={cn("flex items-center gap-3 rounded-lg border p-3", loaded ? "border-border" : "border-dashed border-border")}>
-      <span
-        aria-hidden
-        className={cn(
-          "flex shrink-0 items-center justify-center",
-          loaded ? "text-primary" : "text-muted-foreground",
-        )}
-      >
-        {loaded ? <Check className="size-7" strokeWidth={2.5} /> : <FileImage className="size-7" strokeWidth={1.5} />}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium">INE, {label.toLowerCase()}</span>
-        <span className="block text-xs text-muted-foreground">{loaded ? "Guardada cifrada" : "Falta cargar"}</span>
-      </span>
-      <input
-        ref={input}
-        type="file"
-        accept="image/*"
-        hidden
-        disabled={disabled}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onPick(file);
-          e.target.value = "";
-        }}
-      />
-      <Button type="button" variant="outline" disabled={disabled} onClick={() => input.current?.click()}>
-        {loaded ? "Reemplazar" : "Elegir imagen"}
-      </Button>
-    </div>
   );
 }

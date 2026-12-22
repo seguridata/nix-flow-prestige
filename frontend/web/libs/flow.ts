@@ -261,3 +261,10 @@ export function flowProblems(flow: Flow, tables?: readonly LookupTableSummary[])
   }
   return out;
 }
+
+/** Los mismos avisos de `flowProblems`, separados por dónde se resuelven: en los datos que se piden o en los pasos. */
+export function splitFlowProblems(flow: Flow, tables?: readonly LookupTableSummary[]): { data: string[]; steps: string[] } {
+  // Con un paso que nunca falla solo quedan los avisos de los datos.
+  const data = flowProblems({ ...flow, steps: [{ id: "ok", label: "ok", role: "FIRMANTE", who: { type: "initiator" } }] }, tables);
+  return { data, steps: flowProblems(flow, tables).filter((p) => !data.includes(p)) };
+}

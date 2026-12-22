@@ -4,14 +4,16 @@ import Link from "next/link";
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, FileUp } from "lucide-react";
+import { motion } from "motion/react";
+import { ArrowRight, FileText, FileUp } from "lucide-react";
 
 import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
+import { pillButton } from "@/components/formats/edit-row";
+import { FormatHeader } from "@/components/formats/format-header";
 import { FormatEditor } from "@/components/formats/format-editor";
+import { EASE_OUT } from "@/libs/motion";
 import { useSession } from "@/store/session-store";
 import { fetchFlowDefinitions, type FormatKind } from "@/services/formats-service";
-import { Button } from "@/components/ui/button";
 
 const CHOICES: { kind: FormatKind; title: string; text: string; icon: typeof FileUp }[] = [
   {
@@ -23,7 +25,7 @@ const CHOICES: { kind: FormatKind; title: string; text: string; icon: typeof Fil
   {
     kind: "FORM",
     title: "Formato digital",
-    text: "Sin PDF. Defines los datos, la ruta de firmas y los adjuntos, y el sistema genera la hoja base.",
+    text: "Sin PDF. Defines los datos y quién firma, y el sistema genera la hoja.",
     icon: FileText,
   },
 ];
@@ -36,42 +38,63 @@ function NuevoFormatoContent() {
   const seed = candidates.filter(d => d.tenantId === tenantId).sort((a, b) => b.version - a.version)[0] ?? candidates.sort((a, b) => b.version - a.version)[0];
   const [mode, setMode] = useState<FormatKind | null>(null);
   return (
-    <AppShell title="Nuevo formato">
-      <PageHeader
-        back={{ href: "/formatos", label: "Todos los formatos" }}
-        title="Nuevo formato"
-        description={mode ? "Completa los datos, la ruta de firmas y los adjuntos. Se guarda como borrador hasta que lo publiques." : "Un formato es una plantilla que cualquier persona llena para enviar a firma."}
-      />
+    <AppShell title="Nuevo formato" wide>
+      <div className="mx-auto max-w-[1280px] min-[106.25rem]:max-w-[1432px]">
       {!roles.includes("admin") ? (
-        <p className="max-w-md text-sm text-muted-foreground">Solo el administrador puede crear formatos.</p>
-      ) : flowKey && selectedFlow.isLoading ? <p role="status">Preparando el flujo publicado…</p>
-      : flowKey && !seed ? <div role="alert" className="max-w-xl space-y-4"><p>Este flujo no está publicado o ya no está disponible. Revísalo antes de conectarlo a un formato.</p><Button asChild variant="outline"><Link href={`/process?process=${encodeURIComponent(flowKey)}` as never}>Revisar proceso</Link></Button></div>
-      : mode ? (
-        <div className="max-w-5xl"><FormatEditor mode={mode} proposal={seed?.flow ? { name: seed.name, description: seed.description, flow: seed.flow, flowKey: seed.key, flowVersion: seed.version } : undefined} /></div>
+        <FormatHeader title="Nuevo formato" lead="Solo el administrador puede crear formatos." />
+      ) : flowKey && selectedFlow.isLoading ? (
+        <FormatHeader title="Nuevo formato" lead={<p role="status">Preparando el flujo publicado…</p>} />
+      ) : flowKey && !seed ? (
+        <FormatHeader
+          title="Nuevo formato"
+          lead={<p role="alert">Este flujo no está publicado o ya no está disponible. Revísalo antes de conectarlo a un formato.</p>}
+          actions={
+            <Link href={`/process?process=${encodeURIComponent(flowKey)}` as never} className={pillButton}>
+              Revisar proceso
+            </Link>
+          }
+        />
+      ) : mode ? (
+        <FormatEditor mode={mode} proposal={seed?.flow ? { name: seed.name, description: seed.description, flow: seed.flow, flowKey: seed.key, flowVersion: seed.version } : undefined} />
       ) : (
-        <section aria-labelledby="nuevo-tipo" className="max-w-3xl">
-          <h2 id="nuevo-tipo" className="text-lg font-semibold">
-            ¿Cómo quieres crear el formato?
-          </h2>
-          {seed ? <p className="mt-2 text-sm text-muted-foreground">Usarás «{seed.name}» con sus {seed.flow!.steps.length} pasos de aprobación. El formato permanecerá como borrador hasta que lo revises.</p> : null}
-          <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-            {CHOICES.map((c) => (
-              <li key={c.kind}>
+        <>
+          <FormatHeader
+            title="Nuevo formato"
+            lead={seed ? `Usarás «${seed.name}» con sus ${seed.flow!.steps.length} pasos. Elige de dónde sale la hoja.` : "Cualquier persona lo llena y lo envía a firma. Elige de dónde sale la hoja."}
+          />
+          <ul className="grid gap-5 md:grid-cols-2">
+            {CHOICES.map((c, i) => (
+              <motion.li key={c.kind} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: EASE_OUT, delay: 0.08 + i * 0.08 }}>
                 <button
                   type="button"
                   onClick={() => setMode(c.kind)}
-                  className="flex h-full w-full flex-col items-start gap-2 rounded-lg border border-border bg-background p-5 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+                  className="group flex h-full min-h-[300px] w-full flex-col items-start justify-between gap-10 rounded-[28px] bg-background p-8 text-left shadow-[0_0_0_1px_rgb(25_25_25/0.04),0_32px_64px_-44px_rgb(25_25_25/0.35)] outline-none transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1 focus-visible:ring-2 focus-visible:ring-brand-green-ink focus-visible:ring-offset-4 sm:p-10"
                 >
-                  <c.icon className="size-9 text-foreground" strokeWidth={1.5} aria-hidden />
-                  <span className="text-base font-medium">{c.title}</span>
-                  <span className="text-sm text-muted-foreground">{c.text}</span>
+                  <c.icon className="size-10" strokeWidth={1.3} aria-hidden />
+                  <span className="flex w-full items-end justify-between gap-6">
+                    <span>
+                      <span className="block text-[28px] font-medium leading-tight tracking-[-0.03em]">{c.title}</span>
+                      <span className="mt-2 block max-w-[42ch] text-pretty text-base leading-snug text-muted-foreground">{c.text}</span>
+                    </span>
+                    <span aria-hidden className="grid size-14 shrink-0 place-items-center rounded-full bg-foreground/[0.06] transition-colors duration-300 group-hover:bg-primary">
+                      <ArrowRight className="size-5" strokeWidth={1.8} />
+                    </span>
+                  </span>
                 </button>
-              </li>
+              </motion.li>
             ))}
           </ul>
-        </section>
+        </>
       )}
+      </div>
     </AppShell>
   );
 }
-export default function NuevoFormatoPage() { return <Suspense fallback={<div className="p-8">Preparando formato…</div>}><NuevoFormatoContent /></Suspense>; }
+
+export default function NuevoFormatoPage() {
+  return (
+    <Suspense fallback={<div className="p-8">Preparando formato…</div>}>
+      <NuevoFormatoContent />
+    </Suspense>
+  );
+}

@@ -16,7 +16,7 @@ import { cn } from "@/libs/utils";
 
 function StepCard({ title, done, children }: { title: string; done?: boolean; children: React.ReactNode }) {
   return (
-    <section className="rounded-lg border border-border p-4">
+    <section className="rounded-[20px] bg-background p-5 shadow-[inset_0_0_0_1px_#dfe3da]">
       <p className="flex items-center gap-2 text-sm font-medium">
         {done ? <Check className="size-4 text-[var(--brand-green-deep)]" strokeWidth={2.5} aria-hidden /> : null}
         {title}

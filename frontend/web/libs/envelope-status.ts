@@ -99,7 +99,7 @@ export function statusSentence(row: Pick<InboxItem, "status" | "signers" | "curr
 /** `9f3a7c1b…c21e`: lo bastante largo para reconocerlo, lo bastante corto para leerlo. */
 export function shortHash(hash: string | null | undefined, head = 8, tail = 4): string {
   if (!hash) return "—";
-  return hash.length <= head + tail + 1 ? hash : `${hash.slice(0, head)}…${hash.slice(-tail)}`;
+  return hash.length <= head + tail + 1 ? hash : `${hash.slice(0, head)}…${tail > 0 ? hash.slice(-tail) : ""}`;
 }
 
 const AUDIT_LABELS: Record<string, string> = {
@@ -115,6 +115,29 @@ const AUDIT_LABELS: Record<string, string> = {
   REQUEST_CANCELLED: "Sobre cancelado",
   REQUEST_COMPLETED: "Todas las firmas completas",
   EVIDENCE_SEALED: "Expediente sellado",
+  DELEGATED: "Firma delegada",
+  ATTACHMENTS_ADDED: "Anexos agregados",
+  LOOKUP_RESOLVED: "Datos completados desde una tabla",
+  OTP_SENT: "Código de verificación enviado",
+  OTP_VERIFIED: "Código de verificación comprobado",
+  TOTP_ENROLLED: "App autenticadora activada",
+  ID_CAPTURED: "Identificación capturada",
+  REQUEST_EXPIRED: "Solicitud vencida",
+  SIGNATURE_FAILED: "Intento de firma sin éxito",
+  SIGNATURE_PENDING: "Firma en proceso",
+  SIGNATURE_STEP_APPLIED: "Una de sus firmas aplicada",
+  SIGNATURE_TURN: "Turno de firma avisado",
+  SIGNED_COPY_DOWNLOADED: "Copia firmada descargada",
+  SIGNING_SESSION_OPENED: "Sesión de firma iniciada",
+  SIGNING_SESSION_PASSKEY_VERIFIED: "Passkey verificada en la sesión",
+  SIGNATURE_REMINDER: "Recordatorio enviado",
+  SIGNATURE_ESCALATED: "Aviso por falta de respuesta",
+  SEALED: "Expediente sellado",
+  BIOMETRIC_CONSENT_ACCEPTED: "Aceptó el uso de sus datos biométricos",
+  INE_CAPTURED: "INE capturada",
+  LIVENESS_CAPTURED: "Prueba de vida capturada",
+  IDENTITY_VERIFICATION_SUBMITTED: "Identidad enviada a comprobar",
+  IDENTITY_VERIFIED: "Identidad comprobada",
 };
 
 /** Etiqueta en español de un evento de auditoría; si no la conocemos, se humaniza el código. */
