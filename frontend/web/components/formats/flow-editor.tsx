@@ -52,7 +52,7 @@ function Missing({ children }: { children: React.ReactNode }) {
  * «Sus opciones dependen de otra lista»: cada valor de la otra lista muestra solo las opciones que se marcan aquí
  * (p. ej. el concepto de gasto según el tipo de gasto).
  */
-function DependsOnEditor({ variable: v, all, onChange }: { variable: FlowVariable; all: FlowVariable[]; onChange: (v: FlowVariable) => void }) {
+export function DependsOnEditor({ variable: v, all, onChange }: { variable: FlowVariable; all: FlowVariable[]; onChange: (v: FlowVariable) => void }) {
   const candidates = all.filter((x) => x.key !== v.key && x.type === "select" && !x.dependsOn && (x.options?.length ?? 0) > 0);
   const parent = v.dependsOn ? all.find((x) => x.key === v.dependsOn!.variable) : undefined;
   if (!v.dependsOn && candidates.length === 0) return null;
@@ -593,7 +593,7 @@ function StepSentence({
   );
 }
 
-function LookupWhoEditor({
+export function LookupWhoEditor({
   index,
   who,
   tables,
@@ -693,7 +693,7 @@ function LookupWhoEditor({
   );
 }
 
-function DerivedCard({
+export function DerivedCard({
   index,
   item,
   inputVariables,

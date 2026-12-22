@@ -75,7 +75,7 @@ export function ActionCard({ action, conversationId }: { action: ChatAction; con
   });
 
   return (
-    <article className="space-y-2 rounded-lg border border-border bg-background p-3" aria-label={`Acción propuesta: ${action.title}`}>
+    <article className="space-y-2.5 rounded-[20px] bg-foreground/[0.04] p-4" aria-label={`Acción propuesta: ${action.title}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground">Por confirmar</span>
         <h3 className="text-sm font-semibold">{action.title}</h3>

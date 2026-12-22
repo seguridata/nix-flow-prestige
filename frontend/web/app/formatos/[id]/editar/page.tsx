@@ -3,9 +3,9 @@
 import { use } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { FormatHeader } from "@/components/formats/format-header";
 import { FormatEditor } from "@/components/formats/format-editor";
 import { AppShell } from "@/components/layout/app-shell";
-import { PageHeader } from "@/components/layout/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchFormat } from "@/services/formats-service";
 import { useSession } from "@/store/session-store";
@@ -17,23 +17,21 @@ export default function EditarFormatoPage({ params }: { params: Promise<{ id: st
   const format = useQuery({ queryKey: ["format", id, "edit"], queryFn: () => fetchFormat(id), enabled: isAdmin, retry: false, staleTime: 0 });
 
   return (
-    <AppShell title={format.data?.name ?? "Editar formato"}>
-      <PageHeader
-        back={{ href: "/formatos", label: "Todos los formatos" }}
-        title={format.data?.name ? `Editar: ${format.data.name}` : "Editar formato"}
-        description="Cambia los datos, la ruta de firmas y los adjuntos."
-      />
+    <AppShell title={format.data?.name ?? "Editar formato"} wide>
+      <div className="mx-auto max-w-[1280px] min-[106.25rem]:max-w-[1432px]">
       {!isAdmin ? (
-        <p className="max-w-md text-sm text-muted-foreground">Solo el administrador puede editar formatos.</p>
+        <FormatHeader title="Editar formato" lead="Solo el administrador puede editar formatos." />
       ) : format.isLoading ? (
-        <Skeleton className="h-96 max-w-5xl rounded-lg" />
+        <>
+          <FormatHeader title="Editar formato" lead="Abriendo el formato…" />
+          <Skeleton className="h-[560px] rounded-[28px]" />
+        </>
       ) : format.isError || !format.data ? (
-        <p role="alert" className="text-sm">
-          No se encontró el formato.
-        </p>
+        <FormatHeader title="Editar formato" lead={<p role="alert">No se encontró el formato.</p>} />
       ) : (
-        <div className="max-w-5xl"><FormatEditor key={format.data.id} initial={format.data} /></div>
+        <FormatEditor key={format.data.id} initial={format.data} />
       )}
+      </div>
     </AppShell>
   );
 }

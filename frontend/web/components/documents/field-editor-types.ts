@@ -17,5 +17,4 @@ export interface DraftField {
 export interface SignerColor {
   border: string;
   bg: string;
-  text: string;
 }

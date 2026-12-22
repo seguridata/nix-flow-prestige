@@ -46,39 +46,6 @@ export function unavailableReason(method: SigningMethod): string {
   return `Este documento ya tiene firma digital: ${UNAVAILABLE_SUBJECT[method]} ya no puede agregarse.`;
 }
 
-/** Revisar → Firmar → Listo. El estado va en forma (palomita, número) y en texto, no solo en color. */
-export function SigningSteps({ current, className }: { current: 0 | 1 | 2; className?: string }) {
-  const steps = ["Revisar", "Firmar", "Listo"];
-  return (
-    <ol aria-label="Pasos para firmar" className={cn("flex items-center gap-2", className)}>
-      {steps.map((label, i) => {
-        const done = i < current;
-        const active = i === current;
-        return (
-          <li key={label} aria-current={active ? "step" : undefined} className="flex items-center gap-2">
-            <span
-              aria-hidden
-              className={cn(
-                "flex size-6 items-center justify-center rounded-full border text-xs font-medium",
-                done && "border-primary bg-primary text-primary-foreground",
-                active && "border-foreground bg-foreground text-background",
-                !done && !active && "border-border text-muted-foreground",
-              )}
-            >
-              {done ? <Check className="size-3.5" strokeWidth={3} /> : i + 1}
-            </span>
-            <span className={cn("text-sm", active ? "font-medium text-foreground" : "text-muted-foreground")}>
-              {label}
-              {done ? <span className="sr-only"> (completado)</span> : null}
-            </span>
-            {i < steps.length - 1 ? <span aria-hidden className="h-px w-5 bg-border sm:w-8" /> : null}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
 /** Opción de método como radio nativo: seleccionar cambia el aro y el punto, no solo el color. Área táctil ≥ 56 px. */
 export function MethodOption({
   label,
@@ -100,12 +67,12 @@ export function MethodOption({
   return (
     <label
       className={cn(
-        "relative flex min-h-14 items-start gap-3 rounded-xl border p-4 transition-[background-color,border-color,box-shadow] duration-200 ease-out",
-        disabled ? "cursor-not-allowed border-border bg-muted/50" : "cursor-pointer",
+        "relative flex min-h-14 items-start gap-3 rounded-[20px] p-5 transition-[background-color,box-shadow] duration-200 ease-out",
+        disabled ? "cursor-not-allowed bg-muted/50 shadow-[inset_0_0_0_1px_#dfe3da]" : "cursor-pointer bg-background",
         !disabled &&
           (selected
-            ? "border-foreground bg-[color-mix(in_oklab,var(--accent)_55%,white)] shadow-[0_1px_2px_rgba(25,25,25,0.06),0_8px_24px_-12px_rgba(25,25,25,0.18)]"
-            : "border-border hover:border-foreground/40 hover:bg-muted/40"),
+            ? "shadow-[inset_0_0_0_2px_var(--foreground)]"
+            : "shadow-[inset_0_0_0_1px_#858d87] hover:shadow-[inset_0_0_0_1px_var(--foreground)]"),
       )}
     >
       <input type="radio" name="metodo" className="peer sr-only" checked={selected} disabled={disabled} onChange={onSelect} />
@@ -141,7 +108,7 @@ export function ConsentCheck({
   children: React.ReactNode;
 }) {
   return (
-    <label className="flex min-h-14 cursor-pointer items-start gap-3 rounded-lg border border-border p-4 text-sm leading-snug">
+    <label className="flex min-h-14 cursor-pointer items-start gap-3 rounded-[20px] bg-background p-5 text-sm leading-snug shadow-[inset_0_0_0_1px_#858d87] transition-shadow duration-200 hover:shadow-[inset_0_0_0_1px_var(--foreground)] has-[:checked]:shadow-[inset_0_0_0_2px_var(--foreground)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-green-ink has-[:focus-visible]:ring-offset-2">
       <input
         type="checkbox"
         className="mt-0.5 size-6 shrink-0 accent-[var(--brand-carbon)]"
@@ -168,7 +135,7 @@ export function PasskeyStep({
   onVerify: () => void;
 }) {
   return (
-    <section className="rounded-lg border border-border p-4">
+    <section className="rounded-[20px] bg-background p-5 shadow-[inset_0_0_0_1px_#dfe3da]">
       <p className="text-sm font-medium">
         {required ? "Esta firma exige verificar tu passkey" : "Verifica tu identidad con tu passkey"}
       </p>

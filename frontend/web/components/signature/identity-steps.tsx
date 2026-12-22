@@ -98,7 +98,7 @@ export function IdentityCheckStep({
 
   if (current?.status === "APPROVED") {
     return (
-      <section className="rounded-lg border border-border p-4">
+      <section className="rounded-[20px] bg-background p-5 shadow-[inset_0_0_0_1px_#dfe3da]">
         <p className="flex items-center gap-2 text-sm font-medium">
           <Check className="size-4 text-[var(--brand-green-deep)]" strokeWidth={2.5} aria-hidden />
           {DONE[check]}
@@ -110,7 +110,7 @@ export function IdentityCheckStep({
   const note = statusText(check, current);
   const needsStart = !current?.status || (current.canRetry && current.status !== "CREATED");
   return (
-    <section className="rounded-lg border border-border p-4">
+    <section className="rounded-[20px] bg-background p-5 shadow-[inset_0_0_0_1px_#dfe3da]">
       <p className="text-sm font-medium">{TITLES[check]}</p>
       <div className="mt-2 space-y-3">
         <p className="text-sm text-muted-foreground">

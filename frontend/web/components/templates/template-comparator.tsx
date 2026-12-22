@@ -380,7 +380,7 @@ export function DraftBar({ editing, saving, onSave, onDiscard }: { editing: Temp
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={reduce ? { opacity: 0 } : { opacity: 0, y: 24 }}
           transition={{ duration: 0.5, ease: EASE_OUT }}
-          className="fixed inset-x-3 bottom-24 z-40 sm:bottom-4 mx-auto flex max-w-3xl flex-wrap items-center gap-3 rounded-[1.75rem] bg-foreground py-2.5 pl-5 pr-2.5 text-background shadow-[0_30px_60px_-30px_rgb(25_25_25/0.8)] sm:flex-nowrap sm:rounded-full"
+          className="fixed bottom-24 left-3 right-[calc(0.75rem+var(--companion,0px))] z-40 sm:bottom-4 mx-auto flex max-w-3xl flex-wrap items-center gap-3 rounded-[1.75rem] bg-foreground py-2.5 pl-5 pr-2.5 text-background shadow-[0_30px_60px_-30px_rgb(25_25_25/0.8)] sm:flex-nowrap sm:rounded-full"
           role="region"
           aria-label="Plantilla en edición"
         >

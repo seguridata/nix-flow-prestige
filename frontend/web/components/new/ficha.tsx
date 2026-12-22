@@ -244,13 +244,13 @@ export function FichaRow({
 /** Color de cada persona, por su lugar en el orden. */
 const TONES = ["bg-primary text-foreground", "bg-[#6f61cc] text-white", "bg-[#e08a3c] text-foreground", "bg-[#2f7fb5] text-white"];
 
-export function PersonDot({ index, name, fallback = index + 1 }: { index: number; name: string; /** Lo que dice mientras no hay nombre. */ fallback?: number }) {
+export function PersonDot({ index, name, fallback = index + 1, className }: { index: number; name: string; /** Lo que dice mientras no hay nombre. */ fallback?: number; className?: string }) {
   const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
   const initials = ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "")).toLocaleUpperCase("es-MX");
   return (
     <span
       aria-hidden
-      className={cn("flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold", initials ? TONES[index % TONES.length] : "bg-muted text-muted-foreground")}
+      className={cn("flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold", initials ? TONES[index % TONES.length] : "bg-muted text-muted-foreground", className)}
     >
       {initials || fallback}
     </span>

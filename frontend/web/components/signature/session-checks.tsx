@@ -33,7 +33,7 @@ export function SessionChecks({
 
   if (!session) {
     return error ? (
-      <section className="space-y-2 rounded-lg border border-border p-4">
+      <section className="space-y-2 rounded-[20px] bg-background p-5 shadow-[inset_0_0_0_1px_#dfe3da]">
         <p role="alert" className="text-sm text-destructive">
           No se pudo preparar la verificación: {error}
         </p>
@@ -50,7 +50,7 @@ export function SessionChecks({
 
   if (!session.live) {
     return (
-      <section className="space-y-2 rounded-lg border border-border p-4">
+      <section className="space-y-2 rounded-[20px] bg-background p-5 shadow-[inset_0_0_0_1px_#dfe3da]">
         <p className="text-sm font-medium">Tu verificación venció</p>
         <p className="text-sm text-muted-foreground">Por seguridad dura un tiempo limitado. Verifica de nuevo para seguir firmando.</p>
         <Button type="button" size="lg" className="w-full" disabled={opening} onClick={() => void handle.reopen()}>
@@ -60,7 +60,7 @@ export function SessionChecks({
     );
   }
 
-  const until = sessionUntil(session);
+  const until = sessionUntil(session).replace(/\.$/, ""); // «a.m.» ya trae su punto
   const many = session.items.length > 1;
   const note = many
     ? `Vale para tus ${session.items.length} documentos pendientes hasta las ${until}.`

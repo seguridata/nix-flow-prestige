@@ -4,6 +4,7 @@ import { PersonPicker, type Person } from "@/components/formats/person-picker";
 import { Accordion, FichaRow, PersonDot } from "@/components/new/ficha";
 import { describeWho } from "@/libs/flow";
 import { awaitingText, groupSteps, isAwaiting, needsPerson, type NumberedStep } from "@/libs/format-steps";
+import { cn } from "@/libs/utils";
 import type { ResolvedStep } from "@/services/formats-service";
 
 const MAX_DOTS = 5;
@@ -32,6 +33,42 @@ function routeSummary(applicable: readonly NumberedStep[], asked: Record<string,
     .join(", ");
 }
 
+/** Las primeras personas que firman, encimadas, y cuántas más siguen. */
+export function SignerDots({
+  steps,
+  asked,
+  className,
+  ring = "ring-background",
+  max = MAX_DOTS,
+}: {
+  steps: readonly ResolvedStep[];
+  asked: Record<string, Person>;
+  className?: string;
+  /** Color del fondo donde se ponen, para separar un círculo de otro. */
+  ring?: string;
+  max?: number;
+}) {
+  const { applicable } = groupSteps(steps);
+  return (
+    <span aria-hidden className={cn("shrink-0 items-center pl-1.5", className)}>
+      {applicable.slice(0, max).map(({ step, number }, i) => (
+        <span key={step.stepId} className={cn("-ml-1.5 rounded-full ring-2", ring)}>
+          <PersonDot index={i} name={personOf(step, asked) ?? ""} fallback={number} />
+        </span>
+      ))}
+      {applicable.length > max ? <span className="ml-2 text-[13px] opacity-70">+{applicable.length - max}</span> : null}
+    </span>
+  );
+}
+
+/** Quién firma primero, dicho a quien acaba de enviar. */
+export function firstSignerNote(steps: readonly ResolvedStep[], asked: Record<string, Person>): string {
+  const first = groupSteps(steps).applicable[0]?.step;
+  if (first?.who.type === "initiator") return "Primero firmas tú";
+  const name = first ? personOf(first, asked) : null;
+  return name ? `Primero firma ${name}` : "Ya está en camino";
+}
+
 /** Los pasos en que quien llena el formato elige a la persona: siempre a la vista, porque sin eso no se puede enviar. */
 export function AskedPeople({ steps, asked, onAsk }: { steps: readonly ResolvedStep[]; asked: Record<string, Person>; onAsk: (stepId: string, person: Person | null) => void }) {
   return steps
@@ -53,21 +90,13 @@ export function AskedPeople({ steps, asked, onAsk }: { steps: readonly ResolvedS
  */
 export function RouteAccordion({ steps, asked, error }: { steps: readonly ResolvedStep[]; asked: Record<string, Person>; error?: string }) {
   const { applicable, skipped } = groupSteps(steps);
-  const dots = applicable.slice(0, MAX_DOTS);
   return (
     <>
       <Accordion
         title="Quién firma"
         summary={routeSummary(applicable, asked)}
         aside={
-          <span aria-hidden className="hidden shrink-0 items-center @lg:flex">
-            {dots.map(({ step, number }, i) => (
-              <span key={step.stepId} className="-ml-1.5 rounded-full ring-2 ring-background">
-                <PersonDot index={i} name={personOf(step, asked) ?? ""} fallback={number} />
-              </span>
-            ))}
-            {applicable.length > MAX_DOTS ? <span className="ml-2 text-[13px] text-muted-foreground">+{applicable.length - MAX_DOTS}</span> : null}
-          </span>
+          <SignerDots steps={steps} asked={asked} className="hidden @lg:flex" />
         }
       >
         <ol className="grid gap-x-7 py-3 @xl:grid-cols-2">

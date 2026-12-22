@@ -1,211 +1,179 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import { Document, Page } from "react-pdf";
+import { useRef, useState } from "react";
 import { X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 
-import "@/libs/pdf-worker";
+import { PdfSheet, type Pdf } from "@/components/documents/pdf-sheet";
+import { SPRING } from "@/components/new/ficha";
 import { cn } from "@/libs/utils";
 import type { SignatureFieldType } from "@/libs/types";
 import type { DraftField, SignerColor } from "./field-editor-types";
 
-// Ref. estable (si no, react-pdf recarga en cada render). `disableRange` evita
-// que pdf.js pida rangos a un endpoint que descifra al vuelo y no los soporta.
-const PDF_OPTIONS = { disableRange: true } as const;
-
 const MIN_DRAG_PCT = 0.012;
 const MIN_FIELD_PCT = 0.03;
 
-interface SignatureFieldCanvasProps {
-  // URL same-origin del PDF. Con http(s), pdf.js usa PDFFetchStream (fetch +
-  // Headers reales): ni el bug de _onHeadersReceived con `blob:`, ni la
-  // transferencia del ArrayBuffer que rompe el 2º parse en StrictMode.
-  fileUrl: string;
-  pageNumber: number;
-  pageWidth: number;
-  onNumPages: (n: number) => void;
-  fieldsOnPage: DraftField[];
-  colorFor: (signerId: string) => SignerColor;
-  defaultSize: (type: SignatureFieldType) => { w: number; h: number };
-  activeSignerId: string | null;
-  activeType: SignatureFieldType;
-  canPlace: boolean;
-  onPlaceField: (rect: { xPct: number; yPct: number; widthPct: number; heightPct: number }) => void;
-  onRemoveField: (key: string) => void;
-  labelFor: (type: SignatureFieldType) => string;
-  initialsFor: (signerId: string) => string;
+export interface FieldRect {
+  xPct: number;
+  yPct: number;
+  widthPct: number;
+  heightPct: number;
 }
 
+interface Drag {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** La hoja del documento con los campos encima. Un toque coloca el tamaño normal; con el ratón también se puede dibujar. */
 export function SignatureFieldCanvas({
-  fileUrl,
-  pageNumber,
-  pageWidth,
-  onNumPages,
-  fieldsOnPage,
+  url,
+  title,
+  page,
+  onPdf,
+  fields,
   colorFor,
-  defaultSize,
+  size,
   activeSignerId,
-  activeType,
-  canPlace,
-  onPlaceField,
-  onRemoveField,
+  onPlace,
+  onRemove,
   labelFor,
-  initialsFor,
-}: SignatureFieldCanvasProps) {
-  const wrapperRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
-  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  nameFor,
+}: {
+  url: string;
+  title: string;
+  page: number;
+  onPdf: (pdf: Pdf) => void;
+  /** Solo los campos de esta página. */
+  fields: DraftField[];
+  colorFor: (signerId: string) => SignerColor;
+  /** Tamaño con el que se coloca de un toque. */
+  size: { w: number; h: number };
+  /** Sin persona elegida la hoja solo se mira. */
+  activeSignerId: string | null;
+  onPlace: (rect: FieldRect) => void;
+  onRemove: (key: string) => void;
+  labelFor: (type: SignatureFieldType) => string;
+  nameFor: (signerId: string) => string;
+}) {
+  const layer = useRef<HTMLDivElement>(null);
+  // El `click` no dice en todos los navegadores si fue con el dedo; se recuerda del `pointerdown`.
+  const touch = useRef(false);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [ready, setReady] = useState(false);
 
-  const pctFromEvent = useCallback((clientX: number, clientY: number) => {
-    const rect = wrapperRef.current?.getBoundingClientRect();
-    if (!rect || rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
-    const x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const y = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
-    return { x, y };
-  }, []);
+  const point = (e: React.MouseEvent) => {
+    const r = layer.current?.getBoundingClientRect();
+    if (!r?.width || !r.height) return { x: 0, y: 0 };
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  };
 
-  function handleMouseDown(e: React.MouseEvent) {
-    if (!canPlace) return;
-    if (e.button !== 0) return;
+  const placeAt = (x: number, y: number) =>
+    onPlace({ xPct: Math.min(Math.max(x - size.w / 2, 0), 1 - size.w), yPct: Math.min(Math.max(y - size.h / 2, 0), 1 - size.h), widthPct: size.w, heightPct: size.h });
+
+  function onPointerDown(e: React.PointerEvent) {
+    touch.current = e.pointerType === "touch";
+    // Con el dedo la hoja se desplaza; el toque llega por `click`.
+    if (!activeSignerId || e.button !== 0 || touch.current) return;
     e.preventDefault();
-    const start = pctFromEvent(e.clientX, e.clientY);
-    const initial = { x0: start.x, y0: start.y, x1: start.x, y1: start.y };
-    dragRef.current = initial;
-    setDrag(initial);
-
-    function handleMove(ev: MouseEvent) {
-      const p = pctFromEvent(ev.clientX, ev.clientY);
-      setDrag((prev) => {
-        if (!prev) return prev;
-        const next = { ...prev, x1: p.x, y1: p.y };
-        dragRef.current = next;
-        return next;
-      });
-    }
-
-    function handleUp(ev: MouseEvent) {
-      window.removeEventListener("mousemove", handleMove);
-      window.removeEventListener("mouseup", handleUp);
-      const end = pctFromEvent(ev.clientX, ev.clientY);
-      const start = dragRef.current;
-      dragRef.current = null;
-      setDrag(null);
-      if (!start) return;
-
-      const x0 = Math.min(start.x0, end.x);
-      const y0 = Math.min(start.y0, end.y);
-      const dw = Math.abs(end.x - start.x0);
-      const dh = Math.abs(end.y - start.y0);
-
-      let rect: { xPct: number; yPct: number; widthPct: number; heightPct: number };
-      if (dw < MIN_DRAG_PCT && dh < MIN_DRAG_PCT) {
-        const { w, h } = defaultSize(activeType);
-        rect = {
-          xPct: Math.min(Math.max(start.x0 - w / 2, 0), 1 - w),
-          yPct: Math.min(Math.max(start.y0 - h / 2, 0), 1 - h),
-          widthPct: w,
-          heightPct: h,
-        };
-      } else {
-        const widthPct = Math.max(dw, MIN_FIELD_PCT);
-        const heightPct = Math.max(dh, MIN_FIELD_PCT);
-        rect = {
-          xPct: Math.min(x0, 1 - widthPct),
-          yPct: Math.min(y0, 1 - heightPct),
-          widthPct,
-          heightPct,
-        };
-      }
-      queueMicrotask(() => onPlaceField(rect));
-    }
-
-    window.addEventListener("mousemove", handleMove);
-    window.addEventListener("mouseup", handleUp);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = point(e);
+    setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
   }
 
-  const draftRectStyle =
-    drag && (Math.abs(drag.x1 - drag.x0) > 0.002 || Math.abs(drag.y1 - drag.y0) > 0.002)
-      ? {
-          left: `${Math.min(drag.x0, drag.x1) * 100}%`,
-          top: `${Math.min(drag.y0, drag.y1) * 100}%`,
-          width: `${Math.abs(drag.x1 - drag.x0) * 100}%`,
-          height: `${Math.abs(drag.y1 - drag.y0) * 100}%`,
-        }
-      : null;
+  function onPointerMove(e: React.PointerEvent) {
+    if (!drag) return;
+    const p = point(e);
+    setDrag({ ...drag, x1: p.x, y1: p.y });
+  }
 
-  const activeColor = activeSignerId ? colorFor(activeSignerId) : null;
+  function onPointerUp() {
+    if (!drag) return;
+    setDrag(null);
+    const w = Math.abs(drag.x1 - drag.x0);
+    const h = Math.abs(drag.y1 - drag.y0);
+    if (w < MIN_DRAG_PCT && h < MIN_DRAG_PCT) return placeAt(drag.x0, drag.y0);
+    const widthPct = Math.max(w, MIN_FIELD_PCT);
+    const heightPct = Math.max(h, MIN_FIELD_PCT);
+    onPlace({ xPct: Math.min(drag.x0, drag.x1, 1 - widthPct), yPct: Math.min(drag.y0, drag.y1, 1 - heightPct), widthPct, heightPct });
+  }
+
+  const active = activeSignerId ? colorFor(activeSignerId) : null;
 
   return (
-    <Document
-      file={fileUrl}
-      options={PDF_OPTIONS}
-      onLoadSuccess={({ numPages }) => onNumPages(numPages)}
-      loading={<div className="flex h-[70vh] items-center justify-center text-sm text-muted-foreground">Cargando PDF…</div>}
-      error={
-        <div className="flex h-[70vh] items-center justify-center text-sm text-destructive">
-          No se pudo renderizar el PDF.
-        </div>
-      }
-    >
-      <div
-        ref={wrapperRef}
-        onMouseDown={handleMouseDown}
-        className={cn(
-          "relative inline-block select-none",
-          canPlace ? "cursor-crosshair" : "cursor-default",
-        )}
-      >
-        <Page
-          pageNumber={pageNumber}
-          width={pageWidth}
-          renderAnnotationLayer={false}
-          renderTextLayer={false}
-        />
-
-        {fieldsOnPage.map((field) => {
-          const color = colorFor(field.signerId);
-          return (
+    <div className="relative">
+      <PdfSheet
+        url={url}
+        title={title}
+        page={page}
+        max={1100}
+        onPdf={(pdf) => {
+          setReady(true);
+          onPdf(pdf);
+        }}
+      />
+      {ready ? (
+        <div
+          ref={layer}
+          className={cn("absolute inset-0 select-none", activeSignerId && "cursor-copy")}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => setDrag(null)}
+          onClick={(e) => {
+            if (!activeSignerId || !touch.current) return;
+            const p = point(e);
+            placeAt(p.x, p.y);
+          }}
+        >
+          <AnimatePresence>
+            {fields.map((f) => {
+              const color = colorFor(f.signerId);
+              return (
+                <motion.div
+                  key={f.key}
+                  initial={{ opacity: 0, scale: 1.35 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.8 }}
+                  transition={SPRING}
+                  className="group/field absolute cursor-default rounded-[10px] border-2"
+                  style={{ left: `${f.xPct * 100}%`, top: `${f.yPct * 100}%`, width: `${f.widthPct * 100}%`, height: `${f.heightPct * 100}%`, borderColor: color.border, backgroundColor: color.bg }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="flex size-full items-center gap-2 overflow-hidden whitespace-nowrap px-1.5 text-[11px] sm:px-2.5 sm:text-sm">
+                    <b className="font-semibold">{labelFor(f.type)}</b>
+                    <span className="truncate text-[13px] max-sm:hidden">{nameFor(f.signerId).split(" ")[0]}</span>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Quitar ${labelFor(f.type).toLowerCase()} de ${nameFor(f.signerId)}`}
+                    onClick={() => onRemove(f.key)}
+                    className="absolute -right-3 -top-3 grid size-[26px] place-items-center rounded-full bg-foreground text-background opacity-0 outline-none transition-opacity duration-200 after:absolute after:-inset-2 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-green-ink focus-visible:ring-offset-2 group-hover/field:opacity-100 [@media(hover:none)]:opacity-100"
+                  >
+                    <X className="size-3" strokeWidth={2.4} aria-hidden />
+                  </button>
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
+          {drag && active ? (
             <div
-              key={field.key}
-              className="absolute flex items-center justify-between gap-1 overflow-hidden rounded-[3px] border-2 px-1.5 text-[10px] font-medium shadow-subtle"
+              className="pointer-events-none absolute rounded-[10px] border-2 border-dashed"
               style={{
-                left: `${field.xPct * 100}%`,
-                top: `${field.yPct * 100}%`,
-                width: `${field.widthPct * 100}%`,
-                height: `${field.heightPct * 100}%`,
-                borderColor: color.border,
-                backgroundColor: color.bg,
-                color: color.text,
+                left: `${Math.min(drag.x0, drag.x1) * 100}%`,
+                top: `${Math.min(drag.y0, drag.y1) * 100}%`,
+                width: `${Math.abs(drag.x1 - drag.x0) * 100}%`,
+                height: `${Math.abs(drag.y1 - drag.y0) * 100}%`,
+                borderColor: active.border,
+                backgroundColor: active.bg,
               }}
-            >
-              <span className="truncate">
-                {labelFor(field.type)} · {initialsFor(field.signerId)}
-              </span>
-              <button
-                type="button"
-                aria-label="Quitar campo"
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={() => onRemoveField(field.key)}
-                className="shrink-0 rounded-full p-0.5 opacity-70 transition-opacity hover:opacity-100"
-                style={{ backgroundColor: color.border, color: "#fff" }}
-              >
-                <X className="size-2.5" strokeWidth={2.5} />
-              </button>
-            </div>
-          );
-        })}
-
-        {draftRectStyle ? (
-          <div
-            className="pointer-events-none absolute rounded-[3px] border-2 border-dashed"
-            style={{
-              ...draftRectStyle,
-              borderColor: activeColor?.border ?? "var(--brand-green)",
-              backgroundColor: activeColor?.bg ?? "rgba(132,189,0,0.12)",
-            }}
-          />
-        ) : null}
-      </div>
-    </Document>
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }

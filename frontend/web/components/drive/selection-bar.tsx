@@ -43,7 +43,7 @@ export function SelectionBar({
           animate={{ opacity: 1, y: 0 }}
           exit={reduce ? { opacity: 0 } : { opacity: 0, y: 16 }}
           transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-          className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center px-4"
+          className="pointer-events-none fixed bottom-6 left-0 right-[var(--companion,0px)] z-40 flex justify-center px-4"
         >
           <div
             role="toolbar"
