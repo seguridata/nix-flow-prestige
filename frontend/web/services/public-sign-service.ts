@@ -39,6 +39,10 @@ export interface PublicLinkContext {
   otpChannel?: "NONE" | "EMAIL" | "TOTP";
   /** Pide escanear la INE (evidencia sin validar). */
   requireIdScan?: boolean;
+  /** Pide validar la INE con el proveedor. */
+  requireIneValidation?: boolean;
+  /** Pide prueba de vida. */
+  requireLiveness?: boolean;
   /** Marca del tenant; un BFF anterior no la manda. */
   branding?: TenantBranding;
 }

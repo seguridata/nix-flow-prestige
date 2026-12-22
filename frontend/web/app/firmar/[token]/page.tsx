@@ -4,12 +4,13 @@ import { use, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CircleCheck, CircleX, Clock, FileText, Link2Off, WifiOff } from "lucide-react";
+import { CircleCheck, CircleX, Clock, FileText, Link2Off, Lock, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { AutographPad } from "@/components/signature/autograph-pad";
+import { HowToSign } from "@/components/signature/how-to-sign";
 import { BrandHeader, BrandSupport } from "@/components/signature/brand-header";
 import { MultilateralFields } from "@/components/signature/multilateral-fields";
 import { EMPTY_MATERIAL, type MultilateralMaterial, isMaterialReady } from "@/libs/multilateral-material";
@@ -202,13 +203,17 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
   const otpSatisfied = !needsOtp || sessionSatisfies(session, { passkey: false, otpChannel: ceremonyData?.otpChannel });
 
   const requestStatus = link.data?.status ?? null;
-  const signedAlready = done || link.data?.myStatus === "FIRMADO";
-  const rejectedAlready = rejected || link.data?.myStatus === "RECHAZADO";
+  const signedAlready = link.data?.myStatus === "FIRMADO";
+  const rejectedAlready = link.data?.myStatus === "RECHAZADO";
 
   let body: React.ReactNode;
   let stepIndex: 0 | 1 | 2 = step === "revisar" ? 0 : 1;
 
-  if (link.isLoading) {
+  if (rejected || done) {
+    // El enlace ya se cerró: el resultado se queda en pantalla aunque una recarga del enlace responda 410.
+    stepIndex = 2;
+    body = done ? <SignedOutcome /> : <RejectedOutcome />;
+  } else if (link.isLoading) {
     body = (
       <p className="text-sm text-muted-foreground" role="status">
         Validando el enlace…
@@ -216,12 +221,21 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     );
   } else if (link.isError) {
     const status = link.error instanceof PublicLinkError ? link.error.status : 0;
-    if (status === 410) {
+    if (status === 410 && link.error instanceof PublicLinkError && link.error.code === "LINK_USED") {
+      body = (
+        <Outcome
+          icon={<Lock className="size-6" aria-hidden />}
+          title="Este enlace ya se cerró"
+          body="Ya se usó para firmar o rechazar el documento, por eso no vuelve a abrirse."
+          next="Si ya firmaste, no tienes que hacer nada más."
+        />
+      );
+    } else if (status === 410) {
       body = (
         <Outcome
           icon={<Clock className="size-6" aria-hidden />}
-          title="Este enlace ya no está disponible"
-          body="Los enlaces de firma son de un solo uso y vencen. Este ya se usó o llegó a su fecha límite."
+          title="Este enlace venció"
+          body="Llegó a su fecha límite sin que se firmara el documento."
           next="Pide al remitente que te envíe un enlace nuevo."
         />
       );
@@ -261,24 +275,10 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     stepIndex = 0;
   } else if (rejectedAlready) {
     stepIndex = 2;
-    body = (
-      <Outcome
-        icon={<CircleX className="size-6" aria-hidden />}
-        title="Rechazaste este documento"
-        body="Se avisó al remitente y el enlace ya no puede usarse."
-        next="No tienes que hacer nada más. Puedes cerrar esta ventana."
-      />
-    );
+    body = <RejectedOutcome />;
   } else if (signedAlready) {
     stepIndex = 2;
-    body = (
-      <Outcome
-        icon={<CircleCheck className="size-6" aria-hidden />}
-        title="Firma registrada"
-        body="Tu firma quedó en el expediente de evidencia de Prestige, con fecha y hora."
-        next="No tienes que hacer nada más. Puedes cerrar esta ventana."
-      />
-    );
+    body = <SignedOutcome />;
   } else if (requestStatus === "EXPIRADA" || requestStatus === "CANCELADA" || requestStatus === "RECHAZADA") {
     const text = {
       EXPIRADA: { title: "Esta solicitud venció", body: "Llegó a su fecha límite sin completarse." },
@@ -338,7 +338,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
     };
     body =
       step === "revisar" ? (
-        <ReviewStep ctx={ctx} documentUrl={publicDocumentUrl(token)} onContinue={() => setStep("firmar")} onReject={() => setRejectOpen(true)} />
+        <ReviewStep ctx={ctx} plan={plan!} documentUrl={publicDocumentUrl(token)} onContinue={() => setStep("firmar")} onReject={() => setRejectOpen(true)} />
       ) : (
         <SignStep
           ctx={ctx}
@@ -366,7 +366,7 @@ export default function FirmarPage({ params }: { params: Promise<{ token: string
       );
   }
 
-  const showSteps = !link.isLoading && !link.isError;
+  const showSteps = done || rejected || (!link.isLoading && !link.isError);
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pb-10 pt-5">
@@ -435,13 +435,37 @@ function Outcome({
   );
 }
 
+function SignedOutcome() {
+  return (
+    <Outcome
+      icon={<CircleCheck className="size-6" aria-hidden />}
+      title="Listo, ya firmaste"
+      body="Tu firma quedó registrada con fecha y hora. Este enlace ya se cerró y no vuelve a abrirse."
+      next="No tienes que hacer nada más. Puedes cerrar esta ventana."
+    />
+  );
+}
+
+function RejectedOutcome() {
+  return (
+    <Outcome
+      icon={<CircleX className="size-6" aria-hidden />}
+      title="Rechazaste este documento"
+      body="Se avisó al remitente. Este enlace ya se cerró y no vuelve a abrirse."
+      next="No tienes que hacer nada más. Puedes cerrar esta ventana."
+    />
+  );
+}
+
 function ReviewStep({
   ctx,
+  plan,
   documentUrl,
   onContinue,
   onReject,
 }: {
   ctx: PublicLinkContext;
+  plan: SigningPlan;
   documentUrl: string;
   onContinue: () => void;
   onReject: () => void;
@@ -456,7 +480,7 @@ function ReviewStep({
         <h1 className="text-balance text-2xl font-semibold leading-tight tracking-tight">
           {ctx.requestedByName ? `${ctx.requestedByName} te pidió firmar` : "Te pidieron firmar un documento"}
         </h1>
-        <p className="mt-2 text-base text-muted-foreground">Léelo completo y continúa cuando estés listo.</p>
+        <p className="mt-2 text-base text-muted-foreground">Lee el documento, revisa cómo vas a firmar y continúa.</p>
       </section>
 
       <section className="rounded-lg border border-border p-4">
@@ -477,6 +501,8 @@ function ReviewStep({
 
       <PublicDocument url={documentUrl} title={ctx.documentTitle ?? "Documento por firmar"} />
 
+      <HowToSign plan={plan} ctx={ctx} />
+
       <div className="space-y-3">
         <Button size="lg" className="h-14 w-full text-base" onClick={onContinue}>
           Continuar a firmar
@@ -487,7 +513,7 @@ function ReviewStep({
       </div>
 
       <p className="text-center text-sm text-muted-foreground">
-        Este enlace es de un solo uso{expires ? ` y vence el ${expires}` : ""}.
+        Este enlace es solo para ti y se cierra al firmar{expires ? `. Vence el ${expires}` : ""}.
       </p>
     </div>
   );

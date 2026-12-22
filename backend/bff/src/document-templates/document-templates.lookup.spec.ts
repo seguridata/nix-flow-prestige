@@ -95,7 +95,7 @@ async function setup(opts: { tables?: any[]; rows?: any[]; templateFlow?: Flow }
   };
   const audit = { append: vi.fn(async () => ({})) };
   const resolver = new FlowResolverService(prisma as any, audit as any);
-  const requests = { create: vi.fn(async (b: any) => ({ id: 'sr1', signers: b.signers.map((s: any) => ({ ...s })) })) };
+  const requests = { assertSignersCanComplete: vi.fn(async () => undefined), create: vi.fn(async (b: any) => ({ id: 'sr1', signers: b.signers.map((s: any) => ({ ...s })) })) };
   const documents = { create: vi.fn(async () => ({ id: 'd1' })) };
   const svc = new DocumentTemplatesService(
     prisma as any,
