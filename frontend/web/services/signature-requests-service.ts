@@ -124,6 +124,11 @@ export function cancelRequest(requestId: string, actorId?: string) {
   );
 }
 
+/** Correo nuevo, con enlace nuevo, para un firmante pendiente. */
+export function resendInvite(requestId: string, signerId: string) {
+  return apiClient.post<{ sentTo: string }>(`/signature-requests/${encodeURIComponent(requestId)}/actions/resend`, { signerId });
+}
+
 export function delegateRequest(
   requestId: string,
   body: { toSignerId: string; toName?: string },

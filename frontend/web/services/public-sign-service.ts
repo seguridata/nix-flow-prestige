@@ -77,6 +77,11 @@ export function resolvePublicLink(token: string) {
   );
 }
 
+/** El PDF por firmar, para leerlo antes de firmar. Pedirlo no consume el enlace. */
+export function publicDocumentUrl(token: string) {
+  return `${BASE}/${encodeURIComponent(token)}/document`;
+}
+
 /** El BFF toma IP y user-agent de la conexión; el cuerpo va vacío (ConsentAcceptDto). */
 export function acceptPublicConsent(token: string) {
   return fetch(`${BASE}/${encodeURIComponent(token)}/consent`, {

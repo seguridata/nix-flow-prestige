@@ -269,6 +269,12 @@ export class RejectDto {
   reason?: string;
 }
 
+/** Cuerpo de `POST /signature-requests/:id/actions/resend`: a quién se le manda otra vez su enlace. */
+export class ResendInviteDto {
+  @IsString() @MinLength(1) @MaxLength(254)
+  signerId!: string;
+}
+
 export class DelegateDto {
   @IsString() @MinLength(1) @Matches(/^[A-Za-z0-9._@+-]{1,120}$/, { message: 'toSignerId inválido' })
   toSignerId!: string;

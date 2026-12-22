@@ -68,12 +68,21 @@ export class SignerMailService {
    * siguiente. Idempotente por `dedupeKey`.
    */
   async sendInvite(signatureRequestId: string, signerId: string, tenantId?: string) {
+    await this.invite(signatureRequestId, signerId, `invite:${signatureRequestId}:${signerId}`, tenantId);
+  }
+
+  /** Reenvío a petición del emisor. `attempt` distingue cada reenvío; con uno repetido no se encola nada (`false`). */
+  async resendInvite(signatureRequestId: string, signerId: string, tenantId: string, attempt: number): Promise<boolean> {
+    return this.invite(signatureRequestId, signerId, `invite:${signatureRequestId}:${signerId}:resend:${attempt}`, tenantId);
+  }
+
+  private async invite(signatureRequestId: string, signerId: string, dedupeKey: string, tenantId?: string): Promise<boolean> {
     const ctx = await this.context(signatureRequestId, tenantId);
-    if (!ctx) return;
+    if (!ctx) return false;
     const signer = ctx.request.signers.find((s) => s.signerId === signerId);
     // Si la firma está delegada, el suplente ya recibió aviso in-app; el correo
     // externo requeriría su dirección (no la capturamos en la delegación).
-    if (!signer || signer.delegatedTo || !signer.email) return;
+    if (!signer || signer.delegatedTo || !signer.email) return false;
     const url = await this.linkUrlFor(signatureRequestId, signer.signerId);
     const t = templates.signInvite({
       brand: ctx.brand,
@@ -82,7 +91,7 @@ export class SignerMailService {
       documentTitle: ctx.documentTitle,
       url: LINK_PLACEHOLDER,
     });
-    await this.enqueue(signer.email, t, 'signInvite', `invite:${signatureRequestId}:${signer.signerId}`, ctx.request.tenantId, url);
+    return this.enqueue(signer.email, t, 'signInvite', dedupeKey, ctx.request.tenantId, url);
   }
 
   async sendReminder(signatureRequestId: string, signerId: string, ratio: number, tenantId?: string) {
@@ -187,11 +196,13 @@ export class SignerMailService {
     dedupeKey: string,
     tenantId: string,
     link?: string,
-  ) {
+  ): Promise<boolean> {
     try {
-      await this.outbox.enqueueEmail({ to, subject: t.subject, html: t.html, template, dedupeKey, tenantId, link });
+      const row = await this.outbox.enqueueEmail({ to, subject: t.subject, html: t.html, template, dedupeKey, tenantId, link });
+      return row !== null;
     } catch (error) {
       this.log.warn(`No se pudo encolar correo (${template}): ${(error as Error).message}`);
+      return false;
     }
   }
 }

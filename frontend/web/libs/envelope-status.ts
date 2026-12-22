@@ -106,6 +106,8 @@ const AUDIT_LABELS: Record<string, string> = {
   DOC_UPLOADED: "Documento subido",
   DOC_FROZEN: "Documento congelado",
   REQUEST_CREATED: "Sobre enviado a firma",
+  DOCUMENT_VIEWED: "Documento abierto por quien firma",
+  INVITE_RESENT: "Enlace de firma reenviado",
   CONSENT_ACCEPTED: "Consentimiento aceptado",
   SIGNATURE_APPLIED: "Firma aplicada",
   PASSKEY_ASSERTED: "Passkey verificada",

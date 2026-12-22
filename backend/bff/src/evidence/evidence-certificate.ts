@@ -130,6 +130,8 @@ const EVENT_LABELS: Record<string, string> = {
   DOC_UPLOADED: 'Documento subido',
   DOC_FROZEN: 'Documento congelado (hash fijado)',
   REQUEST_CREATED: 'Solicitud enviada a firma',
+  DOCUMENT_VIEWED: 'Documento abierto por el firmante',
+  INVITE_RESENT: 'Enlace de firma reenviado',
   CONSENT_ACCEPTED: 'Consentimiento aceptado',
   SIGNATURE_TURN: 'Turno de firma',
   SIGNATURE_STEP_APPLIED: 'Paso de firma cumplido',
