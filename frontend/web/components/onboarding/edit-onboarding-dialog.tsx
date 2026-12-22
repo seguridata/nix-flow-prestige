@@ -19,9 +19,15 @@ export const ONBOARDING_KIND_TEXT: Record<string, string> = { EMPLEADO: "Emplead
 const CURP_RE = /^[A-Z][AEIOUX][A-Z]{2}\d{6}[HMX][A-Z]{5}[A-Z\d]\d$/;
 const RFC_RE = /^[A-ZÑ&]{3,4}\d{6}[A-Z\d]{3}$/;
 
-/** ¿Se puede eliminar? Una identidad que llegó a estar habilitada respalda evidencia de firma y se conserva. */
-export const canDeleteOnboarding = (row: Pick<OnboardingCaseView, "status" | "enabledSignerId">) =>
-  row.status !== "HABILITADO" && !row.enabledSignerId;
+type DeletableRow = Pick<OnboardingCaseView, "status" | "enabledSignerId" | "enabledDeleteAllowed">;
+const wasEnabled = (row: DeletableRow) => row.status === "HABILITADO" || Boolean(row.enabledSignerId);
+
+/**
+ * ¿Se puede eliminar? Una identidad que llegó a estar habilitada respalda evidencia de firma y se conserva,
+ * salvo que el servidor esté en modo de prueba y quien la elimina sea admin.
+ */
+export const canDeleteOnboarding = (row: DeletableRow, roles: readonly string[]) =>
+  !wasEnabled(row) || (Boolean(row.enabledDeleteAllowed) && roles.includes("admin"));
 
 /** Corregir tipo, nombre, correo, CURP o RFC de un alta abierta. El usuario de acceso no cambia. */
 export function EditOnboardingDialog({
@@ -168,7 +174,7 @@ export function DeleteOnboardingDialog({
       open={open}
       onOpenChange={(o) => !remove.isPending && onOpenChange(o)}
       title={`¿Eliminar el alta de ${row.fullName}?`}
-      description={`Se borran sus datos${pieces.length ? `, ${pieces.join(", ")}` : ""}. No se puede deshacer. La auditoría conserva que existió y quién la eliminó.`}
+      description={`Se borran sus datos${pieces.length ? `, ${pieces.join(", ")}` : ""}.${wasEnabled(row) ? " Pierde el acceso; los documentos que haya firmado se conservan." : ""} No se puede deshacer. La auditoría conserva que existió y quién la eliminó.`}
       confirmLabel="Eliminar alta"
       destructive
       pending={remove.isPending}

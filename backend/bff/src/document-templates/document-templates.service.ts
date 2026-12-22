@@ -391,6 +391,7 @@ export class DocumentTemplatesService {
     const resolution = await this.resolver.resolve(flow, clean, actor.tenantId, { strict: true, solicitante: actor.actorId });
     const { resolved, picks, awaiting } = resolution;
     const { signers, stepSigner } = this.signersFor(resolved, input.askedSigners ?? {}, actor, picks);
+    await this.requests.assertSignersCanComplete({ tenantId: actor.tenantId, signers, methods, requirePasskey: t.requirePasskey, otpChannel: t.otpChannel });
     if (input.folderId) await this.folders.assertOwned(input.folderId, { tenantId: actor.tenantId, ownerId: actor.actorId });
     // Anexos (ADR-008): TODO se valida aquí, antes de crear nada.
     const attachmentActor = { tenantId: actor.tenantId, actorId: actor.actorId, name: actor.name };

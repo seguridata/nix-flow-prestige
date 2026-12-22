@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { UseFormRegisterReturn } from "react-hook-form";
 
-import { Input } from "@/components/ui/input";
+import { ControlInput } from "@/components/new/ficha";
 import { cn } from "@/libs/utils";
 import type { Colleague } from "@/libs/types";
 
@@ -17,12 +17,14 @@ interface SignerAutocompleteProps {
   register: UseFormRegisterReturn;
   /** Valor actual del campo (`form.watch(...)`), para filtrar. */
   value: string;
-  /** Directorio del tenant. Vacío ⇒ el componente es un `<Input>` normal. */
+  /** Directorio del tenant. Vacío ⇒ el componente es un campo de texto normal. */
   colleagues: Colleague[];
   /** El usuario eligió una sugerencia: rellena nombre + correo del firmante. */
   onPick: (c: Colleague) => void;
   placeholder?: string;
+  id?: string;
   "aria-label"?: string;
+  "aria-invalid"?: boolean;
 }
 
 /**
@@ -62,7 +64,7 @@ export function SignerAutocomplete({
 
   return (
     <div className="relative">
-      <Input
+      <ControlInput
         {...rest}
         {...register}
         placeholder={placeholder}
@@ -102,7 +104,7 @@ export function SignerAutocomplete({
       {show && (
         <ul
           role="listbox"
-          className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+          className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-[14px] border border-border bg-popover p-1.5 text-popover-foreground shadow-elevated"
         >
           {matches.map((c, i) => (
             <li
@@ -116,7 +118,7 @@ export function SignerAutocomplete({
                 choose(c);
               }}
               className={cn(
-                "cursor-pointer rounded-sm px-2.5 py-1.5",
+                "cursor-pointer rounded-[10px] px-3 py-2",
                 i === active ? "bg-accent text-accent-foreground" : "",
               )}
             >

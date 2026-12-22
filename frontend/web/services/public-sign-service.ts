@@ -39,6 +39,10 @@ export interface PublicLinkContext {
   otpChannel?: "NONE" | "EMAIL" | "TOTP";
   /** Pide escanear la INE (evidencia sin validar). */
   requireIdScan?: boolean;
+  /** Pide validar la INE con el proveedor. */
+  requireIneValidation?: boolean;
+  /** Pide prueba de vida. */
+  requireLiveness?: boolean;
   /** Marca del tenant; un BFF anterior no la manda. */
   branding?: TenantBranding;
 }
@@ -75,6 +79,11 @@ export function resolvePublicLink(token: string) {
   return fetch(`${BASE}/${encodeURIComponent(token)}`, { cache: "no-store" }).then(
     parse<PublicLinkContext>,
   );
+}
+
+/** El PDF por firmar, para leerlo antes de firmar. Pedirlo no consume el enlace. */
+export function publicDocumentUrl(token: string) {
+  return `${BASE}/${encodeURIComponent(token)}/document`;
 }
 
 /** El BFF toma IP y user-agent de la conexión; el cuerpo va vacío (ConsentAcceptDto). */

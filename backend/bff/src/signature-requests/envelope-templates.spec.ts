@@ -16,7 +16,8 @@ function makeService(templates: Record<string, Record<string, unknown>>) {
     document: {
       findFirst: async () => ({ id: 'doc-1', tenantId: 'seguridata', caseId: 'case-1' }),
     },
-    tenantMembership: { findMany: async () => [] },
+    // Ana es de la organización: una plantilla que exige passkey no se le puede mandar a un externo.
+    tenantMembership: { findMany: async () => [{ userId: 'ana@seguridata.mx', name: 'Ana', email: 'ana@seguridata.mx' }] },
     signatureRequest: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
         const row = { id: 'sr-1', ...data, signers: [] };

@@ -487,6 +487,11 @@ export class SignatureRequestsService {
       enforced.order,
       signers.map((s, i) => ({ who: s.name ?? s.signerId, rule: rules[i] ?? effectiveRule(null, methods) })),
     );
+    await this.assertExternalsCanSign(doc.tenantId, signers, {
+      passkey: requirePasskey,
+      totp: otpChannel === 'TOTP',
+      rules: signers.map((_, i) => rules[i] ?? effectiveRule(null, methods)),
+    });
     // FREEZE obligatorio: el canónico se congela (con verificación de hash
     // contra storage) antes de abrir la solicitud. Idempotente si ya lo estaba.
     await this.documents.freeze(doc.id, doc.tenantId, body.requestedBy ?? 'system', body.requestedByName);
@@ -787,6 +792,120 @@ export class SignatureRequestsService {
       throw new NotFoundException(`Firmante ${body.signerId} no está en la solicitud ${id}`);
     }
     return this.writeConsent(id, body.signerId, body.ip, body.userAgent);
+  }
+
+  /**
+   * Portal público: el PDF que el firmante del enlace está por firmar. Se niega con la solicitud cerrada o vencida y si
+   * el firmante ya actuó. La primera lectura de cada firmante queda en la cadena de auditoría.
+   */
+  async documentForPublicLink(id: string, body: { signerId: string; ip?: string; userAgent?: string }) {
+    const request = await this.getOrThrowUnscoped(id);
+    return runWithTenant(request.tenantId, async () => {
+      const signer = this.resolveActor(request.signers, body.signerId);
+      if (!signer) throw new NotFoundException(`Firmante ${body.signerId} no está en la solicitud ${id}`);
+      const expired = Boolean(request.expiresAt && request.expiresAt.getTime() <= Date.now());
+      if (expired || CLOSED_REQUEST.includes(request.status) || !(OPEN_SIGNER as string[]).includes(signer.status)) {
+        throw new GoneException('El documento ya no está disponible desde este enlace');
+      }
+      const doc = await this.prisma.document.findFirst({
+        where: { id: request.documentId, tenantId: request.tenantId },
+        select: { presentedObjectKey: true },
+      });
+      const content = doc?.presentedObjectKey
+        ? await this.documents.getPresented(request.documentId, request.tenantId)
+        : await this.documents.getContent(request.documentId, request.tenantId);
+      const seen = await this.prisma.processAuditEvent.count({
+        where: { tenantId: request.tenantId, signatureRequestId: id, action: 'DOCUMENT_VIEWED', actorId: body.signerId },
+      });
+      if (seen === 0) {
+        await this.collab.audit({
+          signatureRequestId: id,
+          documentId: request.documentId,
+          actorId: body.signerId,
+          action: 'DOCUMENT_VIEWED',
+          payload: { ip: body.ip, userAgent: body.userAgent },
+        });
+      }
+      return content;
+    });
+  }
+
+  /**
+   * Reenvía a un firmante pendiente su correo con un enlace nuevo (el anterior venció o se perdió). Los enlaces previos
+   * siguen su propia caducidad y se invalidan todos juntos al firmar.
+   */
+  async resendInvite(id: string, body: { signerId: string; actorId: string; actorName?: string }, tenantId: string) {
+    const request = await this.getOrThrow(id, tenantId);
+    if (CLOSED_REQUEST.includes(request.status) || (request.expiresAt && request.expiresAt.getTime() <= Date.now())) {
+      throw new ConflictException('La solicitud ya se cerró o venció: no se puede reenviar el enlace');
+    }
+    const signer = request.signers.find((s) => s.signerId === body.signerId);
+    if (!signer) throw new NotFoundException(`Firmante ${body.signerId} no está en la solicitud ${id}`);
+    if (!(OPEN_SIGNER as string[]).includes(signer.status)) throw new ConflictException('Esta persona ya firmó o rechazó');
+    if (signer.delegatedTo) throw new ConflictException('Esta firma está delegada: el suplente firma desde su bandeja');
+    if (!signer.email) throw new BadRequestException('Esta persona no tiene correo en la solicitud');
+    if (
+      request.order === 'SECUENCIAL' &&
+      request.signers.some((s) => s.sortOrder < signer.sortOrder && (OPEN_SIGNER as string[]).includes(s.status))
+    ) {
+      throw new ConflictException('Todavía no es su turno: recibirá su enlace cuando firmen los anteriores');
+    }
+    // Un reenvío por minuto y persona: la clave única del correo absorbe el doble clic y a dos personas a la vez.
+    const queued = await this.mail.resendInvite(id, signer.signerId, tenantId, Math.floor(Date.now() / 60_000));
+    if (!queued) throw new ConflictException('El enlace se acaba de reenviar. Espera un minuto para mandarlo otra vez');
+    await this.collab.audit({
+      signatureRequestId: id,
+      documentId: request.documentId,
+      actorId: body.actorId,
+      actorName: body.actorName,
+      action: 'INVITE_RESENT',
+      payload: { signerId: signer.signerId },
+    });
+    return { sentTo: signer.email };
+  }
+
+  /** Lo mismo que valida `create`, para quien debe saberlo antes de crear el expediente y el documento (formatos). */
+  async assertSignersCanComplete(input: {
+    tenantId: string;
+    signers: { signerId: string; name?: string; email?: string }[];
+    methods: SignatureMethod[];
+    requirePasskey: boolean;
+    otpChannel: string;
+  }): Promise<void> {
+    const signers = await this.resolveSigners(input.tenantId, input.signers);
+    await this.assertExternalsCanSign(input.tenantId, signers, {
+      passkey: input.requirePasskey,
+      totp: input.otpChannel === 'TOTP',
+      rules: signers.map(() => effectiveRule(null, input.methods)),
+    });
+  }
+
+  /**
+   * Un firmante externo (sin membresía activa) no tiene dónde registrar una passkey ni una app autenticadora: exigirlas
+   * crearía una solicitud que nunca podría firmar. Se rechaza al enviar y se dice a quién le afecta.
+   */
+  private async assertExternalsCanSign(
+    tenantId: string,
+    signers: { signerId: string; name?: string }[],
+    needs: { passkey: boolean; totp: boolean; rules: (SignatureMethod[][])[] },
+  ): Promise<void> {
+    const onlyPasskey = (rule: SignatureMethod[][]) => rule.some((step) => step.every((m) => m === 'PASSKEY'));
+    const affected = signers.filter((_, i) => needs.passkey || needs.totp || onlyPasskey(needs.rules[i] ?? []));
+    if (!affected.length) return;
+    const ids = affected.map((s) => s.signerId);
+    const tenantUuid = await this.tenantIds.toId(tenantId);
+    const members = tenantUuid
+      ? await this.prisma.tenantMembership.findMany({ where: { tenantId: tenantUuid, active: true, userId: { in: ids } }, select: { userId: true } })
+      : [];
+    const internal = new Set(members.map((m) => m.userId));
+    const external = affected.find((s) => !internal.has(s.signerId));
+    if (!external) return;
+    throw new BadRequestException({
+      error: 'EXTERNAL_SIGNER_CANNOT_COMPLETE',
+      message:
+        `${external.name ?? external.signerId} no pertenece a tu organización y no puede usar ` +
+        `${needs.totp ? 'una app autenticadora' : 'passkey'}. Elige otra firma o pide el código por correo.`,
+    });
   }
 
   /** Descarga de la copia firmada desde el portal público: queda en la cadena de auditoría. */

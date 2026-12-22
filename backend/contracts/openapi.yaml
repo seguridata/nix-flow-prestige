@@ -416,6 +416,41 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/VideoUploadResult' }
 
+  /public/links/{token}/document:
+    get:
+      summary: PDF por firmar, para leerlo antes de firmar desde el portal externo
+      description: No consume el enlace. Solo mientras la solicitud está abierta y el firmante no ha firmado ni rechazado.
+      operationId: getPublicSignatureDocument
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '410': { description: Enlace usado o vencido, o solicitud ya cerrada }
+
+  /signature-requests/{id}/actions/resend:
+    post:
+      summary: Reenviar a un firmante pendiente su correo con un enlace nuevo
+      operationId: resendSignatureInvite
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signerId]
+              properties:
+                signerId: { type: string, maxLength: 254 }
+      responses:
+        '201': { description: Correo en camino }
+        '409': { description: Solicitud cerrada, persona que ya actuó, firma delegada, turno de otro o reenvío hace menos de un minuto }
+
   /public/links/{token}/ceremony:
     get:
       summary: Pasos previos a la firma desde el portal externo

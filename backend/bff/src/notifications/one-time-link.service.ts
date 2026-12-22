@@ -96,8 +96,8 @@ export class OneTimeLinkService {
     if (!token || token.length < 20) throw new BadRequestException('Enlace inválido');
     const row = await this.prisma.oneTimeLink.findUnique({ where: { tokenHash: hash(token) } });
     if (!row) throw new NotFoundException('Enlace no encontrado');
-    if (row.usedAt) throw new GoneException('Este enlace ya se utilizó');
-    if (row.expiresAt.getTime() < Date.now()) throw new GoneException('Este enlace expiró');
+    if (row.usedAt) throw new GoneException({ error: 'LINK_USED', message: 'Este enlace ya se utilizó' });
+    if (row.expiresAt.getTime() < Date.now()) throw new GoneException({ error: 'LINK_EXPIRED', message: 'Este enlace expiró' });
     if (row.lockedUntil && row.lockedUntil.getTime() > Date.now()) {
       throw new HttpException(
         'Demasiados intentos fallidos con este enlace. Espera unos minutos e intenta de nuevo.',

@@ -30,6 +30,8 @@ export interface OnboardingCaseView {
   faceMatchScore?: number | null;
   biometricEngine?: string | null;
   enabledSignerId?: string | null;
+  /** El servidor está en modo de prueba: un admin puede eliminar altas que ya se habilitaron. */
+  enabledDeleteAllowed?: boolean;
   /** Usuario de acceso generado en el alta (inicial del nombre + primer apellido). */
   username?: string | null;
   notes?: string | null;

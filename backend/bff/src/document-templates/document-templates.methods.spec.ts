@@ -71,6 +71,7 @@ function setup(initial: SignatureMethodName[] = ALL) {
   };
   const documents: any = { create: vi.fn(async (p: any) => ({ id: 'doc1', bytes: p.bytes })) };
   const requests: any = {
+    assertSignersCanComplete: vi.fn(async () => undefined),
     create: vi.fn(async (b: any) => ({ id: 'sr1', signers: b.signers.map((s: any, i: number) => ({ ...s, signerId: `canon:${s.signerId}`, sortOrder: i })) })),
   };
   const fieldsService: any = { createMany: vi.fn(async (_d: string, f: any[]) => f) };
